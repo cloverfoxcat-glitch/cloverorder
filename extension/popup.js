@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const labels = { waiting: '대기', searching: '검색중', carted: '담기완료', failed: '실패' };
+const labels = { waiting: '대기', searching: '검색중', carted: '담기완료', failed: '실패', login_required: '유팜몰 로그인 필요', manual_review: '수동 확인 필요' };
 function safe(value) { const el=document.createElement('span');el.textContent=String(value??'');return el.innerHTML; }
 function render(state={vendors:[],jobs:[]}) {
   const jobs=state.jobs||[];const total=jobs[0]?.groups?.flatMap(g=>g.orders||[]).length||0;

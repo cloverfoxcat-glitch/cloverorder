@@ -1,5 +1,7 @@
 const STORAGE_KEY = 'cloverorder.extension.state.v1';
 const TRUSTED_APP_ORIGINS = new Set(['https://cloverfoxcat-glitch.github.io', 'http://localhost', 'http://127.0.0.1']);
+const UPHARM_URL = 'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder';
+const UPHARM_NAMES = new Set(['신덕', '신덕약품', '유팜몰']);
 
 async function readState() {
   const data = await chrome.storage.local.get(STORAGE_KEY);
@@ -22,6 +24,7 @@ function safeOrder(order) {
 }
 function vendorFor(vendors, name) {
   const normalized = String(name || '').trim().toLocaleLowerCase('ko');
+  if (UPHARM_NAMES.has(normalized)) return { name: '신덕(유팜몰 통합 WOS)', url: UPHARM_URL, adapter: 'upharm-wos' };
   return vendors.find(v => String(v.name || '').trim().toLocaleLowerCase('ko') === normalized);
 }
 function originPattern(value) {
@@ -58,7 +61,7 @@ async function setGroupFailure(jobId, groupId, error) {
 async function processGroup(jobId, groupId) {
   const state = await readState(); const job = state.jobs.find(x => x.id === jobId); const group = job?.groups.find(x => x.id === groupId);
   if (!group) return;
-  const vendor = vendorFor(state.vendors, group.supplier);
+  const vendor = vendorFor(state.vendors, group.vendorKey || group.supplier);
   if (!vendor) return setGroupFailure(jobId, groupId, `“${group.supplier}” 도매처 설정이 없습니다. 확장프로그램 설정에서 주소와 선택자를 등록하세요.`);
   let pattern;
   try { pattern = originPattern(vendor.url); } catch (error) { return setGroupFailure(jobId, groupId, error.message); }
@@ -70,7 +73,7 @@ async function processGroup(jobId, groupId) {
     await waitForTab(tab.id);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['wholesale-content.js'] });
     await mutateGroup(jobId, groupId, g => { g.tabId = tab.id; g.message = '상품 검색 시작'; });
-    const result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', jobId, groupId, supplier: group.supplier, orders: group.orders, selectors: vendor.selectors || {} });
+    const result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, selectors: vendor.selectors || {} });
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
   } catch (error) {
     await setGroupFailure(jobId, groupId, error.message || '도매몰 탭 처리 실패');
@@ -88,12 +91,14 @@ async function queueOrders(orders) {
   const groupsBySupplier = new Map();
   for (const order of normalized) {
     const supplier = order.supplier || '도매처 미지정';
-    if (!groupsBySupplier.has(supplier)) groupsBySupplier.set(supplier, []);
-    groupsBySupplier.get(supplier).push(order);
+    const vendor = vendorFor(state.vendors, supplier);
+    const groupKey = vendor?.adapter || vendor?.name || supplier;
+    if (!groupsBySupplier.has(groupKey)) groupsBySupplier.set(groupKey, { supplier: vendor?.name || supplier, vendorKey: supplier, adapter: vendor?.adapter || '', orders: [] });
+    groupsBySupplier.get(groupKey).orders.push(order);
   }
   const job = {
     id: crypto.randomUUID(), createdAt: new Date().toISOString(),
-    groups: [...groupsBySupplier.entries()].map(([supplier, items]) => ({ id: crypto.randomUUID(), supplier, status: 'waiting', message: '대기 중', tabId: null, orders: items }))
+    groups: [...groupsBySupplier.values()].map(group => ({ id: crypto.randomUUID(), ...group, status: 'waiting', message: '대기 중', tabId: null }))
   };
   state.jobs = [job, ...state.jobs].slice(0, 15);
   await writeState(state);
@@ -106,10 +111,13 @@ async function updateItemStatus(message, sender) {
   const group = job?.groups.find(x => x.id === message.groupId);
   if (!group || (group.tabId && group.tabId !== tabId)) return;
   const item = group.orders.find(x => x.id === message.itemId);
-  if (!item || !['searching', 'carted', 'failed'].includes(message.status)) return;
+  if (!item || !['searching', 'carted', 'failed', 'login_required', 'manual_review'].includes(message.status)) return;
   item.status = message.status; item.message = String(message.message || '').slice(0, 240);
-  group.status = group.orders.some(x => x.status === 'failed') ? 'failed' : group.orders.every(x => x.status === 'carted') ? 'carted' : 'searching';
-  group.message = group.status === 'carted' ? '장바구니 담기 완료 · 결제하지 않았습니다.' : '품목 처리 중';
+  group.status = group.orders.some(x => x.status === 'login_required') ? 'login_required'
+    : group.orders.some(x => x.status === 'manual_review') ? 'manual_review'
+      : group.orders.some(x => x.status === 'failed') ? 'failed'
+        : group.orders.every(x => x.status === 'carted') ? 'carted' : 'searching';
+  group.message = group.status === 'carted' ? '장바구니 담기 완료 · 결제하지 않았습니다.' : item.message || '품목 처리 중';
   await writeState(state);
 }
 
