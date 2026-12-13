@@ -205,3 +205,11 @@ input,select,textarea{font-size:16px}
 @media(max-width:600px){.barcode-dialog video{min-height:200px;max-height:40vh}.barcode-form-actions{grid-template-columns:1fr}.barcode-form-actions .button{min-height:48px}.barcode-action-row .button{min-height:52px;font-size:14px}}
 @media(max-width:899px){.bottom-bar{position:fixed;left:0;right:0;bottom:0;margin:0 auto;background:#fff;width:min(100%,480px);border:1px solid #e2e8e2;border-bottom:0;border-radius:14px 14px 0 0}}
 @media(min-width:900px){body{padding-bottom:0}.bottom-bar{position:static;display:block;width:100%;margin:16px auto 0;background:#fff;border:1px solid #e2e8e2;border-radius:14px}.bottom-order-actions{margin-left:auto}}
+.results-head-actions{display:flex;align-items:center;gap:9px;flex:0 0 auto}
+.add-order-button{white-space:nowrap}
+.quick-order-dialog{width:min(480px,calc(100% - 24px));max-width:480px}
+.quick-order-fields{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.quick-order-fields label{min-width:0}
+.quick-order-fields input,.quick-order-fields select{width:100%;min-height:46px;font-size:16px!important}
+@media(max-width:760px){.results-head{align-items:center;flex-direction:row;justify-content:space-between}.results-head .step-row{flex:1;min-width:0}.results-head .step-row>div{min-width:0}.results-head-actions{gap:6px}.add-order-button{font-size:10px;padding:8px 9px}.result-count{white-space:nowrap}}
+@media(max-width:600px){.quick-order-fields{grid-template-columns:1fr}}
