@@ -15,7 +15,7 @@ function daysAgoLocal(days) { const [year,month,day]=todayLocal().split('-').map
 function isRecentOrderDate(date) { return typeof date==='string'&&date>=daysAgoLocal(2)&&date<=todayLocal(); }
 function loadCachedOrders(roomKey) { try { const rows=JSON.parse(localStorage.getItem(`${ORDER_CACHE_PREFIX}${roomKey}`)||'[]');return Array.isArray(rows)?rows.filter(o=>isRecentOrderDate(o.workDate)):[]; } catch { return []; } }
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
-const state = { master: loadMaster(), orders: loadCachedOrders(loadSyncConfig().roomKey), orderRange: localStorage.getItem(ORDER_RANGE_KEY)==='today'?'today':'recent', syncConfig: loadSyncConfig(), syncClient: null, syncChannel: null, syncReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: new Set(), syncMasterTimer: null, syncOrderTimer: null, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, erpNames: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), orders: loadCachedOrders(loadSyncConfig().roomKey), orderRange: localStorage.getItem(ORDER_RANGE_KEY)==='today'?'today':'recent', syncConfig: loadSyncConfig(), syncClient: null, syncChannel: null, syncReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: new Set(), syncMasterTimer: null, syncOrderTimer: null, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, pendingBarcodeCode: '', lastBarcodeCode: '', barcodeResetTimer: null, erpNames: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 
 function list(value) { return Array.isArray(value) ? value.map(String).map(x => x.trim()).filter(Boolean) : String(value || '').split(/[;,|]/).map(x => x.trim()).filter(Boolean); }
 function normalizeProduct(p = {}) {
@@ -355,6 +355,80 @@ async function startCamera() {
   try{$('camera-dialog').showModal();$('camera-status').textContent='후면 카메라 연결 중…';await connectCamera();$('camera-status').textContent='주문장을 화면에 맞춘 뒤 촬영하세요.';}
   catch(e){$('camera-status').textContent=`카메라를 열지 못했습니다: ${e.message}. 브라우저 권한을 확인하거나 이미지 파일을 선택하세요.`;stopCamera();}
 }
+function scanCodeVariants(value) {
+  const code=String(value||'').replace(/\D/g,'');const variants=new Set(code?[code]:[]);
+  if(/^0\d{13}$/.test(code))variants.add(code.slice(1));
+  if(/^\d{13}$/.test(code))variants.add(`0${code}`);
+  return variants;
+}
+function extractScannedCode(raw) {
+  const text=String(raw||'').trim().replace(/^\]d2/i,'');
+  const gs1=text.match(/\(01\)\s*(\d{14})|(?:^|\x1d)01(\d{14})|\/01\/(\d{14})(?:\/|$)/);
+  if(gs1)return gs1[1]||gs1[2]||gs1[3];
+  return text.match(/(?:^|\D)(\d{14})(?=\D|$)/)?.[1]
+    ||text.match(/(?:^|\D)(\d{13})(?=\D|$)/)?.[1]
+    ||text;
+}
+function findProductByScanCode(code) {
+  const variants=scanCodeVariants(code);
+  return state.master.find(product=>variants.has(String(product.code||'').replace(/\D/g,'')))||null;
+}
+function addScannedProduct(product,scanCode) {
+  const variants=scanCodeVariants(product.code||scanCode);
+  let order=state.orders.find(item=>item.workDate===todayLocal()&&(item.productId===product.id||[...scanCodeVariants(item.code)].some(code=>variants.has(code))));
+  if(order){order.quantity=Math.max(1,Number(order.quantity)||1)+1;order.status='검토 필요';order.updatedAt=new Date().toISOString();}
+  else {
+    const pack=product.packs.length===1?product.packs[0]:'';
+    order={id:crypto.randomUUID(),productId:product.id,code:product.code||scanCode,name:product.name,pack,quantity:1,supplier:product.supplier||'',customSupplier:'',customSupplierActive:false,customPack:pack,customPackActive:false,orderType:product.orderType||'unclassified',status:'검토 필요',compareStatus:'',workDate:todayLocal(),sourceDevice:getDeviceId(),updatedAt:new Date().toISOString()};
+    state.orders.push(order);
+  }
+  saveOrders([order.id]);renderOrders();
+  $('barcode-status').textContent=`${product.name} · ${order.quantity}개 주문에 반영됨`;
+  toast(`${product.name} 주문 수량 ${order.quantity}개`);
+}
+function stopBarcodeScanner() {
+  try{state.barcodeControls?.stop();}catch{}
+  state.barcodeControls=null;
+  const video=$('barcode-video');const stream=video.srcObject;
+  if(stream?.getTracks)stream.getTracks().forEach(track=>track.stop());
+  video.pause();video.srcObject=null;
+}
+function acceptBarcodeText(raw) {
+  const code=extractScannedCode(raw);
+  if(!code){$('barcode-status').textContent='코드를 읽지 못했습니다. 바코드를 화면에 맞춰 주세요.';return;}
+  if(code===state.lastBarcodeCode){clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);return;}
+  state.lastBarcodeCode=code;clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);
+  const product=findProductByScanCode(code);
+  if(product){addScannedProduct(product,code);return;}
+  state.pendingBarcodeCode=code;stopBarcodeScanner();$('barcode-new-code').value=code;$('barcode-new-name').value='';$('barcode-new-pack').value='';$('barcode-new-mode').value='';$('barcode-new-form').classList.remove('hidden');$('barcode-status').textContent=`마스터에 없는 코드: ${code} · 정보를 등록해 주세요.`;$('barcode-new-name').focus();
+}
+async function startBarcodeScanner() {
+  if(state.barcodeControls||!$('barcode-dialog').open)return;
+  if(!navigator.mediaDevices?.getUserMedia){$('barcode-status').textContent='이 브라우저에서 카메라를 사용할 수 없습니다.';return;}
+  try{
+    $('barcode-status').textContent='스캐너 준비 중…';
+    if(!state.barcodeReader){const {BrowserMultiFormatReader}=await import('https://esm.sh/@zxing/browser@0.1.5?bundle');state.barcodeReader=new BrowserMultiFormatReader(undefined,350);}
+    if(!$('barcode-dialog').open)return;
+    const controls=await state.barcodeReader.decodeFromConstraints({video:{facingMode:{ideal:'environment'}},audio:false},$('barcode-video'),result=>{if(result)acceptBarcodeText(result.getText());});
+    if(!$('barcode-dialog').open||state.pendingBarcodeCode){controls.stop();return;}
+    state.barcodeControls=controls;
+    $('barcode-status').textContent='GS1 DataMatrix · QR · EAN-13 연속 스캔 중';
+  }catch(error){stopBarcodeScanner();$('barcode-status').textContent=`스캐너를 시작할 수 없습니다: ${error.message||'카메라 권한을 확인하세요.'}`;}
+}
+function openBarcodeScanner() {
+  $('barcode-new-form').classList.add('hidden');$('barcode-dialog').showModal();startBarcodeScanner();
+}
+function resumeBarcodeScanner() {
+  state.pendingBarcodeCode='';$('barcode-new-form').reset();$('barcode-new-form').classList.add('hidden');startBarcodeScanner();
+}
+function saveUnknownBarcodeProduct(event) {
+  event.preventDefault();
+  const code=state.pendingBarcodeCode,name=$('barcode-new-name').value.trim(),pack=$('barcode-new-pack').value.trim(),orderType=$('barcode-new-mode').value;
+  if(!code||!name||!pack||!['unclassified','auto','manual'].includes(orderType))return;
+  let product=findProductByScanCode(code);
+  if(!product){product=normalizeProduct({code,name,packs:[pack],orderType});state.master.push(product);saveMaster([product.id]);}
+  addScannedProduct(product,code);state.pendingBarcodeCode='';state.lastBarcodeCode=code;clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);$('barcode-new-form').reset();$('barcode-new-form').classList.add('hidden');startBarcodeScanner();
+}
 function captureCamera() { const video=$('camera-video');if(!video.videoWidth)return toast('카메라 화면이 준비될 때까지 기다려주세요.');const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0);canvas.toBlob(blob=>{if(blob)setImage(blob,`웹캠-${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}-${state.pages.length+1}.jpg`);},'image/jpeg',.92); }
 function croppedBlob(page) { return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const h=Math.max(1,Math.round(img.naturalHeight*state.cropHeight/100));const scale=Math.min(1,1800/img.naturalWidth);const canvas=document.createElement('canvas');canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(h*scale);canvas.getContext('2d').drawImage(img,0,0,img.naturalWidth,h,0,0,canvas.width,canvas.height);canvas.toBlob(b=>b?resolve(b):reject(Error('이미지 처리에 실패했습니다.')),'image/jpeg',.9);};img.onerror=()=>reject(Error('이미지를 열 수 없습니다.'));img.src=page.url;}); }
 function blobDataUrl(blob) { return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(blob);}); }
@@ -411,6 +485,7 @@ function bind() {
   $('master-search').oninput=renderMaster;$('export-master').onclick=exportMaster;$('export-master-csv').onclick=exportMasterCsv;
   $('import-master').onclick=()=>{$('import-file').value='';$('import-file').click();};$('import-file').onchange=e=>e.target.files[0]&&importMaster(e.target.files[0]);
   $('camera-button').onclick=startCamera;$('camera-capture').onclick=captureCamera;$('camera-analyze').onclick=()=>{if(!state.pages.length)return toast('먼저 주문장 페이지를 촬영해주세요.');$('camera-dialog').close();stopCamera();analyze();};$('camera-close').onclick=()=>{$('camera-dialog').close();stopCamera();};$('camera-dialog').addEventListener('close',stopCamera);
+  $('barcode-open').onclick=openBarcodeScanner;$('barcode-close').onclick=()=>{$('barcode-dialog').close();};$('barcode-resume').onclick=resumeBarcodeScanner;$('barcode-new-form').onsubmit=saveUnknownBarcodeProduct;$('barcode-dialog').addEventListener('close',()=>{stopBarcodeScanner();state.pendingBarcodeCode='';$('barcode-new-form').classList.add('hidden');});
   $('album-button').onclick=()=>$('album-input').click();$('album-input').onchange=e=>{[...e.target.files].forEach(file=>setImage(file,file.name));e.target.value='';};
   $('dropzone').ondragover=e=>{e.preventDefault();$('dropzone').classList.add('dragover');};$('dropzone').ondragleave=()=>$('dropzone').classList.remove('dragover');$('dropzone').ondrop=e=>{e.preventDefault();$('dropzone').classList.remove('dragover');[...e.dataTransfer.files].forEach(file=>setImage(file,file.name));};
   $('clear-photo').onclick=()=>{state.pages.forEach(page=>URL.revokeObjectURL(page.url));state.pages=[];state.image=null;state.readyToAnalyze=false;state.imageUrl='';$('album-input').value='';$('crop-area').classList.add('hidden');$('photo-actions').classList.remove('hidden');$('analyze-button').disabled=true;updatePhotoQueue();renderOrders();};
