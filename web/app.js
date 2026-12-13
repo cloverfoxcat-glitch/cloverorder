@@ -12,7 +12,7 @@ function loadSyncConfig() { try { return { url: DEFAULT_SUPABASE_URL, anonKey: '
 function todayLocal() { const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const get=t=>parts.find(x=>x.type===t)?.value;return `${get('year')}-${get('month')}-${get('day')}`; }
 function loadCachedOrders(roomKey) { try { const rows=JSON.parse(localStorage.getItem(`${ORDER_CACHE_PREFIX}${roomKey}`)||'[]');return Array.isArray(rows)?rows.filter(o=>o.workDate===todayLocal()):[]; } catch { return []; } }
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
-const state = { master: loadMaster(), orders: loadCachedOrders(loadSyncConfig().roomKey), syncConfig: loadSyncConfig(), syncClient: null, syncChannel: null, syncReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: new Set(), syncMasterTimer: null, syncOrderTimer: null, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, erpNames: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), orders: loadCachedOrders(loadSyncConfig().roomKey), syncConfig: loadSyncConfig(), syncClient: null, syncChannel: null, syncReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: new Set(), syncMasterTimer: null, syncOrderTimer: null, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, cameraDevices: [], cameraDeviceId: '', cameraFacingMode: 'environment', erpNames: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 
 function list(value) { return Array.isArray(value) ? value.map(String).map(x => x.trim()).filter(Boolean) : String(value || '').split(/[;,|]/).map(x => x.trim()).filter(Boolean); }
 function normalizeProduct(p = {}) {
@@ -326,11 +326,58 @@ function setImage(blob,name='주문장 사진') {
   if(!blob||!blob.type?.startsWith('image/'))return toast('이미지 파일을 선택해주세요.');
   const page={blob,name,url:URL.createObjectURL(blob)};state.pages.push(page);state.readyToAnalyze=true;updatePhotoQueue();renderOrders();
 }
-function stopCamera() { if(state.cameraStream){state.cameraStream.getTracks().forEach(track=>track.stop());state.cameraStream=null;}$('camera-video').srcObject=null; }
+function stopCamera() { if(state.cameraStream){state.cameraStream.getTracks().forEach(track=>track.stop());state.cameraStream=null;}state.cameraDeviceId='';$('camera-video').srcObject=null; }
+function cameraFacingFromLabel(label) { if(/front|user|전면|앞면/i.test(label||''))return'user';if(/back|rear|environment|후면|뒷면/i.test(label||''))return'environment';return''; }
+function renderCameraDevices(selectedId='') {
+  const select=$('camera-device-select');if(!select)return;
+  select.replaceChildren();
+  state.cameraDevices.forEach((device,index)=>{const option=document.createElement('option');option.value=device.deviceId;option.textContent=device.label||`카메라 ${index+1}`;select.append(option);});
+  if(selectedId&&state.cameraDevices.some(device=>device.deviceId===selectedId))select.value=selectedId;
+  else if(state.cameraDevices.length)select.selectedIndex=0;
+  select.disabled=state.cameraDevices.length===0;
+  const current=state.cameraDevices.find(device=>device.deviceId===select.value);
+  const detected=cameraFacingFromLabel(current?.label)||state.cameraFacingMode;
+  $('camera-switch').textContent=detected==='user'?'카메라 전환 (전면 → 후면)':'카메라 전환 (후면 → 전면)';
+}
+async function refreshCameraDevices() {
+  if(!navigator.mediaDevices?.enumerateDevices)return;
+  try{state.cameraDevices=(await navigator.mediaDevices.enumerateDevices()).filter(device=>device.kind==='videoinput');const active=state.cameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId||state.cameraDeviceId;renderCameraDevices(active);}
+  catch{state.cameraDevices=[];renderCameraDevices();}
+}
+async function connectCamera({deviceId='',facingMode='environment'}={}) {
+  stopCamera();state.cameraFacingMode=facingMode;
+  const video={width:{ideal:1280},height:{ideal:720}};
+  if(deviceId)video.deviceId={exact:deviceId};else video.facingMode={ideal:facingMode};
+  const stream=await navigator.mediaDevices.getUserMedia({video,audio:false});
+  const settings=stream.getVideoTracks()[0]?.getSettings?.()||{};state.cameraStream=stream;state.cameraDeviceId=settings.deviceId||deviceId;if(settings.facingMode==='user'||settings.facingMode==='environment')state.cameraFacingMode=settings.facingMode;
+  $('camera-video').srcObject=stream;await $('camera-video').play();await refreshCameraDevices();
+}
 async function startCamera() {
-  if(!navigator.mediaDevices?.getUserMedia){$('camera-status').textContent='이 브라우저는 웹캠 촬영을 지원하지 않습니다. 이미지 파일 업로드를 사용하세요.';$('camera-dialog').showModal();return;}
-  try{$('camera-dialog').showModal();$('camera-status').textContent='카메라 연결 중…';state.cameraStream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false});$('camera-video').srcObject=state.cameraStream;await $('camera-video').play();$('camera-status').textContent='주문장을 화면에 맞춘 뒤 촬영하세요.';}
-  catch(e){$('camera-status').textContent=`카메라를 열지 못했습니다: ${e.message}. 권한을 허용하거나 이미지 파일을 선택하세요.`;stopCamera();}
+  if(!navigator.mediaDevices?.getUserMedia){$('camera-status').textContent='이 브라우저는 카메라 촬영을 지원하지 않습니다. 이미지 파일 업로드를 사용하세요.';$('camera-dialog').showModal();return;}
+  try{$('camera-dialog').showModal();$('camera-status').textContent='후면 카메라 연결 중…';await connectCamera({facingMode:'environment'});$('camera-status').textContent='주문장을 화면에 맞춘 뒤 촬영하세요.';}
+  catch(e){$('camera-status').textContent=`카메라를 열지 못했습니다: ${e.message}. 브라우저 권한을 확인하거나 이미지 파일을 선택하세요.`;stopCamera();}
+}
+async function selectCamera(deviceId) {
+  if(!deviceId||deviceId===state.cameraDeviceId)return;
+  const previousId=state.cameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId||state.cameraDeviceId,previousFacing=state.cameraFacingMode;
+  const selected=state.cameraDevices.find(device=>device.deviceId===deviceId);
+  const facing=cameraFacingFromLabel(selected?.label)||state.cameraFacingMode;
+  $('camera-status').textContent='선택한 카메라로 전환 중…';
+  try{await connectCamera({deviceId,facingMode:facing});$('camera-status').textContent='주문장을 화면에 맞춘 뒤 촬영하세요.';}
+  catch(e){try{if(previousId)await connectCamera({deviceId:previousId,facingMode:previousFacing});}catch{}$('camera-status').textContent=`카메라 전환 실패: ${e.message}. 다른 카메라를 선택해 주세요.`;await refreshCameraDevices();}
+}
+async function switchCamera() {
+  const currentId=state.cameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId||state.cameraDeviceId;
+  const currentDevice=state.cameraDevices.find(device=>device.deviceId===currentId);
+  const actualFacing=state.cameraStream?.getVideoTracks?.()[0]?.getSettings?.().facingMode;
+  const currentFacing=actualFacing||cameraFacingFromLabel(currentDevice?.label)||state.cameraFacingMode;
+  const targetFacing=currentFacing==='user'?'environment':'user';
+  let target=state.cameraDevices.find(device=>device.deviceId!==currentId&&cameraFacingFromLabel(device.label)===targetFacing);
+  if(!target)target=state.cameraDevices.find(device=>device.deviceId!==currentId);
+  if(!target){$('camera-status').textContent='전환할 다른 카메라가 없습니다. 카메라 목록에서 선택할 수 있는 장치를 확인하세요.';return;}
+  $('camera-status').textContent='카메라 전환 중…';
+  try{await connectCamera({deviceId:target.deviceId,facingMode:targetFacing});$('camera-status').textContent='주문장을 화면에 맞춘 뒤 촬영하세요.';}
+  catch(e){try{if(currentId)await connectCamera({deviceId:currentId,facingMode:currentFacing});}catch{}$('camera-status').textContent=`카메라 전환 실패: ${e.message}`;await refreshCameraDevices();}
 }
 function captureCamera() { const video=$('camera-video');if(!video.videoWidth)return toast('카메라 화면이 준비될 때까지 기다려주세요.');const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0);canvas.toBlob(blob=>{if(blob)setImage(blob,`웹캠-${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}-${state.pages.length+1}.jpg`);},'image/jpeg',.92); }
 function croppedBlob(page) { return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const h=Math.max(1,Math.round(img.naturalHeight*state.cropHeight/100));const scale=Math.min(1,1800/img.naturalWidth);const canvas=document.createElement('canvas');canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(h*scale);canvas.getContext('2d').drawImage(img,0,0,img.naturalWidth,h,0,0,canvas.width,canvas.height);canvas.toBlob(b=>b?resolve(b):reject(Error('이미지 처리에 실패했습니다.')),'image/jpeg',.9);};img.onerror=()=>reject(Error('이미지를 열 수 없습니다.'));img.src=page.url;}); }
@@ -386,7 +433,7 @@ function bind() {
   $('product-form').onsubmit=e=>{e.preventDefault();const id=$('product-id').value||crypto.randomUUID();const product=normalizeProduct({id,code:$('product-code').value,name:$('product-name').value,aliases:$('product-aliases').value,packs:$('product-packs').value,orderType:$('product-type').value,supplier:$('product-supplier').value,updatedAt:new Date().toISOString()});const i=state.master.findIndex(x=>x.id===id);if(i<0)state.master.push(product);else state.master[i]=product;saveMaster([id]);$('product-dialog').close();toast('전체 약품 마스터에 저장했습니다.');};
   $('master-search').oninput=renderMaster;$('export-master').onclick=exportMaster;$('export-master-csv').onclick=exportMasterCsv;
   $('import-master').onclick=()=>{$('import-file').value='';$('import-file').click();};$('import-file').onchange=e=>e.target.files[0]&&importMaster(e.target.files[0]);
-  $('camera-button').onclick=startCamera;$('camera-capture').onclick=captureCamera;$('camera-analyze').onclick=()=>{if(!state.pages.length)return toast('먼저 주문장 페이지를 촬영해주세요.');$('camera-dialog').close();stopCamera();analyze();};$('camera-close').onclick=()=>{$('camera-dialog').close();stopCamera();};$('camera-dialog').addEventListener('close',stopCamera);
+  $('camera-button').onclick=startCamera;$('camera-switch').onclick=switchCamera;$('camera-device-select').onchange=e=>selectCamera(e.target.value);navigator.mediaDevices?.addEventListener?.('devicechange',refreshCameraDevices);$('camera-capture').onclick=captureCamera;$('camera-analyze').onclick=()=>{if(!state.pages.length)return toast('먼저 주문장 페이지를 촬영해주세요.');$('camera-dialog').close();stopCamera();analyze();};$('camera-close').onclick=()=>{$('camera-dialog').close();stopCamera();};$('camera-dialog').addEventListener('close',stopCamera);
   $('album-button').onclick=()=>$('album-input').click();$('album-input').onchange=e=>{[...e.target.files].forEach(file=>setImage(file,file.name));e.target.value='';};
   $('dropzone').ondragover=e=>{e.preventDefault();$('dropzone').classList.add('dragover');};$('dropzone').ondragleave=()=>$('dropzone').classList.remove('dragover');$('dropzone').ondrop=e=>{e.preventDefault();$('dropzone').classList.remove('dragover');[...e.dataTransfer.files].forEach(file=>setImage(file,file.name));};
   $('clear-photo').onclick=()=>{state.pages.forEach(page=>URL.revokeObjectURL(page.url));state.pages=[];state.image=null;state.readyToAnalyze=false;state.imageUrl='';$('album-input').value='';$('crop-area').classList.add('hidden');$('photo-actions').classList.remove('hidden');$('analyze-button').disabled=true;updatePhotoQueue();renderOrders();};

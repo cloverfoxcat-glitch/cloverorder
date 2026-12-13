@@ -182,3 +182,8 @@ input,select,textarea{font-size:16px}
 .sync-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
 .sync-foot .button{flex:0 0 auto}
 @media(max-width:600px){.sync-settings{padding:12px}.sync-foot{align-items:flex-start;flex-direction:column}.sync-foot .button{width:100%}}
+.camera-device-controls{display:grid;grid-template-columns:auto minmax(180px,1fr);gap:10px;align-items:end;margin:0 0 12px}
+.camera-device-controls .button{min-height:44px;font-size:13px}
+.camera-device-label{display:grid;gap:5px;color:#59655d;font-size:11px;font-weight:600}
+.camera-device-label select{width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid #dfe5df;border-radius:9px;background:#fff;color:#344139;font:inherit;font-size:16px}
+@media(max-width:600px){.camera-device-controls{grid-template-columns:1fr}.camera-device-controls .button,.camera-device-label select{min-height:48px}.camera-device-label{font-size:12px}}
