@@ -18,7 +18,7 @@ function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=cryp
 const state = { master: loadMaster(), orders: loadCachedOrders(loadSyncConfig().roomKey), orderRange: localStorage.getItem(ORDER_RANGE_KEY)==='today'?'today':'recent', syncConfig: loadSyncConfig(), syncClient: null, syncChannel: null, syncReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: new Set(), syncMasterTimer: null, syncOrderTimer: null, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, pendingBarcodeCode: '', lastBarcodeCode: '', barcodeResetTimer: null, erpNames: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 
 function isEditableField(element) { return element instanceof HTMLElement&&element.matches('input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),textarea,select,[contenteditable="true"]'); }
-function isEditingRenderedList(kind) { const active=document.activeElement;if(!isEditableField(active))return false;return kind==='master'?!!active.closest('#master-rows'):!!active.closest('.order-cards'); }
+function isEditingRenderedList(kind) { const active=document.activeElement;if(!(active instanceof HTMLElement)||!active.matches('input,textarea'))return false;if(active instanceof HTMLInputElement&&['hidden','button','submit','reset','checkbox','radio','file','range'].includes(active.type))return false;return kind==='master'?!!active.closest('#master-rows'):!!active.closest('.order-cards'); }
 function scheduleUiFlush(delay=500) {
   clearTimeout(state.uiFlushTimer);
   state.uiFlushTimer=setTimeout(()=>{
@@ -300,7 +300,7 @@ function updateBottomBar() {
   const extensionStatus=state.extensionConnected?'확장프로그램 연결됨':'확장프로그램 연결 확인 중…';
   if($('extension-status').textContent!==extensionStatus)$('extension-status').textContent=extensionStatus;
 }
-function refreshOrders() { renderOrders();updateBottomBar(); }
+function refreshOrders(force = false) { renderOrders(force);updateBottomBar(); }
 
 function renderOrderGroup(targetId, orders, groupType) {
   const target=$(targetId);
@@ -329,11 +329,11 @@ function updateOrderField(id,field,value) {
     o.status='검토 필요';saveOrders([id]);refreshOrders();return;
   }
   if(field==='pack'){
-    if(value==='__custom__'){o.customPackActive=true;o.customPack=o.pack||'';refreshOrders();document.querySelector(`[data-field="customPack"][data-order="${CSS.escape(id)}"]`)?.focus();return;}
+    if(value==='__custom__'){o.customPackActive=true;o.customPack=o.pack||'';refreshOrders(true);document.querySelector(`[data-field="customPack"][data-order="${CSS.escape(id)}"]`)?.focus();return;}
     o.pack=value;o.customPack=value;o.customPackActive=false;
   }
   if(field==='supplier'){
-    if(value==='__custom__'){o.customSupplierActive=true;o.supplier='';refreshOrders();document.querySelector(`[data-field="customSupplier"][data-order="${CSS.escape(id)}"]`)?.focus();return;}
+    if(value==='__custom__'){o.customSupplierActive=true;o.supplier='';refreshOrders(true);document.querySelector(`[data-field="customSupplier"][data-order="${CSS.escape(id)}"]`)?.focus();return;}
     o.supplier=value;o.customSupplier='';o.customSupplierActive=false;
   }
   if(field==='customSupplier'){o.customSupplier=value;o.supplier=value;o.customSupplierActive=false;}
