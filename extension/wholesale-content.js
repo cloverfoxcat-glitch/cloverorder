@@ -78,6 +78,30 @@
     const password = [...document.querySelectorAll('input[type="password"]')].some(visible);
     return password && /로그인|아이디|비밀번호/.test(document.body?.innerText || '');
   }
+  function findWosMenu() {
+    const candidates = [...document.querySelectorAll('a,button,[role="tab"],[role="menuitem"],[onclick],li,div,span,strong')]
+      .filter(visible)
+      .filter(el => {
+        const label = normalize(textOf(el) || el.getAttribute('aria-label') || el.title);
+        return label === 'wos' || label === 'wos간편주문' || label === 'wossimpleorder';
+      })
+      .filter(el => ![...el.children].some(child => {
+        const label=normalize(textOf(child));
+        return label==='wos'||label==='wos간편주문'||label==='wossimpleorder';
+      }));
+    const unique = [...new Set(candidates.map(el => el.closest('a,button,[role="tab"],[role="menuitem"],[onclick]') || el))];
+    return unique.length === 1 ? unique[0] : null;
+  }
+  async function openUpharmSimpleOrder() {
+    if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '유팜몰 로그인 필요 · 자동 로그인은 실행하지 않았습니다.' };
+    if (location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder')) return { ok: true };
+    const path = location.pathname;
+    if (path !== '/' && path !== '') return { ok: false, error: `유팜몰 메인 화면이 아닙니다(${path}). 간편주문 화면 진입을 확인하세요.` };
+    const menu = findWosMenu();
+    if (!menu) return { ok: false, error: '유팜몰 메인 화면에서 W.O.S 탭/메뉴를 찾지 못했습니다. 화면에서 간편주문 메뉴를 확인하세요.' };
+    menu.click();
+    return { ok: true, navigating: true };
+  }
   function searchControls(root = document) {
     return [...root.querySelectorAll('button,a,input[type="button"],input[type="submit"],[role="button"]')]
       .filter(visible)
@@ -153,22 +177,43 @@
     if (numbers?.length) return numbers.some(number => Number(number) > 0);
     return /있음|가능|보유|재고/.test(text);
   }
+  function packEquivalent(actual, requested) {
+    const clean = value => String(value || '').toLocaleLowerCase('ko').replace(/[\s\-_,./()[\]]/g, '');
+    const parse = value => {
+      const text = clean(value);
+      const match = text.match(/^(\d+(?:\.\d+)?)(.*)$/);
+      if (!match) return null;
+      const suffix = match[2];
+      const aliases = {
+        '': '', t: 'tablet', 정: 'tablet', 정제: 'tablet', tab: 'tablet', tablet: 'tablet', tablets: 'tablet',
+        c: 'capsule', 캡: 'capsule', 캡슐: 'capsule', 캡슐제: 'capsule', cap: 'capsule', caps: 'capsule', capsule: 'capsule', capsules: 'capsule'
+      };
+      if (!Object.hasOwn(aliases, suffix)) return null;
+      return { count: Number(match[1]), unit: aliases[suffix] };
+    };
+    const left = parse(actual), right = parse(requested);
+    if (!left || !right || left.count !== right.count) return false;
+    return !left.unit || !right.unit || left.unit === right.unit;
+  }
   function matchingUpharmRows(info, order) {
     const nameIndex = info.columns['상품명'];
     const packIndex = info.columns['규격'];
+    const codeIndex = info.columns['보험코드'];
     const stockIndex = info.columns['재고'];
     const quantityIndex = info.columns['수량'];
-    const exact = info.rows.filter(row => {
+    const matched = info.rows.filter(row => {
       const cells = [...row.children].filter(cell => /^(TH|TD)$/.test(cell.tagName));
-      return cells.length > Math.max(nameIndex, packIndex, stockIndex, quantityIndex)
-        && normalize(textOf(cells[nameIndex])) === normalize(order.name)
-        && normalize(textOf(cells[packIndex])) === normalize(order.pack);
+      if (cells.length <= Math.max(nameIndex, packIndex, codeIndex, stockIndex, quantityIndex)) return false;
+      const packMatches = packEquivalent(textOf(cells[packIndex]), order.pack)
+        || normalize(textOf(cells[packIndex])) === normalize(order.pack);
+      if (order.code) return normalize(textOf(cells[codeIndex])) === normalize(order.code) && packMatches;
+      return normalize(textOf(cells[nameIndex])) === normalize(order.name) && packMatches;
     });
-    const stocked = exact.filter(row => {
+    const stocked = matched.filter(row => {
       const cells = [...row.children].filter(cell => /^(TH|TD)$/.test(cell.tagName));
       return availableStock(textOf(cells[stockIndex]));
     });
-    return { exact, stocked, nameIndex, packIndex, stockIndex, quantityIndex };
+    return { matched, stocked, nameIndex, packIndex, codeIndex, stockIndex, quantityIndex };
   }
   function rowCartAction(row) {
     const candidates = [...row.querySelectorAll('button,a,[role="button"],input[type="image"],img,[onclick]')]
@@ -218,10 +263,20 @@
           continue;
         }
         const candidates = matchingUpharmRows(info, order);
-        if (candidates.exact.length > 1 || candidates.stocked.length !== 1) {
-          const note = candidates.exact.length > 1 || candidates.stocked.length > 1
-            ? '상품명·규격 후보가 여러 개입니다. 수동 확인 필요'
-            : '상품명·규격 일치 및 재고 있는 행을 찾지 못했습니다. 수동 확인 필요';
+        if (candidates.stocked.length !== 1) {
+          const productRows = info.rows.filter(row => {
+            const cells=[...row.children].filter(cell=>/^(TH|TD)$/.test(cell.tagName));
+            return cells.length>Math.max(candidates.nameIndex,candidates.packIndex,candidates.stockIndex,candidates.quantityIndex)
+              && !!textOf(cells[candidates.nameIndex]);
+          });
+          const key = order.code ? '보험코드·규격' : '상품명·규격';
+          const note = candidates.stocked.length > 1
+            ? `${key} 일치 및 재고 있는 후보가 ${candidates.stocked.length}개입니다. 임의로 담지 않고 수동 확인 필요`
+            : candidates.matched.length > 0
+              ? `${key} 일치 품목은 있으나 재고가 없습니다. 수동 확인 필요`
+              : productRows.length === 0
+                ? '검색 결과가 0건입니다. 약품명 검색어와 유팜몰 검색 상태를 확인하세요.'
+                : `검색 결과 ${productRows.length}건에서 ${key} 일치 품목을 찾지 못했습니다. 수동 확인 필요`;
           await report(message, order, 'manual_review', note);
           previousQuery = normalize(order.name);
           continue;
@@ -247,6 +302,10 @@
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === 'OPEN_UPHARM_SIMPLE_ORDER') {
+      openUpharmSimpleOrder().then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message || 'W.O.S 메뉴 진입 실패' }));
+      return true;
+    }
     if (message?.type !== 'RUN_VENDOR_QUEUE') return;
     const runner = message.adapter === 'upharm-wos' ? runUpharmQueue : runQueue;
     runner(message).catch(error => console.error('거래처 주문 처리 실패', error));
