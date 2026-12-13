@@ -78,6 +78,22 @@
     const password = [...document.querySelectorAll('input[type="password"]')].some(visible);
     return password && /로그인|아이디|비밀번호/.test(document.body?.innerText || '');
   }
+  async function ensureUpharmShindeokActive() {
+    let active = query('#noton .menuinner.active');
+    if (active?.dataset.corpid === 'SD') return { ok: true };
+    const shindeok = [...document.querySelectorAll('#noton .menuinner[data-corpid="SD"]')].find(visible);
+    if (!shindeok) {
+      return { ok: false, error: '현재 선택 도매상이 신덕약품(SD)이 아닙니다. 도매상 탭에서 신덕약품을 선택한 뒤 다시 실행하세요.' };
+    }
+    shindeok.click();
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      active = query('#noton .menuinner.active');
+      if (active?.dataset.corpid === 'SD') return { ok: true };
+      await sleep(150);
+    }
+    return { ok: false, error: '신덕약품(SD) 탭을 선택했지만 활성 상태가 확인되지 않았습니다. 도매상을 직접 선택하고 다시 실행하세요.' };
+  }
   function findWosMenu() {
     const candidates = [...document.querySelectorAll('a,button,[role="tab"],[role="menuitem"],[onclick],li,div,span,strong')]
       .filter(visible)
@@ -112,6 +128,13 @@
       .filter(el => visible(el) && !el.disabled && !el.readOnly);
   }
   function findUpharmSearchArea() {
+    const exactInput = query('#itemName');
+    const exactButton = query('#btnSearch');
+    if (exactInput || exactButton) {
+      return visible(exactInput) && !exactInput.disabled && visible(exactButton) && !exactButton.disabled
+        ? { input: exactInput, button: exactButton }
+        : null;
+    }
     const buttons = searchControls();
     const labels = [...document.querySelectorAll('label,th,td,span,strong,b,div')]
       .filter(el => visible(el) && normalize(el.textContent) === normalize('제조사명'));
@@ -133,26 +156,28 @@
     }
     return null;
   }
-  function upharmTableInfo(table) {
-    if (!visible(table)) return null;
-    const rows = [...table.querySelectorAll('tr')];
-    const required = ['보험코드', '제조사명', '상품명', '규격', '재고', '수량'];
-    for (let index = 0; index < rows.length; index++) {
-      const cells = [...rows[index].children].filter(cell => /^(TH|TD)$/.test(cell.tagName));
-      const headers = cells.map(textOf);
-      const columns = Object.fromEntries(required.map(name => [name, headers.findIndex(header => normalize(header).includes(normalize(name)))]));
-      if (required.every(name => columns[name] >= 0)) return { table, rows: rows.slice(index + 1), columns, headerIndex: index };
-    }
-    return null;
+  function upharmSearchAreaError() {
+    const input = query('#itemName'), button = query('#btnSearch');
+    if (!input) return '검색 입력칸 #itemName을 찾지 못했습니다. 간편주문 화면을 확인하세요.';
+    if (!button) return '검색 버튼 #btnSearch를 찾지 못했습니다. 간편주문 화면을 확인하세요.';
+    return '검색 입력칸 #itemName 또는 검색 버튼 #btnSearch가 숨겨져 있거나 비활성 상태입니다. 화면을 확인하세요.';
   }
   function findUpharmTable() {
-    for (const table of [...document.querySelectorAll('table')]) {
-      const info = upharmTableInfo(table);
-      if (info) return info;
-    }
-    return null;
+    const table = query('#list1');
+    const tbody = table?.querySelector('tbody');
+    if (!table || !tbody || !visible(table)) return null;
+    const allRows = [...tbody.querySelectorAll('tr')];
+    const rows = allRows.filter(row => {
+      const cells = [...row.querySelectorAll(':scope > td')];
+      if (cells.length < 9) return false;
+      const label = normalize(row.innerText || row.textContent);
+      if (label.includes(normalize('검색된 상품이 없습니다')) || label.includes(normalize('상품을 조회하십시오'))) return false;
+      return !!textOf(cells[2]);
+    });
+    const signature = allRows.map(row => `${row.innerText || row.textContent}|${[...row.querySelectorAll('input')].map(input => input.value).join(',')}`).join('\n');
+    return { table, tbody, allRows, rows, signature };
   }
-  function tableSignature(info) { return info?.table?.innerText?.replace(/\s+/g, ' ').trim() || ''; }
+  function tableSignature(info) { return info?.signature ?? null; }
   async function waitForUpharmTable(previousSignature, sameQuery, timeoutMs = 14000) {
     const deadline = Date.now() + timeoutMs;
     let lastSignature = '';
@@ -160,7 +185,7 @@
     while (Date.now() < deadline) {
       const info = findUpharmTable();
       const signature = tableSignature(info);
-      const refreshed = signature && (signature !== previousSignature || sameQuery);
+      const refreshed = signature !== null && (signature !== previousSignature || sameQuery);
       if (refreshed && signature === lastSignature) stablePasses++;
       else stablePasses = 0;
       if (refreshed && stablePasses >= 2) return info;
@@ -168,14 +193,6 @@
       await sleep(300);
     }
     return null;
-  }
-  function availableStock(value) {
-    const text = String(value || '').replace(/,/g, '').trim();
-    const compact = normalize(text);
-    if (!text || /품절|없음|재고0|판매중지|불가/.test(compact)) return false;
-    const numbers = text.match(/\d+(?:\.\d+)?/g);
-    if (numbers?.length) return numbers.some(number => Number(number) > 0);
-    return /있음|가능|보유|재고/.test(text);
   }
   function packEquivalent(actual, requested) {
     const clean = value => String(value || '').toLocaleLowerCase('ko').replace(/[\s\-_,./()[\]]/g, '');
@@ -186,9 +203,11 @@
       const suffix = match[2];
       const aliases = {
         '': '', t: 'tablet', 정: 'tablet', 정제: 'tablet', tab: 'tablet', tablet: 'tablet', tablets: 'tablet',
-        c: 'capsule', 캡: 'capsule', 캡슐: 'capsule', 캡슐제: 'capsule', cap: 'capsule', caps: 'capsule', capsule: 'capsule', capsules: 'capsule'
+        tb: 'tablet', t병: 'tablet', 정병: 'tablet', 정제병: 'tablet',
+        c: 'capsule', 캡: 'capsule', 캡슐: 'capsule', 캡슐제: 'capsule', cap: 'capsule', caps: 'capsule', capsule: 'capsule', capsules: 'capsule',
+        cb: 'capsule', c병: 'capsule', 캡슐병: 'capsule', 캡슐제병: 'capsule', b: '', 병: ''
       };
-      if (!Object.hasOwn(aliases, suffix)) return null;
+      if (!Object.prototype.hasOwnProperty.call(aliases, suffix)) return null;
       return { count: Number(match[1]), unit: aliases[suffix] };
     };
     const left = parse(actual), right = parse(requested);
@@ -196,34 +215,62 @@
     return !left.unit || !right.unit || left.unit === right.unit;
   }
   function matchingUpharmRows(info, order) {
-    const nameIndex = info.columns['상품명'];
-    const packIndex = info.columns['규격'];
-    const codeIndex = info.columns['보험코드'];
-    const stockIndex = info.columns['재고'];
-    const quantityIndex = info.columns['수량'];
+    const codeIndex = 0, nameIndex = 2, packIndex = 4, stockIndex = 6, quantityIndex = 7;
     const matched = info.rows.filter(row => {
-      const cells = [...row.children].filter(cell => /^(TH|TD)$/.test(cell.tagName));
-      if (cells.length <= Math.max(nameIndex, packIndex, codeIndex, stockIndex, quantityIndex)) return false;
+      const cells = [...row.querySelectorAll(':scope > td')];
+      if (cells.length < 9) return false;
       const packMatches = packEquivalent(textOf(cells[packIndex]), order.pack)
         || normalize(textOf(cells[packIndex])) === normalize(order.pack);
       if (order.code) return normalize(textOf(cells[codeIndex])) === normalize(order.code) && packMatches;
       return normalize(textOf(cells[nameIndex])) === normalize(order.name) && packMatches;
     });
-    const stocked = matched.filter(row => {
-      const cells = [...row.children].filter(cell => /^(TH|TD)$/.test(cell.tagName));
-      return availableStock(textOf(cells[stockIndex]));
+    const inStock = matched.filter(row => {
+      const text = textOf(row.querySelector(':scope > td:nth-child(7)')).replace(/,/g, '').trim();
+      return /^\d+(?:\.\d+)?$/.test(text) && Number(text) > 0;
     });
-    return { matched, stocked, nameIndex, packIndex, codeIndex, stockIndex, quantityIndex };
+    const stocked = inStock.filter(row => {
+      const cells = [...row.querySelectorAll(':scope > td')];
+      return !row.matches('.disabled,.disable,[disabled],[aria-disabled="true"]')
+        && !/disabled|sold.?out|unavailable/i.test(String(row.className || ''))
+        && !cells[7].querySelector('input:disabled')
+        && !cells[8].querySelector('button:disabled');
+    });
+    return { matched, inStock, stocked, nameIndex, packIndex, codeIndex, stockIndex, quantityIndex };
   }
-  function rowCartAction(row) {
-    const candidates = [...row.querySelectorAll('button,a,[role="button"],input[type="image"],img,[onclick]')]
-      .filter(visible)
-      .filter(el => /장바구니|카트|basket|shopping.?cart/i.test([
-        el.getAttribute('aria-label'), el.title, el.alt, el.className, el.id, el.getAttribute('src'), textOf(el)
-      ].join(' ')));
-    const actions = [...new Set(candidates.map(el => el.closest('button,a,[role="button"],input[type="image"],[onclick]') || el))]
-      .filter(el => row.contains(el) && visible(el));
-    return actions.length === 1 ? actions[0] : null;
+  function upharmRowCartButton(row) {
+    const button = row.querySelector(':scope > td:nth-child(9) button');
+    if (!button) return null;
+    const cartImage = [...button.querySelectorAll('img')].some(image => /cart\.png/i.test(image.getAttribute('src') || ''));
+    return cartImage ? button : null;
+  }
+  function countCartItems() {
+    const value = textOf(query('#totalItemCnt'));
+    const number = value.replace(/,/g, '').match(/\d+/);
+    return number ? Number(number[0]) : null;
+  }
+  function cartSignature() {
+    const cart = query('#cartList');
+    if (!cart) return null;
+    const values = [...cart.querySelectorAll('input,select')].map(el => el.value).join('|');
+    return `${cart.innerText || cart.textContent}|${values}|${cart.children.length}`;
+  }
+  function observeCartBeforeAdd() {
+    const cart = query('#cartList'), count = query('#totalItemCnt');
+    let changed = false;
+    const observer = new MutationObserver(() => { changed = true; });
+    for (const target of [cart, count].filter(Boolean)) observer.observe(target, { subtree: true, childList: true, characterData: true, attributes: true });
+    return { observer, get changed() { return changed; }, count: countCartItems(), signature: cartSignature() };
+  }
+  async function waitForCartUpdate(before, timeoutMs = 5000) {
+    const deadline = Date.now() + timeoutMs;
+    try {
+      while (Date.now() < deadline) {
+        const count = countCartItems(), signature = cartSignature();
+        if (before.changed || (count !== null && before.count !== null && count > before.count) || (signature !== null && signature !== before.signature)) return true;
+        await sleep(150);
+      }
+      return false;
+    } finally { before.observer.disconnect(); }
   }
   async function upharmReportAll(message, orders, status, text) {
     for (const order of orders) await report(message, order, status, text);
@@ -238,9 +285,14 @@
       await upharmReportAll(message, orders, 'manual_review', '유팜몰 간편주문 화면이 아닙니다. 수동 확인 필요');
       return;
     }
+    const vendor = await ensureUpharmShindeokActive();
+    if (!vendor.ok) {
+      await upharmReportAll(message, orders, 'manual_review', vendor.error);
+      return;
+    }
     const area = findUpharmSearchArea();
     if (!area) {
-      await upharmReportAll(message, orders, 'manual_review', '상품명 검색 입력칸을 특정하지 못했습니다. 수동 확인 필요');
+      await upharmReportAll(message, orders, 'manual_review', upharmSearchAreaError());
       return;
     }
     let previousQuery = '';
@@ -258,22 +310,18 @@
         area.button.click();
         const info = await waitForUpharmTable(before, sameQuery);
         if (!info) {
-          await report(message, order, 'manual_review', '검색 결과 갱신을 확인하지 못했습니다. 수동 확인 필요');
+          await report(message, order, 'manual_review', '#list1 tbody를 찾지 못했거나 검색 후 tr 결과가 갱신되지 않았습니다. 화면을 확인하고 수동 확인 필요');
           previousQuery = normalize(order.name);
           continue;
         }
         const candidates = matchingUpharmRows(info, order);
         if (candidates.stocked.length !== 1) {
-          const productRows = info.rows.filter(row => {
-            const cells=[...row.children].filter(cell=>/^(TH|TD)$/.test(cell.tagName));
-            return cells.length>Math.max(candidates.nameIndex,candidates.packIndex,candidates.stockIndex,candidates.quantityIndex)
-              && !!textOf(cells[candidates.nameIndex]);
-          });
+          const productRows = info.rows;
           const key = order.code ? '보험코드·규격' : '상품명·규격';
           const note = candidates.stocked.length > 1
             ? `${key} 일치 및 재고 있는 후보가 ${candidates.stocked.length}개입니다. 임의로 담지 않고 수동 확인 필요`
             : candidates.matched.length > 0
-              ? `${key} 일치 품목은 있으나 재고가 없습니다. 수동 확인 필요`
+              ? `${key} 일치 품목이 있으나 재고 0 또는 비활성 행입니다. 수동 확인 필요`
               : productRows.length === 0
                 ? '검색 결과가 0건입니다. 약품명 검색어와 유팜몰 검색 상태를 확인하세요.'
                 : `검색 결과 ${productRows.length}건에서 ${key} 일치 품목을 찾지 못했습니다. 수동 확인 필요`;
@@ -282,17 +330,23 @@
           continue;
         }
         const row = candidates.stocked[0];
-        const cells = [...row.children].filter(cell => /^(TH|TD)$/.test(cell.tagName));
-        const quantityInput = [...cells[candidates.quantityIndex].querySelectorAll('input:not([type="hidden"])')].find(visible);
-        const cart = rowCartAction(row);
+        const quantityInput = [...row.querySelectorAll(':scope > td:nth-child(8) input:not([type="hidden"])')].find(visible);
+        const cart = upharmRowCartButton(row);
         if (!quantityInput || quantityInput.disabled || !cart) {
           await report(message, order, 'manual_review', '수량 입력칸 또는 행별 장바구니 아이콘을 특정하지 못했습니다. 수동 확인 필요');
           previousQuery = normalize(order.name);
           continue;
         }
         setField(quantityInput, order.quantity);
+        const cartBefore = observeCartBeforeAdd();
         cart.click();
-        await report(message, order, 'carted', '일치 상품 행의 장바구니 아이콘을 눌렀습니다. 주문하기는 누르지 않았습니다.');
+        const added = await waitForCartUpdate(cartBefore);
+        if (!added) {
+          await report(message, order, 'manual_review', '행별 장바구니 버튼을 눌렀지만 #totalItemCnt 증가 또는 #cartList 갱신을 확인하지 못했습니다. 장바구니를 확인하세요.');
+          previousQuery = normalize(order.name);
+          continue;
+        }
+        await report(message, order, 'carted', '장바구니 반영을 확인했습니다. 주문하기는 누르지 않았습니다.');
         previousQuery = normalize(order.name);
       } catch (error) {
         await report(message, order, 'manual_review', `${error.message || '유팜몰 처리 중 오류'} · 수동 확인 필요`);
