@@ -286,14 +286,12 @@ function renderOrders(force=false) {
 }
 
 function updateBottomBar() {
-  if(state.composing||Date.now()<state.compositionQuietUntil){scheduleUiFlush();return;}
   const visible=visibleOrders();
   const approvedManual=visible.filter(order=>order.orderType==='manual'&&order.status==='확정').length;
-  const analyzeHidden=visible.length>0&&!state.readyToAnalyze;
-  const actionsHidden=visible.length===0||state.readyToAnalyze;
+  const showAnalyze = visible.length === 0 || Boolean(state.readyToAnalyze);
   const analyzeButton=$('analyze-button'),actions=$('bottom-order-actions');
-  if(analyzeButton.classList.contains('hidden')!==analyzeHidden)analyzeButton.classList.toggle('hidden',analyzeHidden);
-  if(actions.classList.contains('hidden')!==actionsHidden)actions.classList.toggle('hidden',actionsHidden);
+  analyzeButton.classList.toggle('hidden', !showAnalyze);
+  actions.classList.toggle('hidden', showAnalyze);
   const setDisabled=(element,disabled)=>{if(element.disabled!==disabled)element.disabled=disabled;};
   setDisabled(analyzeButton,state.isAnalyzing||!(state.pages.length&&localStorage.getItem(API_KEY)));
   setDisabled($('export-csv'),approvedManual===0);
