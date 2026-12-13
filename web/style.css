@@ -157,6 +157,7 @@ input,select,textarea{font-size:16px}
   .dialog-actions{position:static}
 }
 @media(max-width:760px){
+  .dropzone{display:none}
   .desk-sidebar{display:none}
   .order-groups-grid{display:grid;grid-template-columns:1fr;gap:0}
   .order-group{padding:12px;margin-bottom:12px}
