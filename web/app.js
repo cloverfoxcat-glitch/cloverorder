@@ -356,7 +356,7 @@ async function startCamera() {
   catch(e){$('camera-status').textContent=`카메라를 열지 못했습니다: ${e.message}. 브라우저 권한을 확인하거나 이미지 파일을 선택하세요.`;stopCamera();}
 }
 function scanCodeVariants(value) {
-  const code=String(value||'').replace(/\D/g,'');const variants=new Set(code?[code]:[]);
+  const raw=String(value||'').trim();const code=/^\d{13,14}$/.test(raw)?raw:'';const variants=new Set(code?[code]:[]);
   if(/^0\d{13}$/.test(code))variants.add(code.slice(1));
   if(/^\d{13}$/.test(code))variants.add(`0${code}`);
   return variants;
