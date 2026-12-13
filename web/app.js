@@ -2,7 +2,7 @@ const MASTER_KEY = 'cloverorder.master.v1';
 const API_KEY = 'cloverorder.openai.key';
 const $ = id => document.getElementById(id);
 const ORDER_TYPES = { unclassified: '미분류', auto: '자동(3초ERP)', manual: '수동(거래처 담기)' };
-const state = { master: loadMaster(), orders: [], image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, erpNames: [] };
+const state = { master: loadMaster(), orders: [], image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, erpNames: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 
 function list(value) { return Array.isArray(value) ? value.map(String).map(x => x.trim()).filter(Boolean) : String(value || '').split(/[;,|]/).map(x => x.trim()).filter(Boolean); }
 function normalizeProduct(p = {}) {
@@ -48,7 +48,8 @@ function renderOrders() {
   $('bottom-order-actions').classList.toggle('hidden', state.orders.length === 0 || state.readyToAnalyze);
   $('export-csv').disabled = approvedManual === 0;
   $('copy-approved').disabled = approvedManual === 0;
-  $('send-manual').disabled = approvedManual === 0;
+  $('send-manual').disabled = approvedManual === 0 || !state.extensionConnected;
+  $('extension-status').textContent = state.extensionConnected ? '확장프로그램 연결됨' : '확장프로그램 연결 확인 중…';
   renderOrderGroup('unclassified-orders', groups.unclassified, 'unclassified');
   renderOrderGroup('auto-orders', groups.auto, 'auto');
   renderOrderGroup('manual-orders', groups.manual, 'manual');
@@ -202,8 +203,23 @@ function compareOrders(names) {
   renderOrders();const missing=auto.filter(o=>o.compareStatus==='누락 의심').length;$('compare-status').textContent=`자동 품목 ${auto.length}개 중 주문 확인 ${auto.length-missing}개 · 누락 의심 ${missing}개`;
 }
 
+function extensionMessage(event) {
+  if(event.source!==window||event.origin!==window.location.origin)return;
+  const data=event.data;if(!data||data.source!=='cloverorder-extension')return;
+  if(data.type==='CLOVERORDER_EXTENSION_PONG'&&data.nonce===state.extensionNonce){
+    state.extensionConnected=true;state.extensionLastSeen=Date.now();$('extension-status').textContent='확장프로그램 연결됨';renderOrders();return;
+  }
+  if(data.type==='CLOVERORDER_QUEUE_RECEIVED'){
+    $('extension-status').textContent=data.ok?`확장프로그램 대기열 전달 완료 · ${data.count||0}개`:`확장프로그램 전달 실패 · ${data.error||'확장프로그램 상태 확인'}`;
+    if(data.ok)toast(`${data.count||0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);else toast(data.error||'확장프로그램에 전달하지 못했습니다.');
+  }
+}
+function pingExtension(){window.postMessage({source:'cloverorder-web',type:'CLOVERORDER_EXTENSION_PING',version:1,nonce:state.extensionNonce},window.location.origin);}
+
 function bind() {
   $('today').textContent=new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'}).format(new Date());
+  window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>6500){state.extensionConnected=false;renderOrders();}pingExtension();},2500);
+  setTimeout(()=>{if(!state.extensionConnected)$('extension-status').textContent='확장프로그램 미연결 · 설치 안내 확인';},3500);
   document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`${b.dataset.view}-view`));});
   $('settings-open').onclick=()=>{$('api-key').value=localStorage.getItem(API_KEY)||'';$('settings-dialog').showModal();};
   document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
@@ -220,7 +236,7 @@ function bind() {
   $('clear-photo').onclick=()=>{state.pages.forEach(page=>URL.revokeObjectURL(page.url));state.pages=[];state.image=null;state.readyToAnalyze=false;state.imageUrl='';$('album-input').value='';$('crop-area').classList.add('hidden');$('photo-actions').classList.remove('hidden');$('analyze-button').disabled=true;updatePhotoQueue();renderOrders();};
   $('crop-height').oninput=e=>{state.cropHeight=Number(e.target.value);$('photo-preview').style.clipPath=`inset(0 0 ${100-state.cropHeight}% 0)`;$('photo-preview').style.height=`${350*state.cropHeight/100}px`;};$('reset-crop').onclick=()=>{$('crop-height').value=100;state.cropHeight=100;$('photo-preview').style.clipPath='';$('photo-preview').style.height='';};
   $('analyze-button').onclick=analyze;$('export-csv').onclick=exportOrders;$('copy-approved').onclick=copyApproved;
-  $('send-manual').onclick=()=>{const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,orders:approvedManual().map(o=>({code:o.code,name:o.name,pack:o.pack,quantity:o.quantity,supplier:o.supplier}))};if(!payload.orders.length)return toast('승인된 수동주문 항목이 없습니다.');window.postMessage(payload,window.location.origin);toast(`${payload.orders.length}개 수동주문을 확장프로그램에 전달했습니다.`);};
+  $('send-manual').onclick=()=>{const orders=approvedManual();if(!orders.length)return toast('승인된 수동주문 항목이 없습니다.');if(!state.extensionConnected)return toast('확장프로그램을 설치한 뒤 다시 시도해주세요.');const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:orders.map(o=>({code:o.code,name:o.name,pack:o.pack,quantity:o.quantity,supplier:o.supplier}))};$('extension-status').textContent='확장프로그램 대기열로 전달 중…';window.postMessage(payload,window.location.origin);};
   $('compare-open').onclick=()=>$('compare-panel').classList.remove('hidden');$('compare-close').onclick=()=>$('compare-panel').classList.add('hidden');
   $('erp-csv-input').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{state.erpNames=namesFromCsv(await file.text());$('compare-run').disabled=!state.erpNames.length;$('compare-status').textContent=`${state.erpNames.length}개 품목 행을 읽었습니다.`;}catch(err){toast(`CSV 읽기 실패: ${err.message}`);}};
   $('erp-image-input').onchange=async e=>{const file=e.target.files[0];if(!file)return;$('compare-run').disabled=true;$('compare-status').textContent='화면 캡처에서 품목을 읽는 중…';try{const result=await openAiVision(file,'3초ERP 주문내역 화면에서 약품명과 코드를 읽으세요. JSON만 반환: {"items":[{"name":"약품명","code":"코드 또는 빈 문자열"}]}');state.erpNames=(result.items||[]).map(x=>({name:String(x.name||''),code:String(x.code||'')})).filter(x=>x.name||x.code);$('compare-run').disabled=!state.erpNames.length;$('compare-status').textContent=`화면 캡처에서 ${state.erpNames.length}개 품목을 읽었습니다.`;}catch(err){$('compare-status').textContent=err.message;toast(err.message);}};

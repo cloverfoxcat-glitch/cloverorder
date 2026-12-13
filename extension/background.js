@@ -1,0 +1,131 @@
+const STORAGE_KEY = 'cloverorder.extension.state.v1';
+const TRUSTED_APP_ORIGINS = new Set(['https://cloverfoxcat-glitch.github.io', 'http://localhost', 'http://127.0.0.1']);
+
+async function readState() {
+  const data = await chrome.storage.local.get(STORAGE_KEY);
+  return data[STORAGE_KEY] || { vendors: [], jobs: [] };
+}
+async function writeState(state) { await chrome.storage.local.set({ [STORAGE_KEY]: state }); }
+function trustedAppSender(sender) {
+  if (!sender.tab?.url) return false;
+  try {
+    const url = new URL(sender.tab.url);
+    return TRUSTED_APP_ORIGINS.has(url.origin) && (url.origin !== 'https://cloverfoxcat-glitch.github.io' || url.pathname.startsWith('/cloverorder/'));
+  } catch { return false; }
+}
+function safeOrder(order) {
+  const name = String(order?.name || '').trim();
+  const pack = String(order?.pack || '').trim();
+  const quantity = Number(order?.quantity);
+  if (!name || !pack || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) return null;
+  return { id: crypto.randomUUID(), code: String(order.code || '').trim(), name, pack, quantity, supplier: String(order.supplier || '').trim(), status: 'waiting', message: '' };
+}
+function vendorFor(vendors, name) {
+  const normalized = String(name || '').trim().toLocaleLowerCase('ko');
+  return vendors.find(v => String(v.name || '').trim().toLocaleLowerCase('ko') === normalized);
+}
+function originPattern(value) {
+  const url = new URL(value);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('도매처 주소는 http/https URL이어야 합니다.');
+  return `${url.protocol}//${url.host}/*`;
+}
+function waitForTab(tabId, timeoutMs = 45000) {
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const done = (error, tab) => {
+      if (finished) return;
+      finished = true; clearTimeout(timeout); chrome.tabs.onUpdated.removeListener(onUpdated);
+      error ? reject(error) : resolve(tab);
+    };
+    const onUpdated = (updatedId, changeInfo, tab) => { if (updatedId === tabId && changeInfo.status === 'complete') done(null, tab); };
+    const timeout = setTimeout(() => done(new Error('도매처 페이지 로딩 시간이 초과되었습니다.')), timeoutMs);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.get(tabId).then(tab => { if (tab.status === 'complete') done(null, tab); }).catch(error => done(error));
+  });
+}
+async function mutateGroup(jobId, groupId, mutate) {
+  const state = await readState();
+  const job = state.jobs.find(x => x.id === jobId); const group = job?.groups.find(x => x.id === groupId);
+  if (!group) return;
+  mutate(group); await writeState(state);
+}
+async function setGroupFailure(jobId, groupId, error) {
+  await mutateGroup(jobId, groupId, group => {
+    group.status = 'failed'; group.message = error;
+    group.orders.forEach(order => { if (order.status === 'waiting') { order.status = 'failed'; order.message = error; } });
+  });
+}
+async function processGroup(jobId, groupId) {
+  const state = await readState(); const job = state.jobs.find(x => x.id === jobId); const group = job?.groups.find(x => x.id === groupId);
+  if (!group) return;
+  const vendor = vendorFor(state.vendors, group.supplier);
+  if (!vendor) return setGroupFailure(jobId, groupId, `“${group.supplier}” 도매처 설정이 없습니다. 확장프로그램 설정에서 주소와 선택자를 등록하세요.`);
+  let pattern;
+  try { pattern = originPattern(vendor.url); } catch (error) { return setGroupFailure(jobId, groupId, error.message); }
+  if (!await chrome.permissions.contains({ origins: [pattern] })) return setGroupFailure(jobId, groupId, `사이트 권한이 없습니다. 확장프로그램 설정에서 ${vendor.url} 권한을 허용하세요.`);
+
+  try {
+    await mutateGroup(jobId, groupId, g => { g.status = 'searching'; g.message = '도매처 탭 여는 중'; });
+    const tab = await chrome.tabs.create({ url: vendor.url, active: true });
+    await waitForTab(tab.id);
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['wholesale-content.js'] });
+    await mutateGroup(jobId, groupId, g => { g.tabId = tab.id; g.message = '상품 검색 시작'; });
+    const result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', jobId, groupId, supplier: group.supplier, orders: group.orders, selectors: vendor.selectors || {} });
+    if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
+  } catch (error) {
+    await setGroupFailure(jobId, groupId, error.message || '도매몰 탭 처리 실패');
+  }
+}
+async function processJob(jobId) {
+  const state = await readState(); const job = state.jobs.find(x => x.id === jobId);
+  if (!job) return;
+  for (const group of job.groups) await processGroup(job.id, group.id);
+}
+async function queueOrders(orders) {
+  const state = await readState();
+  const normalized = orders.map(safeOrder).filter(Boolean);
+  if (!normalized.length) throw new Error('유효한 승인 항목이 없습니다.');
+  const groupsBySupplier = new Map();
+  for (const order of normalized) {
+    const supplier = order.supplier || '도매처 미지정';
+    if (!groupsBySupplier.has(supplier)) groupsBySupplier.set(supplier, []);
+    groupsBySupplier.get(supplier).push(order);
+  }
+  const job = {
+    id: crypto.randomUUID(), createdAt: new Date().toISOString(),
+    groups: [...groupsBySupplier.entries()].map(([supplier, items]) => ({ id: crypto.randomUUID(), supplier, status: 'waiting', message: '대기 중', tabId: null, orders: items }))
+  };
+  state.jobs = [job, ...state.jobs].slice(0, 15);
+  await writeState(state);
+  processJob(job.id).catch(error => console.error('주문 대기열 처리 실패', error));
+  return { ok: true, count: normalized.length, jobId: job.id };
+}
+async function updateItemStatus(message, sender) {
+  const tabId = sender.tab?.id;
+  const state = await readState(); const job = state.jobs.find(x => x.id === message.jobId);
+  const group = job?.groups.find(x => x.id === message.groupId);
+  if (!group || (group.tabId && group.tabId !== tabId)) return;
+  const item = group.orders.find(x => x.id === message.itemId);
+  if (!item || !['searching', 'carted', 'failed'].includes(message.status)) return;
+  item.status = message.status; item.message = String(message.message || '').slice(0, 240);
+  group.status = group.orders.some(x => x.status === 'failed') ? 'failed' : group.orders.every(x => x.status === 'carted') ? 'carted' : 'searching';
+  group.message = group.status === 'carted' ? '장바구니 담기 완료 · 결제하지 않았습니다.' : '품목 처리 중';
+  await writeState(state);
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'PING') { sendResponse({ ok: true, version: 1 }); return; }
+  if (message?.type === 'QUEUE_APPROVED_ORDERS') {
+    if (!trustedAppSender(sender)) { sendResponse({ ok: false, error: '허용된 약국 주문작업대 페이지에서만 주문을 받을 수 있습니다.' }); return; }
+    queueOrders(Array.isArray(message.orders) ? message.orders.slice(0, 250) : []).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+  if (message?.type === 'ITEM_STATUS') {
+    updateItemStatus(message, sender).then(() => sendResponse({ ok: true })).catch(error => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+  if (message?.type === 'GET_STATE') {
+    readState().then(sendResponse).catch(() => sendResponse({ vendors: [], jobs: [] }));
+    return true;
+  }
+});
