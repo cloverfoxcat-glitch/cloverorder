@@ -147,7 +147,8 @@ function parseType(value) { const v=canonical(value);if(v.includes('자동')||v=
 
 function updatePhotoQueue() {
   const queue=$('page-queue');
-  queue.innerHTML=state.pages.map((page,index)=>`<div class="page-thumb"><img src="${page.url}" alt="주문장 ${index+1}페이지"><span>${index+1}</span></div>`).join('');
+  const thumbnails=state.pages.map((page,index)=>`<div class="page-thumb"><img src="${page.url}" alt="주문장 ${index+1}페이지"><span>${index+1}</span></div>`).join('');
+  queue.innerHTML=thumbnails;$('camera-queue').innerHTML=thumbnails;
   if(state.pages.length){const latest=state.pages.at(-1);state.image=latest.blob;state.imageUrl=latest.url;$('photo-preview').src=latest.url;$('photo-name').textContent=`주문장 ${state.pages.length}장 대기 중`;$('photo-actions').classList.add('hidden');$('crop-area').classList.remove('hidden');}
   $('analyze-button').disabled=!(state.pages.length&&localStorage.getItem(API_KEY));
   $('camera-analyze').disabled=!state.pages.length;
