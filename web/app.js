@@ -548,7 +548,7 @@ function extensionMessage(event) {
   if(event.source!==window||event.origin!==window.location.origin)return;
   const data=event.data;if(!data||data.source!=='cloverorder-extension')return;
   if(data.type==='CLOVERORDER_EXTENSION_PONG'&&data.nonce===state.extensionNonce){
-    state.extensionConnected=true;state.extensionLastSeen=Date.now();updateBottomBar();return;
+    const wasConnected=state.extensionConnected;state.extensionConnected=true;state.extensionLastSeen=Date.now();if(!wasConnected)updateBottomBar();return;
   }
   if(data.type==='CLOVERORDER_QUEUE_RECEIVED'){
     $('extension-status').textContent=data.ok?`확장프로그램 대기열 전달 완료 · ${data.count||0}개`:`확장프로그램 전달 실패 · ${data.error||'확장프로그램 상태 확인'}`;
@@ -561,7 +561,7 @@ function bind() {
   bindCompositionGuards();
   $('today').textContent=new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'}).format(new Date());
   $('order-range').value=state.orderRange;$('order-range').onchange=e=>{state.orderRange=e.target.value==='today'?'today':'recent';localStorage.setItem(ORDER_RANGE_KEY,state.orderRange);refreshOrders();};
-  window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>6500){state.extensionConnected=false;updateBottomBar();}pingExtension();},2500);
+  window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>25000){state.extensionConnected=false;updateBottomBar();}pingExtension();},10000);
   setTimeout(()=>{if(!state.extensionConnected)$('extension-status').textContent='확장프로그램 미연결 · 설치 안내 확인';},3500);
   document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`${b.dataset.view}-view`));});
   $('settings-open').onclick=()=>{$('api-key').value=localStorage.getItem(API_KEY)||'';$('supabase-url').value=state.syncConfig.url;$('supabase-key').value=state.syncConfig.anonKey;$('supabase-room').value=state.syncConfig.roomKey;$('settings-dialog').showModal();};
