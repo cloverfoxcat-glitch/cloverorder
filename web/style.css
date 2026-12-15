@@ -262,8 +262,8 @@ input,select,textarea{font-size:16px}
 .rules-heading>button{flex:none}
 .supplier-rules-card summary{cursor:pointer;font-size:13px;font-weight:700;color:#314238}
 @media(max-width:760px){.results-head-actions{flex-wrap:wrap;justify-content:flex-end}.results-head-actions .result-count{margin-right:auto}.bulk-delete{padding:7px 8px;font-size:10px}.vendor-header-actions{gap:5px}.rules-heading{align-items:center}.rules-heading summary .muted{display:block;margin:4px 0 0}}
-.brand-mark.wordmark{width:auto;min-width:38px;padding:0 12px;white-space:nowrap;font-size:13px}
-@media(max-width:760px){.date-tools{align-items:center}.date-tools .date-pill{display:inline-flex;align-items:center;justify-content:center;min-height:34px;margin:0}.date-tools .order-range-label select{height:34px;min-height:34px}.brand-mark.wordmark{width:auto;height:34px;padding:0 10px;font-size:12px}}
+.brand-mark.wordmark{display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:0;height:38px;padding:0 12px;border:1px solid #176849;border-radius:12px;white-space:nowrap;font-size:13px;line-height:1}
+@media(max-width:760px){.date-tools{align-items:center!important;flex-wrap:nowrap!important;gap:8px}.date-tools .date-pill{display:inline-flex;align-items:center;justify-content:center;width:auto;height:36px;min-height:36px;margin:0;padding:0 14px}.date-tools .order-range-label{display:flex;align-items:center}.date-tools .order-range-label select{height:36px;min-height:36px;padding:0 10px}.brand-mark.wordmark{width:auto;height:38px;padding:0 12px;font-size:13px}}
 .review-heading-actions,.review-page-toolbar{display:flex;align-items:center;gap:8px}
 .review-heading-actions{flex:none}
 .review-orders-dialog{width:min(980px,calc(100% - 32px));max-width:980px;max-height:calc(100dvh - 36px);overflow:hidden;border-radius:16px;padding:20px}
@@ -283,3 +283,8 @@ input,select,textarea{font-size:16px}
 @keyframes review-slide-left{from{transform:translateX(26px);opacity:.35}to{transform:translateX(0);opacity:1}}
 @keyframes review-slide-right{from{transform:translateX(-26px);opacity:.35}to{transform:translateX(0);opacity:1}}
 @media(max-width:760px){.review-heading-actions{gap:6px}.review-heading-actions .button{padding:7px 8px;font-size:10px}.review-orders-dialog{inset:auto 0 0;margin:0;width:100%;max-width:none;max-height:92dvh;border-radius:18px 18px 0 0;padding:17px 13px calc(14px + env(safe-area-inset-bottom))}.review-orders-dialog .review-order-list,.master-list-dialog .master-list{max-height:calc(92dvh - 210px)}.review-orders-dialog .dialog-head h2{font-size:16px}.review-page-toolbar .button{font-size:10px;padding:7px 8px}.review-orders-dialog .review-order-row{min-width:610px}}
+#supplier-rules-panel{flex:1;min-width:0}
+.supplier-rule-fixed-label{font-size:16.5px!important;line-height:1.35}
+.supplier-rule-fixed-label input{width:1.25em;height:1.25em;flex:none}
+.master-list-dialog>.master-toolbar{padding:8px 0}
+.master-list-launch{min-height:80px}
