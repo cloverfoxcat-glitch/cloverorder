@@ -8,7 +8,10 @@ const ORDER_RANGE_KEY = 'cloverorder.orders.range.v1';
 const DEVICE_KEY = 'cloverorder.device.id.v1';
 const SUPPLIER_RULES_KEY = 'cloverorder.supplier-rules.v1';
 const SUPPLIER_PRIORITY_KEY = 'cloverorder.supplier-priority.v1';
-const DEFAULT_SUPPLIER_PRIORITY = ['지오팜','백제약품','신덕','티제이팜','청원양행'];
+const SUPPLIER_PRIORITY_VERSION_KEY = 'cloverorder.supplier-priority.version.v1';
+const SUPPLIER_PRIORITY_VERSION = '2';
+const DEFAULT_SUPPLIER_PRIORITY = ['신덕','지오팜','티제이팜','백제약품'];
+const EXCLUSIVE_SUPPLIER = '청원양행';
 const DEFAULT_SUPABASE_URL = 'https://ktxnfcltlxzpsxkyrvdn.supabase.co';
 const $ = id => document.getElementById(id);
 const ORDER_TYPES = { unclassified: '미분류', auto: '자동(3초ERP)', manual: '수동(거래처 담기)' };
@@ -58,10 +61,25 @@ function consumeLocalEcho(kind,row) {
 
 function list(value) { return Array.isArray(value) ? value.map(String).map(x => x.trim()).filter(Boolean) : String(value || '').split(/[;,|]/).map(x => x.trim()).filter(Boolean); }
 function loadSupplierRules() { try { const value=JSON.parse(localStorage.getItem(SUPPLIER_RULES_KEY)||'[]');return Array.isArray(value)?value.filter(rule=>rule?.keyword&&ORDER_SUPPLIERS.includes(rule.supplier)):[]; } catch { return []; } }
-function loadSupplierPriority() { try { const value=JSON.parse(localStorage.getItem(SUPPLIER_PRIORITY_KEY)||'null');if(!Array.isArray(value))return DEFAULT_SUPPLIER_PRIORITY.map(supplier=>({supplier,enabled:true}));const entries=value.map(item=>typeof item==='string'?{supplier:item,enabled:true}:item).filter(item=>ORDER_SUPPLIERS.includes(item?.supplier));const ordered=entries.map(item=>({supplier:item.supplier,enabled:item.enabled!==false}));for(const supplier of ORDER_SUPPLIERS)if(!ordered.some(item=>item.supplier===supplier))ordered.push({supplier,enabled:false});return ordered; } catch { return DEFAULT_SUPPLIER_PRIORITY.map(supplier=>({supplier,enabled:true})); } }
+function defaultSupplierPriority() { return [...DEFAULT_SUPPLIER_PRIORITY.map(supplier=>({supplier,enabled:true})),{supplier:EXCLUSIVE_SUPPLIER,enabled:false}]; }
+function loadSupplierPriority() {
+  if(localStorage.getItem(SUPPLIER_PRIORITY_VERSION_KEY)!==SUPPLIER_PRIORITY_VERSION){const defaults=defaultSupplierPriority();localStorage.setItem(SUPPLIER_PRIORITY_KEY,JSON.stringify(defaults));localStorage.setItem(SUPPLIER_PRIORITY_VERSION_KEY,SUPPLIER_PRIORITY_VERSION);return defaults;}
+  try{
+    const value=JSON.parse(localStorage.getItem(SUPPLIER_PRIORITY_KEY)||'null');if(!Array.isArray(value))return defaultSupplierPriority();
+    const entries=value.map(item=>typeof item==='string'?{supplier:item,enabled:true}:item).filter(item=>ORDER_SUPPLIERS.includes(item?.supplier));
+    const ordered=entries.filter(item=>item.supplier!==EXCLUSIVE_SUPPLIER).map(item=>({supplier:item.supplier,enabled:item.enabled!==false}));
+    for(const supplier of DEFAULT_SUPPLIER_PRIORITY)if(!ordered.some(item=>item.supplier===supplier))ordered.push({supplier,enabled:true});
+    ordered.push({supplier:EXCLUSIVE_SUPPLIER,enabled:false});return ordered;
+  }catch{return defaultSupplierPriority();}
+}
 function saveSupplierRules() { localStorage.setItem(SUPPLIER_RULES_KEY,JSON.stringify(state.supplierRules));renderSupplierRules(); }
-function saveSupplierPriority() { localStorage.setItem(SUPPLIER_PRIORITY_KEY,JSON.stringify(state.supplierPriority));renderSupplierPriority(); }
-function enabledSupplierPriority() { return state.supplierPriority.filter(entry=>typeof entry==='string'||entry.enabled!==false).map(entry=>typeof entry==='string'?entry:entry.supplier); }
+function saveSupplierPriority() {
+  const active=state.supplierPriority.filter(entry=>(typeof entry==='string'?entry:entry.supplier)!==EXCLUSIVE_SUPPLIER).map(entry=>typeof entry==='string'?{supplier:entry,enabled:true}:entry);
+  for(const supplier of DEFAULT_SUPPLIER_PRIORITY)if(!active.some(item=>item.supplier===supplier))active.push({supplier,enabled:true});
+  state.supplierPriority=[...active,{supplier:EXCLUSIVE_SUPPLIER,enabled:false}];
+  localStorage.setItem(SUPPLIER_PRIORITY_KEY,JSON.stringify(state.supplierPriority));localStorage.setItem(SUPPLIER_PRIORITY_VERSION_KEY,SUPPLIER_PRIORITY_VERSION);renderSupplierPriority();
+}
+function enabledSupplierPriority() { return state.supplierPriority.filter(entry=>{const supplier=typeof entry==='string'?entry:entry.supplier;return supplier!==EXCLUSIVE_SUPPLIER&&(typeof entry==='string'||entry.enabled!==false);}).map(entry=>typeof entry==='string'?entry:entry.supplier); }
 function normalizeProduct(p = {}) {
   const type = ['auto', 'manual', 'unclassified'].includes(p.orderType) ? p.orderType : 'unclassified';
   const supplier=String(p.supplier||p.wholesaler||'').trim();return { id: p.id || crypto.randomUUID(), code: String(p.code || p.insuranceCode || '').trim(), name: String(p.name || p.drugName || '').trim(), manufacturer:String(p.manufacturer||p.company||'').trim(), aliases: list(p.aliases || p.abbreviations), barcodes: list(p.barcodes || p.barcode), packs: list(p.packs || p.allowedPacks || p.specifications), supplier, supplierSource:p.supplierSource||(supplier?'legacy':''), supplierRuleKeyword:String(p.supplierRuleKeyword||''), fixedSupplier:!!p.fixedSupplier, orderType: type, updatedAt: String(p.updatedAt || '1970-01-01T00:00:00.000Z') };
@@ -400,9 +418,9 @@ function clearSupplierRules() {
 }
 function renderSupplierPriority() {
   const target=$('supplier-priority-list');if(!target)return;
-  target.innerHTML=state.supplierPriority.map((entry,index)=>{const supplier=typeof entry==='string'?entry:entry.supplier,enabled=typeof entry==='string'||entry.enabled!==false;return `<div class="priority-row"><label class="inline-check"><input type="checkbox" data-priority-enabled="${escapeHtml(supplier)}" ${enabled?'checked':''}/> ${escapeHtml(supplier)}</label><span class="priority-rank">${index+1}</span><button type="button" class="button secondary priority-move" data-priority-move="up" data-priority-index="${index}" ${index===0?'disabled':''}>↑</button><button type="button" class="button secondary priority-move" data-priority-move="down" data-priority-index="${index}" ${index===state.supplierPriority.length-1?'disabled':''}>↓</button></div>`;}).join('');
-  target.querySelectorAll('[data-priority-enabled]').forEach(input=>input.onchange=()=>{const entry=state.supplierPriority.find(item=>(typeof item==='string'?item:item.supplier)===input.dataset.priorityEnabled);if(typeof entry==='string'){state.supplierPriority=state.supplierPriority.map(item=>item===entry?{supplier:entry,enabled:input.checked}:item);}else entry.enabled=input.checked;saveSupplierPriority();});
-  target.querySelectorAll('[data-priority-move]').forEach(button=>button.onclick=()=>{const index=Number(button.dataset.priorityIndex),next=index+(button.dataset.priorityMove==='up'?-1:1);if(next<0||next>=state.supplierPriority.length)return;[state.supplierPriority[index],state.supplierPriority[next]]=[state.supplierPriority[next],state.supplierPriority[index]];saveSupplierPriority();});
+  target.innerHTML=state.supplierPriority.map((entry,index)=>{const supplier=typeof entry==='string'?entry:entry.supplier,exclusive=supplier===EXCLUSIVE_SUPPLIER,enabled=!exclusive&&(typeof entry==='string'||entry.enabled!==false),activeCount=state.supplierPriority.length-1;return `<div class="priority-row"><label class="inline-check"><input type="checkbox" data-priority-enabled="${escapeHtml(supplier)}" ${enabled?'checked':''} ${exclusive?'disabled':''}/> ${escapeHtml(supplier)}${exclusive?' · 지정 품목만':''}</label><span class="priority-rank">${exclusive?'전용':index+1}</span><button type="button" class="button secondary priority-move" data-priority-move="up" data-priority-index="${index}" ${exclusive||index===0?'disabled':''}>↑</button><button type="button" class="button secondary priority-move" data-priority-move="down" data-priority-index="${index}" ${exclusive||index>=activeCount-1?'disabled':''}>↓</button></div>`;}).join('');
+  target.querySelectorAll('[data-priority-enabled]').forEach(input=>input.onchange=()=>{if(input.dataset.priorityEnabled===EXCLUSIVE_SUPPLIER)return;const entry=state.supplierPriority.find(item=>(typeof item==='string'?item:item.supplier)===input.dataset.priorityEnabled);if(typeof entry==='string'){state.supplierPriority=state.supplierPriority.map(item=>item===entry?{supplier:entry,enabled:input.checked}:item);}else entry.enabled=input.checked;saveSupplierPriority();});
+  target.querySelectorAll('[data-priority-move]').forEach(button=>button.onclick=()=>{const index=Number(button.dataset.priorityIndex),next=index+(button.dataset.priorityMove==='up'?-1:1),activeCount=state.supplierPriority.length-1;if(next<0||next>=activeCount)return;[state.supplierPriority[index],state.supplierPriority[next]]=[state.supplierPriority[next],state.supplierPriority[index]];saveSupplierPriority();});
 }
 function renderAliasProductResults(query,targetId,selectedId='') {
   const target=$(targetId);if(!target)return;
@@ -960,9 +978,11 @@ function extensionMessage(event) {
     if(data.status==='carted'){order.status='장바구니 담기 완료';order.cartedAt=todayLocal();order.cartedSupplier=current;order.pendingDuplicateMerge=false;delete order.retryQuantity;order.attemptedSuppliers=[...new Set([...(order.attemptedSuppliers||[]),current])];saveOrders([order.id]);refreshOrders();toast(`${order.name} · ${current} 장바구니 담기 완료`);return;}
     if(['failed','manual_review'].includes(data.status)){
       order.attemptedSuppliers=[...new Set([...(order.attemptedSuppliers||[]),current])];
-      if(data.retryable&&!order.fixedSupplier){const tried=new Set(order.attemptedSuppliers);const next=enabledSupplierPriority().find(name=>!tried.has(name));if(next){order.supplier=next;order.status='확정';order.retryExhausted=false;saveOrders([order.id]);refreshOrders();toast(`${order.name} · ${current} 실패, ${next}로 다시 시도합니다.`);sendCartOrders([order],next);return;}}
-      if(data.retryable&&!order.fixedSupplier){order.supplier='';order.status='전 도매처 품절';order.retryExhausted=true;}else order.status='거래처 확인 필요';
-      saveOrders([order.id]);refreshOrders();toast(data.retryable?(order.fixedSupplier?`${order.name} · 고정 거래처에서 처리되지 않았습니다.`:`${order.name} · 전 도매처 품절`):`${order.name} · 거래처 확인 필요`);
+      const priority=enabledSupplierPriority(),currentIndex=priority.indexOf(current),tried=new Set(order.attemptedSuppliers),next=currentIndex>=0?priority.slice(currentIndex+1).find(name=>!tried.has(name)):'';
+      if(data.retryable&&!order.fixedSupplier&&next){order.supplier=next;order.status='확정';order.retryExhausted=false;saveOrders([order.id]);refreshOrders();toast(`${order.name} · ${current} 실패, ${next}로 다시 시도합니다.`);sendCartOrders([order],next);return;}
+      if(data.retryable&&!order.fixedSupplier&&currentIndex>=0){order.supplier='';order.status='전 도매처 품절';order.retryExhausted=true;}
+      else order.status='거래처 확인 필요';
+      saveOrders([order.id]);refreshOrders();toast(data.retryable?(order.fixedSupplier?`${order.name} · 고정 거래처에서 처리되지 않았습니다.`:currentIndex<0?`${order.name} · 자동 대체 목록에 없는 거래처라 확인이 필요합니다.`:`${order.name} · 전 도매처 품절`):`${order.name} · 거래처 확인 필요`);
     }
   }
 }
