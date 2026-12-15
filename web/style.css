@@ -192,6 +192,8 @@ input,select,textarea{font-size:16px}
 .barcode-action-row .button{min-height:46px;width:100%;font-size:13px}
 .barcode-dialog{width:min(560px,calc(100% - 24px));max-width:560px}
 .barcode-dialog video{display:block;width:100%;max-height:48vh;min-height:220px;object-fit:cover;background:#101510;border-radius:12px}
+.barcode-camera-controls{display:flex;justify-content:flex-end;margin-top:8px}
+.barcode-camera-controls .button{min-height:42px}
 .barcode-dialog #barcode-status{min-height:18px;margin:10px 2px}
 .barcode-new-form{padding:14px;margin-top:10px;background:#f7f9f6;border:1px solid #e2e9e2;border-radius:12px}
 .barcode-new-form h3{margin:0 0 4px;font-size:15px;color:#263a2d}
