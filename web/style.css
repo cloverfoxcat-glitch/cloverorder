@@ -89,7 +89,6 @@ dialog .button,.icon-button{min-height:44px}
 /* Desktop order desk; retain the compact single-column layout on phones. */
 .capture-actions{display:flex;gap:10px;margin-bottom:12px}
 .capture-actions .button{justify-content:center;min-height:48px}
-.capture-actions .barcode-open{margin-left:auto}
 .dropzone.dragover{border-color:var(--green);background:#eef7f0}
 .desk-sidebar{display:none}
 .order-group{min-width:0;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
