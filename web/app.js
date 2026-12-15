@@ -41,7 +41,7 @@ function scheduleUiFlush(delay=500) {
     if(state.pendingOrderRender){state.pendingOrderRender=false;renderOrders(true);}
     updateBottomBar();
     if(shouldSyncSnapshot&&state.syncClient){
-      Promise.all([syncMasterRows(state.master.map(p=>p.id)),syncOrderRows(state.orders.map(o=>o.id))]).catch(error=>{syncStatus('오프라인');console.warn('Supabase 초기 동기화 실패',error.message);});
+      Promise.all([syncMasterRows(state.master.map(p=>p.id)),syncOrderRows(state.orders.map(o=>o.id))]).catch(error=>{syncStatus('Offline');console.warn('Supabase 초기 동기화 실패',error.message);});
     }
   },delay);
 }
@@ -81,7 +81,7 @@ function syncStatus(label, connected=false) {
   if($('local-badge-text'))$('local-badge-text').textContent=connected?'실시간 동기화 중':'이 기기에 저장';
   if($('local-badge'))$('local-badge').classList.toggle('is-synced',connected);
 }
-function updateMetadataSyncHint() { const target=$('master-metadata-sync-status');if(!target)return;target.textContent=state.metadataSyncAvailable===false?'현재 Supabase에 메타데이터 테이블이 없습니다. web/supabase-master-metadata.sql을 한 번 실행하면 약칭·바코드가 기기 간 동기화됩니다.':'약칭·바코드는 pharmacy_master_metadata 테이블로 동기화됩니다. 최초 설정에는 web/supabase-master-metadata.sql 실행이 필요합니다.'; }
+function updateMetadataSyncHint() { const target=$('master-metadata-sync-status');if(!target)return;target.textContent=state.metadataSyncAvailable===false?'현재 Supabase에 Metadata Table이 없습니다. web/supabase-master-metadata.sql을 한 번 실행하면 약칭·Barcode가 기기 간 동기화됩니다.':'약칭·Barcode는 pharmacy_master_metadata Table로 동기화됩니다. 최초 설정에는 web/supabase-master-metadata.sql 실행이 필요합니다.'; }
 function cacheOrders() {
   for(const order of state.orders){order.workDate=order.workDate||todayLocal();order.sourceDevice=order.sourceDevice||getDeviceId();}
   localStorage.setItem(`${ORDER_CACHE_PREFIX}${state.syncConfig.roomKey}`,JSON.stringify(state.orders));
@@ -164,7 +164,7 @@ async function syncOrderRows(ids) {
 function queueMasterSync(ids) {
   if(!state.syncClient||!ids?.length)return;
   ids.forEach(id=>state.syncPendingMasters.add(id));clearTimeout(state.syncMasterTimer);
-  const flush=async()=>{if(state.composing||Date.now()<state.compositionQuietUntil){state.syncMasterTimer=setTimeout(flush,500);return;}const pending=[...state.syncPendingMasters];state.syncPendingMasters.clear();try{await syncMasterRows(pending);await syncMasterMetadata(pending);}catch(error){console.warn('Supabase 약어/바코드 메타데이터 동기화 실패. pharmacy_master_metadata 테이블을 설정하세요.',error.message);}};
+  const flush=async()=>{if(state.composing||Date.now()<state.compositionQuietUntil){state.syncMasterTimer=setTimeout(flush,500);return;}const pending=[...state.syncPendingMasters];state.syncPendingMasters.clear();try{await syncMasterRows(pending);await syncMasterMetadata(pending);}catch(error){console.warn('Supabase 약어/Barcode Metadata 동기화 실패. pharmacy_master_metadata Table을 설정하세요.',error.message);}};
   state.syncMasterTimer=setTimeout(flush,500);
 }
 function saveOrders(ids=[],deletedIds=[]) {
@@ -177,7 +177,7 @@ function saveOrders(ids=[],deletedIds=[]) {
     if(state.composing||Date.now()<state.compositionQuietUntil){state.syncOrderTimer=setTimeout(flush,500);return;}
     const upserts=[...state.syncPendingOrders],deletes=[...state.syncPendingDeletes];state.syncPendingOrders.clear();state.syncPendingDeletes.clear();
     try{await syncOrderRows(upserts);if(deletes.length){const {error}=await state.syncClient.from('pharmacy_orders').delete().in('id',deletes).eq('room_key',state.syncConfig.roomKey);if(error)throw error;}}
-    catch(error){syncStatus('오프라인');console.warn('Supabase 주문 동기화 실패',error.message);}
+    catch(error){syncStatus('Offline');console.warn('Supabase 주문 동기화 실패',error.message);}
   };
   state.syncOrderTimer=setTimeout(flush,500);
 }
@@ -222,8 +222,8 @@ function applyOrderEventNow(payload) {
 async function performSyncNow() {
   while(state.composing||Date.now()<state.compositionQuietUntil)await new Promise(resolve=>setTimeout(resolve,100));
   const config=state.syncConfig;
-  if(!config.url||!config.anonKey||!config.roomKey){if(state.syncClient&&state.syncChannel)await state.syncClient.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';state.syncClient=null;syncClientSignature='';syncStatus('오프라인 · URL, 키, 동기화 코드를 입력하세요.');return false;}
-  if(!/^[a-zA-Z0-9_-]{1,64}$/.test(config.roomKey)){syncStatus('오프라인 · 동기화 코드는 영문·숫자·-_만 사용할 수 있습니다.');return false;}
+  if(!config.url||!config.anonKey||!config.roomKey){if(state.syncClient&&state.syncChannel)await state.syncClient.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';state.syncClient=null;syncClientSignature='';syncStatus('Offline · URL, Key, 동기화 Code를 입력하세요.');return false;}
+  if(!/^[a-zA-Z0-9_-]{1,64}$/.test(config.roomKey)){syncStatus('Offline · 동기화 Code는 영문·숫자·-_만 사용할 수 있습니다.');return false;}
   if(!state.syncReady)syncStatus('연결 중…');
   try{
     const client=await ensureSyncClient(config);
@@ -239,10 +239,10 @@ async function performSyncNow() {
     }else{
       mergeMasterRows(masters.data||[]);mergeOrderRows(orders.data||[]);
       const metadataWasAvailable=state.metadataSyncAvailable;
-      try{await loadMasterMetadata();}catch(error){updateMetadataSyncHint();console.warn('Supabase 약어/바코드 메타데이터를 읽을 수 없습니다. pharmacy_master_metadata 테이블 설정을 확인하세요.',error.message);}
+      try{await loadMasterMetadata();}catch(error){updateMetadataSyncHint();console.warn('Supabase 약어/Barcode Metadata를 읽을 수 없습니다. pharmacy_master_metadata Table 설정을 확인하세요.',error.message);}
       if(metadataWasAvailable!==state.metadataSyncAvailable&&state.syncChannel){await client.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';}
       await syncMasterRows(state.master.map(p=>p.id));await syncOrderRows(state.orders.map(o=>o.id));
-      try{await syncMasterMetadata(state.master.map(p=>p.id));}catch(error){console.warn('Supabase 약어/바코드 메타데이터를 쓸 수 없습니다. pharmacy_master_metadata 테이블 설정을 확인하세요.',error.message);}
+      try{await syncMasterMetadata(state.master.map(p=>p.id));}catch(error){console.warn('Supabase 약어/Barcode Metadata를 쓸 수 없습니다. pharmacy_master_metadata Table 설정을 확인하세요.',error.message);}
     }
     cacheOrders();
     if(!state.syncChannel){
@@ -252,15 +252,15 @@ async function performSyncNow() {
       if(state.metadataSyncAvailable)channel=channel.on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_master_metadata',filter:`room_key=eq.${config.roomKey}`},applyMasterMetadataEvent);
       state.syncChannel=channel.subscribe(status=>{
           if(status==='SUBSCRIBED'){syncStatus('연결됨',true);}
-          else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){state.syncChannel=null;state.syncChannelRoom='';syncStatus('오프라인');}
+          else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){state.syncChannel=null;state.syncChannelRoom='';syncStatus('Offline');}
         });
       state.syncChannelRoom=config.roomKey;
     }
     if(!state.syncChannel)syncStatus('연결됨',true);
     if(state.syncReady)$('sync-status').textContent='연결됨 · 지금 동기화 완료';
-    else $('sync-status').textContent='데이터 동기화 완료 · 실시간 연결 중';
+    else $('sync-status').textContent='Data 동기화 완료 · 실시간 연결 중';
     return true;
-  }catch(error){syncStatus(`오프라인 · ${error.message||'연결 실패'}`);console.warn('Supabase 연결 실패',error);return false;}
+  }catch(error){syncStatus(`Offline · ${error.message||'연결 실패'}`);console.warn('Supabase 연결 실패',error);return false;}
 }
 async function syncNow() {
   if(state.syncInFlight)return state.syncInFlight;
@@ -278,7 +278,7 @@ function saveSyncConfig() {
 }
 function initializeSync() {
   $('supabase-url').value=state.syncConfig.url;$('supabase-key').value=state.syncConfig.anonKey;$('supabase-room').value=state.syncConfig.roomKey;
-  if(state.syncConfig.anonKey)syncNow();else syncStatus('오프라인 · Supabase 키를 입력하세요.');
+  if(state.syncConfig.anonKey)syncNow();else syncStatus('Offline · Supabase Key를 입력하세요.');
 }
 function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function toast(message) { const el = $('toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove('show'), 2800); }
@@ -318,7 +318,7 @@ function renderMaster(force=false) {
   const query = $('master-search').value.toLocaleLowerCase('ko').trim();
   const entries = state.master.filter(p => [p.code,p.name,p.manufacturer,...p.aliases,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType)].join(' ').toLocaleLowerCase('ko').includes(query));
   const visibleEntries=entries.slice(0,state.masterVisibleLimit);
-  $('master-rows').innerHTML = visibleEntries.map(p => `<article class="master-item" data-id="${escapeHtml(p.id)}"><div class="master-item-title"><div><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.code || '보험코드 미등록')}</small></div><div><button class="text-button edit-product" data-id="${escapeHtml(p.id)}">상세 수정</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(p.packs.join(', ')||'미등록')}</p></div><div><span>주거래도매처</span><p>${escapeHtml(normalizeOrderSupplier(p.supplier)||'미등록')}</p></div></div></article>`).join('');
+  $('master-rows').innerHTML = visibleEntries.map(p => `<article class="master-item" data-id="${escapeHtml(p.id)}"><div class="master-item-title"><div><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.code || '보험 Code 미등록')}</small></div><div><button class="text-button edit-product" data-id="${escapeHtml(p.id)}">상세 수정</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(p.packs.join(', ')||'미등록')}</p></div><div><span>주거래도매처</span><p>${escapeHtml(normalizeOrderSupplier(p.supplier)||'미등록')}</p></div></div></article>`).join('');
   const remaining=entries.length-visibleEntries.length;
   $('master-more').textContent=remaining?`더 보기 (남은 ${remaining}개)`:'';
   $('master-more').classList.toggle('hidden',remaining<=0);
@@ -355,7 +355,7 @@ function renderSupplierPriority() {
 function renderAliasProductResults(query,targetId,selectedId='') {
   const target=$(targetId);if(!target)return;
   const text=canonical(query);const matches=state.master.filter(p=>!text||[p.name,p.code,...p.aliases].some(value=>canonical(value).includes(text))).slice(0,20);
-  target.innerHTML=matches.map(product=>`<button type="button" class="alias-product-option ${selectedId===product.id?'selected':''}" data-alias-product="${escapeHtml(product.id)}"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code||'보험코드 미등록')} · ${escapeHtml(assignedSupplier(product)||'도매처 미등록')} · ${escapeHtml(product.packs.join(', ')||'규격 미등록')}</small></button>`).join('')||'<p class="list-empty">검색 결과가 없습니다.</p>';
+  target.innerHTML=matches.map(product=>`<button type="button" class="alias-product-option ${selectedId===product.id?'selected':''}" data-alias-product="${escapeHtml(product.id)}"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code||'보험 Code 미등록')} · ${escapeHtml(assignedSupplier(product)||'도매처 미등록')} · ${escapeHtml(product.packs.join(', ')||'규격 미등록')}</small></button>`).join('')||'<p class="list-empty">검색 결과가 없습니다.</p>';
   target.querySelectorAll('[data-alias-product]').forEach(button=>button.onclick=()=>{if(targetId==='alias-product-results'){state.aliasSelectedProductId=button.dataset.aliasProduct;renderAliasProductResults($('alias-product-search').value,targetId,state.aliasSelectedProductId);$('alias-register').disabled=!$('alias-input').value.trim();}else{state.selectedBarcodeProductId=button.dataset.aliasProduct;renderAliasProductResults($('barcode-product-search').value,targetId,state.selectedBarcodeProductId);$('barcode-link-save').disabled=false;}});
 }
 function renderAliases() {
@@ -377,8 +377,8 @@ function registerAlias() {
   saveMaster([product.id]);$('alias-input').value='';$('alias-product-search').value='';state.aliasSelectedProductId='';$('alias-register').disabled=true;renderAliasProductResults('', 'alias-product-results');renderAliases();toast('약칭을 기준 약품에 연결했습니다.');
 }
 function saveSupplierRule() {
-  const keyword=$('supplier-rule-keyword').value.trim(),supplier=$('supplier-rule-vendor').value;if(!keyword||!ORDER_SUPPLIERS.includes(supplier))return toast('키워드와 지정 도매처를 선택해주세요.');
-  const index=Number($('supplier-rule-save').dataset.editIndex);const duplicate=state.supplierRules.findIndex((item,i)=>i!==index&&canonical(item.keyword)===canonical(keyword));if(duplicate>=0)return toast('같은 키워드 규칙이 이미 등록되어 있습니다.');const rule={keyword,supplier,fixed:$('supplier-rule-fixed').checked};let oldKeyword='';if(Number.isInteger(index)&&index>=0&&index<state.supplierRules.length){oldKeyword=state.supplierRules[index].keyword;state.supplierRules[index]=rule;}else state.supplierRules.push(rule);
+  const keyword=$('supplier-rule-keyword').value.trim(),supplier=$('supplier-rule-vendor').value;if(!keyword||!ORDER_SUPPLIERS.includes(supplier))return toast('keyword와 지정 도매처를 선택해주세요.');
+  const index=Number($('supplier-rule-save').dataset.editIndex);const duplicate=state.supplierRules.findIndex((item,i)=>i!==index&&canonical(item.keyword)===canonical(keyword));if(duplicate>=0)return toast('같은 keyword 규칙이 이미 등록되어 있습니다.');const rule={keyword,supplier,fixed:$('supplier-rule-fixed').checked};let oldKeyword='';if(Number.isInteger(index)&&index>=0&&index<state.supplierRules.length){oldKeyword=state.supplierRules[index].keyword;state.supplierRules[index]=rule;}else state.supplierRules.push(rule);
   const changed=[];if(oldKeyword&&canonical(oldKeyword)!==canonical(keyword)){for(const product of state.master){if(product.supplierSource==='rule'&&canonical(product.supplierRuleKeyword)===canonical(oldKeyword)){product.supplier='';product.supplierSource='';product.supplierRuleKeyword='';product.fixedSupplier=false;changed.push(product.id);}}}
   delete $('supplier-rule-save').dataset.editIndex;$('supplier-rule-save').textContent='규칙 등록';$('supplier-rule-keyword').value='';$('supplier-rule-vendor').value='';$('supplier-rule-fixed').checked=false;saveSupplierRules();if(changed.length)saveMaster(changed);toast('거래처 규칙을 저장했습니다.');
 }
@@ -411,7 +411,7 @@ function updateBottomBar() {
   setDisabled($('copy-approved'),ready===0);
   setDisabled($('send-cart-orders'),ready===0||!state.extensionConnected);
   document.querySelectorAll('[data-send-vendor]').forEach(button=>{button.disabled=!state.extensionConnected||!ordersForSupplier(button.dataset.sendVendor).some(order=>!order.cartedAt);});
-  const extensionStatus=state.extensionConnected?'확장프로그램 연결됨':'확장프로그램 연결 확인 중…';
+  const extensionStatus=state.extensionConnected?'Extension 연결됨':'Extension 연결 확인 중…';
   if($('extension-status').textContent!==extensionStatus)$('extension-status').textContent=extensionStatus;
 }
 function refreshOrders(force = false) { renderOrders(force);updateBottomBar(); }
@@ -428,7 +428,7 @@ function renderReviewOrders(orders) {
     const currentPackOption=currentPack&&!packs.includes(currentPack)?`<option value="${escapeHtml(currentPack)}" selected>주문장 규격 · ${escapeHtml(currentPack)}</option>`:'';
     const packControl=packs.length?`<select class="review-control" data-field="pack" data-order="${escapeHtml(order.id)}"><option value="">규격 선택</option>${packOptions}${currentPackOption}<option value="__custom__">직접 입력…</option></select>${customPack?`<input class="review-control custom-pack" data-field="customPack" data-order="${escapeHtml(order.id)}" value="${escapeHtml(order.customPack||currentPack)}" placeholder="규격 입력" />`:''}`:`<input class="review-control custom-pack" data-field="customPack" data-order="${escapeHtml(order.id)}" value="${escapeHtml(order.customPack||currentPack)}" placeholder="규격 입력" />`;
     const mode=order.supplierSaveMode||'order';const link=`<input class="master-link-search" data-master-search="${escapeHtml(order.id)}" placeholder="기준 약품으로 연결" autocomplete="off"/><div class="master-link-results" id="order-master-results-${escapeHtml(order.id)}"></div><label class="remember-alias"><input type="checkbox" data-remember-alias="${escapeHtml(order.id)}" checked/> 이 표기를 약칭으로 기억</label>`;const failure=order.status==='전 도매처 품절'?'<em class="retry-error">확인 필요: 전 도매처 품절</em>':order.status==='거래처 확인 필요'?`<em class="retry-error">${escapeHtml(order.extensionMessage||'거래처 확인 필요')}</em>`:'';
-    return `<article class="review-order-row" data-order="${escapeHtml(order.id)}"><div class="review-product"><strong>${escapeHtml(order.name)}</strong><small>${escapeHtml(order.code||'보험코드 미등록')}${displayOrderDate(order)}${failure}</small>${link}</div><div class="review-supplier"><select class="review-control" aria-label="도매처" data-field="supplier" data-order="${escapeHtml(order.id)}"><option value="">도매처 선택</option>${supplierOptions}</select><select class="review-save-mode" aria-label="거래처 저장 방법" data-supplier-save-mode="${escapeHtml(order.id)}"><option value="order" ${mode==='order'?'selected':''}>이번 주문만 변경</option><option value="master" ${mode==='master'?'selected':''}>기본 거래처로 저장</option></select></div><div class="review-pack">${packControl}</div><input class="review-control review-quantity" type="number" min="1" max="999" step="1" aria-label="수량" data-field="quantity" data-order="${escapeHtml(order.id)}" value="${escapeHtml(order.quantity??1)}"/><button class="delete-row" data-action="delete" data-order="${escapeHtml(order.id)}" aria-label="주문 항목 삭제">×</button></article>`;
+    return `<article class="review-order-row" data-order="${escapeHtml(order.id)}"><div class="review-product"><strong>${escapeHtml(order.name)}</strong><small>${escapeHtml(order.code||'보험 Code 미등록')}${displayOrderDate(order)}${failure}</small>${link}</div><div class="review-supplier"><select class="review-control" aria-label="도매처" data-field="supplier" data-order="${escapeHtml(order.id)}"><option value="">도매처 선택</option>${supplierOptions}</select><select class="review-save-mode" aria-label="거래처 저장 방법" data-supplier-save-mode="${escapeHtml(order.id)}"><option value="order" ${mode==='order'?'selected':''}>이번 주문만 변경</option><option value="master" ${mode==='master'?'selected':''}>기본 거래처로 저장</option></select></div><div class="review-pack">${packControl}</div><input class="review-control review-quantity" type="number" min="1" max="999" step="1" aria-label="수량" data-field="quantity" data-order="${escapeHtml(order.id)}" value="${escapeHtml(order.quantity??1)}"/><button class="delete-row" data-action="delete" data-order="${escapeHtml(order.id)}" aria-label="주문 항목 삭제">×</button></article>`;
   }).join('');
   target.querySelectorAll('[data-field]').forEach(el=>el.onchange=()=>updateOrderField(el.dataset.order,el.dataset.field,el.value));
   target.querySelectorAll('[data-action]').forEach(el=>el.onclick=()=>handleOrderAction(el.dataset.action,el.dataset.order));
@@ -438,7 +438,7 @@ function renderReviewOrders(orders) {
 function renderOrderMasterResults(orderId,query) {
   const target=$(`order-master-results-${orderId}`);if(!target)return;const term=canonical(query);if(!term){target.innerHTML='';return;}
   const matches=state.master.filter(product=>[product.name,product.code,...product.aliases].some(value=>canonical(value).includes(term))).slice(0,20);
-  target.innerHTML=matches.map(product=>`<button type="button" data-link-order-product="${escapeHtml(orderId)}" data-product-id="${escapeHtml(product.id)}"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code||'코드 미등록')} · ${escapeHtml(assignedSupplier(product)||'도매처 미등록')}</small></button>`).join('')||'<small>검색 결과가 없습니다.</small>';
+  target.innerHTML=matches.map(product=>`<button type="button" data-link-order-product="${escapeHtml(orderId)}" data-product-id="${escapeHtml(product.id)}"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code||'Code 미등록')} · ${escapeHtml(assignedSupplier(product)||'도매처 미등록')}</small></button>`).join('')||'<small>검색 결과가 없습니다.</small>';
   target.querySelectorAll('[data-link-order-product]').forEach(button=>button.onclick=()=>linkOrderToProduct(orderId,button.dataset.productId));
 }
 function linkOrderToProduct(orderId,productId) {
@@ -453,7 +453,7 @@ function renderVendorCartGroups(orders) {
   const target=$('vendor-cart-groups');
   target.innerHTML=ORDER_SUPPLIERS.map(supplier=>{
     const group=ordersForSupplier(supplier,orders);
-    const rows=group.length?group.map(order=>`<article class="cart-order-row" data-order="${escapeHtml(order.id)}"><div class="cart-order-name"><strong>${escapeHtml(order.name)}${order.duplicateWarning?'<em class="duplicate-badge">오늘 이미 담김</em>':''}${order.cartedAt?'<em class="carted-badge">장바구니 담기 완료</em>':''}</strong><small>${escapeHtml(order.code||'보험코드 미등록')}${displayOrderDate(order)}${order.status==='전 도매처 품절'?'<span class="retry-error">확인 필요: 전 도매처 품절</span>':order.status==='거래처 확인 필요'?`<span class="retry-error">${escapeHtml(order.extensionMessage||'거래처 확인 필요')}</span>`:''}</small></div><div class="cart-edit-supplier"><select class="review-control" data-field="supplier" data-order="${escapeHtml(order.id)}" aria-label="도매처 변경">${ORDER_SUPPLIERS.map(name=>`<option value="${name}" ${name===normalizeOrderSupplier(order.supplier)?'selected':''}>${name}</option>`).join('')}</select><select class="review-save-mode" data-supplier-save-mode="${escapeHtml(order.id)}"><option value="order" ${order.supplierSaveMode!=='master'?'selected':''}>이번 주문만 변경</option><option value="master" ${order.supplierSaveMode==='master'?'selected':''}>기본 거래처로 저장</option></select></div><span class="cart-order-pack">${escapeHtml(order.pack)}</span><span class="cart-order-quantity">${escapeHtml(order.quantity)}개</span><button class="delete-row" data-action="delete" data-order="${escapeHtml(order.id)}" aria-label="주문 항목 삭제">×</button></article>`).join(''):'<div class="vendor-empty">담을 품목이 없습니다.</div>';
+    const rows=group.length?group.map(order=>`<article class="cart-order-row" data-order="${escapeHtml(order.id)}"><div class="cart-order-name"><strong>${escapeHtml(order.name)}${order.duplicateWarning?'<em class="duplicate-badge">오늘 이미 담김</em>':''}${order.cartedAt?'<em class="carted-badge">장바구니 담기 완료</em>':''}</strong><small>${escapeHtml(order.code||'보험 Code 미등록')}${displayOrderDate(order)}${order.status==='전 도매처 품절'?'<span class="retry-error">확인 필요: 전 도매처 품절</span>':order.status==='거래처 확인 필요'?`<span class="retry-error">${escapeHtml(order.extensionMessage||'거래처 확인 필요')}</span>`:''}</small></div><div class="cart-edit-supplier"><select class="review-control" data-field="supplier" data-order="${escapeHtml(order.id)}" aria-label="도매처 변경">${ORDER_SUPPLIERS.map(name=>`<option value="${name}" ${name===normalizeOrderSupplier(order.supplier)?'selected':''}>${name}</option>`).join('')}</select><select class="review-save-mode" data-supplier-save-mode="${escapeHtml(order.id)}"><option value="order" ${order.supplierSaveMode!=='master'?'selected':''}>이번 주문만 변경</option><option value="master" ${order.supplierSaveMode==='master'?'selected':''}>기본 거래처로 저장</option></select></div><span class="cart-order-pack">${escapeHtml(order.pack)}</span><span class="cart-order-quantity">${escapeHtml(order.quantity)}개</span><button class="delete-row" data-action="delete" data-order="${escapeHtml(order.id)}" aria-label="주문 항목 삭제">×</button></article>`).join(''):'<div class="vendor-empty">담을 품목이 없습니다.</div>';
     return `<section class="vendor-cart-group"><header><div><h4>${supplier} <span class="count">${group.length}</span></h4></div><div class="vendor-header-actions"><button type="button" class="button danger-quiet bulk-delete" data-delete-vendor="${supplier}">전체 삭제</button><button type="button" class="button secondary vendor-send" data-send-vendor="${supplier}" ${!group.length||!state.extensionConnected?'disabled':''}>장바구니 담기</button></div></header><div class="vendor-cart-list">${rows}</div></section>`;
   }).join('');
   target.querySelectorAll('[data-send-vendor]').forEach(button=>button.onclick=()=>sendCartOrders(ordersForSupplier(button.dataset.sendVendor).filter(order=>!order.cartedAt),button.dataset.sendVendor));
@@ -530,19 +530,19 @@ function openProduct(id='') {
 function download(name,content,type='text/plain;charset=utf-8') { const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000); }
 function csvCell(value) { return `"${String(value??'').replace(/"/g,'""')}"`; }
 function csvRows(rows) { return '\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n'); }
-function cartOrdersCsv(orders=readyCartOrders()) { return csvRows([['보험코드','약품명','규격','수량','도매처'],...orders.map(o=>[o.code,o.name,o.pack,o.quantity,normalizeOrderSupplier(o.supplier)])]); }
+function cartOrdersCsv(orders=readyCartOrders()) { return csvRows([['보험 Code','약품명','규격','수량','도매처'],...orders.map(o=>[o.code,o.name,o.pack,o.quantity,normalizeOrderSupplier(o.supplier)])]); }
 function exportOrders() { const orders=readyCartOrders();if(!orders.length)return toast('내보낼 장바구니 주문이 없습니다.');download(`거래처주문-${new Date().toISOString().slice(0,10)}.csv`,cartOrdersCsv(orders),'text/csv;charset=utf-8'); }
-async function copyApproved() { const orders=readyCartOrders();if(!orders.length)return toast('복사할 장바구니 주문이 없습니다.');try{await navigator.clipboard.writeText(cartOrdersCsv(orders));toast(`${orders.length}개 장바구니 주문을 복사했습니다.`);}catch{toast('클립보드 복사에 실패했습니다. CSV로 내보내주세요.');} }
+async function copyApproved() { const orders=readyCartOrders();if(!orders.length)return toast('복사할 장바구니 주문이 없습니다.');try{await navigator.clipboard.writeText(cartOrdersCsv(orders));toast(`${orders.length}개 장바구니 주문을 복사했습니다.`);}catch{toast('Clipboard 복사에 실패했습니다. CSV로 내보내주세요.');} }
 function sendCartOrders(orders,supplier='') {
   const ready=orders.filter(order=>orderCanEnterCart(order)&&!order.cartedAt);
   if(!ready.length)return toast(supplier?`${supplier}에 담을 주문이 없습니다.`:'장바구니 대기 주문이 없습니다.');
-  if(!state.extensionConnected)return toast('확장프로그램을 설치한 뒤 다시 시도해주세요.');
+  if(!state.extensionConnected)return toast('Extension을 설치한 뒤 다시 시도해주세요.');
   const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId);return{id:order.id,code:order.code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,supplier:normalizeOrderSupplier(order.supplier),fixedSupplier:!!order.fixedSupplier,attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority()};})};
   $('extension-status').textContent=supplier?`${supplier} 장바구니 대기열로 전달 중…`:'전체 거래처 장바구니 대기열로 전달 중…';
   window.postMessage(payload,window.location.origin);
 }
 function exportMaster() { download('전체약품-목록.json',JSON.stringify({version:2,products:state.master},null,2),'application/json'); }
-function exportMasterCsv() { download('전체약품-목록.csv',csvRows([['보험코드','약품명','약어','허용 규격','주문 구분','주거래 도매처','제약사','바코드'],...state.master.map(p=>[p.code,p.name,p.aliases.join('|'),p.packs.join('|'),typeLabel(p.orderType),p.supplier,p.manufacturer,p.barcodes.join('|')])]),'text/csv;charset=utf-8'); }
+function exportMasterCsv() { download('전체약품-목록.csv',csvRows([['보험 Code','약품명','약어','허용 규격','주문 구분','주거래 도매처','제약사','Barcode'],...state.master.map(p=>[p.code,p.name,p.aliases.join('|'),p.packs.join('|'),typeLabel(p.orderType),p.supplier,p.manufacturer,p.barcodes.join('|')])]),'text/csv;charset=utf-8'); }
 
 function parseCsv(text) {
   const rows=[];let row=[],cell='',quoted=false;
@@ -554,7 +554,7 @@ function importMaster(file) {
   const reader=new FileReader();reader.onload=()=>{try{
     let incoming=[];const text=String(reader.result).replace(/^\ufeff/,'');
     if(file.name.toLowerCase().endsWith('.json')){const data=JSON.parse(text);incoming=Array.isArray(data)?data:(data.products||data.master);if(!Array.isArray(incoming))throw Error('JSON 안에 products 배열이 없습니다.');}
-    else {const rows=parseCsv(text);const headers=rows.shift().map(canonical);const idx={code:headerIndex(headers,['보험코드','약품코드','코드','code','drugcode']),name:headerIndex(headers,['약품명','제품명','약품','품목명','name','drugname']),aliases:headerIndex(headers,['약어','별칭','aliases']),packs:headerIndex(headers,['허용규격','규격','포장단위','팩단위','packs']),type:headerIndex(headers,['주문구분','구분','ordertype']),supplier:headerIndex(headers,['주거래도매처','도매처','거래처','supplier']),manufacturer:headerIndex(headers,['제약사','제조사','manufacturer']),barcodes:headerIndex(headers,['바코드','바코드qr','barcode','barcodes'])};
+    else {const rows=parseCsv(text);const headers=rows.shift().map(canonical);const idx={code:headerIndex(headers,['보험 Code','보험코드','약품 Code','약품코드','Code','코드','code','drugcode']),name:headerIndex(headers,['약품명','제품명','약품','품목명','name','drugname']),aliases:headerIndex(headers,['약어','별칭','aliases']),packs:headerIndex(headers,['허용규격','규격','포장단위','팩단위','packs']),type:headerIndex(headers,['주문구분','구분','ordertype']),supplier:headerIndex(headers,['주거래도매처','도매처','거래처','supplier']),manufacturer:headerIndex(headers,['제약사','제조사','manufacturer']),barcodes:headerIndex(headers,['Barcode','바코드','Barcodeqr','barcode','barcodes'])};
       if(idx.name<0)throw Error('약품명/제품명/품목명 열을 찾지 못했습니다.');
       const backup=idx.type>=0;
       incoming=rows.filter(r=>r.some(x=>x.trim())).map(r=>({code:idx.code>=0?r[idx.code]:'',name:r[idx.name]||'',aliases:idx.aliases>=0?r[idx.aliases]:'',packs:idx.packs>=0?r[idx.packs]:'',orderType:backup?parseType(r[idx.type]):'unclassified',supplier:idx.supplier>=0?r[idx.supplier]:'',manufacturer:idx.manufacturer>=0?r[idx.manufacturer]:'',barcodes:idx.barcodes>=0?r[idx.barcodes]:''}));
@@ -567,11 +567,11 @@ function importMaster(file) {
       if(existing){Object.assign(existing,{...product,id:existing.id,updatedAt:importedAt});changedIds.add(existing.id);}
       else{product.updatedAt=importedAt;merged.push(product);changedIds.add(product.id);}
     }
-    state.master=merged;saveMaster([...changedIds]);toast(`${products.length}개 약품을 가져와 기존 보험코드·약품명 항목은 갱신했습니다.`);
+    state.master=merged;saveMaster([...changedIds]);toast(`${products.length}개 약품을 가져와 기존 보험 Code·약품명 항목은 갱신했습니다.`);
   }catch(e){toast(`가져오기 실패: ${e.message}`);}};reader.readAsText(file);
 }
 async function clearMaster() {
-  if(!window.confirm(`현재 동기화 코드(${state.syncConfig.roomKey})의 약품 목록을 비울까요?`))return;
+  if(!window.confirm(`현재 동기화 Code(${state.syncConfig.roomKey})의 약품 목록을 비울까요?`))return;
   if(state.syncInFlight)await state.syncInFlight.catch(()=>{});
   clearTimeout(state.syncMasterTimer);state.syncPendingMasters.clear();
   try{
@@ -585,21 +585,21 @@ async function clearMaster() {
     for(const key of Object.keys(localStorage))if(key===MASTER_KEY||key.startsWith(MASTER_ROOM_PREFIX))localStorage.removeItem(key);
     localStorage.removeItem(MASTER_ROOM_CURRENT_KEY);
     renderMaster(true);renderAliases();updateCounts();
-    toast(state.syncConfig.anonKey?'이 기기와 현재 동기화 코드의 약품 목록을 비웠습니다.':'이 기기의 약품 목록을 비웠습니다. Supabase 비우기는 설정에서 키를 입력한 뒤 다시 실행하세요.');
+    toast(state.syncConfig.anonKey?'이 기기와 현재 동기화 Code의 약품 목록을 비웠습니다.':'이 기기의 약품 목록을 비웠습니다. Supabase 비우기는 설정에서 Key를 입력한 뒤 다시 실행하세요.');
   }catch(error){toast(`약품 목록 비우기 실패: ${error.message||'Supabase 연결을 확인해주세요.'}`);}
 }
 function parseType(value) { const v=canonical(value);if(v.includes('자동')||v==='auto')return'auto';if(v.includes('수동')||v==='manual')return'manual';return'unclassified'; }
 
 function updatePhotoQueue() {
   const queue=$('page-queue');
-  const thumbnails=state.pages.map((page,index)=>`<div class="page-thumb"><img src="${page.url}" alt="주문장 ${index+1}페이지"><span>${index+1}</span></div>`).join('');
+  const thumbnails=state.pages.map((page,index)=>`<div class="page-thumb"><img src="${page.url}" alt="주문장 ${index+1}Page"><span>${index+1}</span></div>`).join('');
   queue.innerHTML=thumbnails;$('camera-queue').innerHTML=thumbnails;
   if(state.pages.length){const latest=state.pages.at(-1);state.image=latest.blob;state.imageUrl=latest.url;$('photo-preview').src=latest.url;$('photo-name').textContent=`주문장 ${state.pages.length}장 대기 중`;$('photo-actions').classList.add('hidden');$('crop-area').classList.remove('hidden');}
   $('camera-analyze').disabled=!state.pages.length;
-  $('camera-status').textContent=`촬영한 페이지 ${state.pages.length}장 · 앞면·뒷면을 차례로 찍으세요.`;
+  $('camera-status').textContent=`촬영한 Page ${state.pages.length}장 · 앞면·뒷면을 차례로 찍으세요.`;
 }
 function setImage(blob,name='주문장 사진') {
-  if(!blob||!blob.type?.startsWith('image/'))return toast('이미지 파일을 선택해주세요.');
+  if(!blob||!blob.type?.startsWith('image/'))return toast('Image File을 선택해주세요.');
   const page={blob,name,url:URL.createObjectURL(blob)};state.pages.push(page);state.readyToAnalyze=true;updatePhotoQueue();refreshOrders();
 }
 function stopCamera() { if(state.cameraStream){state.cameraStream.getTracks().forEach(track=>track.stop());state.cameraStream=null;}$('camera-video').srcObject=null; }
@@ -621,9 +621,9 @@ async function connectCamera() {
   state.cameraStream=stream;$('camera-video').srcObject=stream;await $('camera-video').play();
 }
 async function startCamera() {
-  if(!navigator.mediaDevices?.getUserMedia){$('camera-status').textContent='이 브라우저는 카메라 촬영을 지원하지 않습니다. 이미지 파일 업로드를 사용하세요.';$('camera-dialog').showModal();return;}
-  try{$('camera-dialog').showModal();$('camera-status').textContent='후면 카메라 연결 중…';await connectCamera();$('camera-status').textContent='주문장을 화면에 맞춘 뒤 촬영하세요.';}
-  catch(e){$('camera-status').textContent=`카메라를 열지 못했습니다: ${e.message}. 브라우저 권한을 확인하거나 이미지 파일을 선택하세요.`;stopCamera();}
+  if(!navigator.mediaDevices?.getUserMedia){$('camera-status').textContent='이 Browser는 Camera 촬영을 지원하지 않습니다. Image File Upload를 사용하세요.';$('camera-dialog').showModal();return;}
+  try{$('camera-dialog').showModal();$('camera-status').textContent='후면 Camera 연결 중…';await connectCamera();$('camera-status').textContent='주문장을 화면에 맞춘 뒤 촬영하세요.';}
+  catch(e){$('camera-status').textContent=`Camera를 열지 못했습니다: ${e.message}. Browser 권한을 확인하거나 Image File을 선택하세요.`;stopCamera();}
 }
 function scanCodeVariants(value) {
   const raw=String(value||'').trim();const code=/^\d{13,14}$/.test(raw)?raw:'';const variants=new Set(code?[code]:[]);
@@ -671,7 +671,7 @@ function stopBarcodeScanner() {
   const video=$('barcode-video');const stream=video.srcObject;
   if(stream?.getTracks)stream.getTracks().forEach(track=>track.stop());
   video.pause();video.srcObject=null;
-  state.barcodeDetector=null;state.barcodeEngine='';state.barcodeZoomRange=null;state.barcodeTorchOn=false;$('barcode-torch').hidden=true;$('barcode-torch').setAttribute('aria-pressed','false');$('barcode-torch').textContent='🔦 플래시 켜기';$('barcode-zoom-controls').hidden=true;$('barcode-snapshot').disabled=true;
+  state.barcodeDetector=null;state.barcodeEngine='';state.barcodeZoomRange=null;state.barcodeTorchOn=false;$('barcode-torch').hidden=true;$('barcode-torch').setAttribute('aria-pressed','false');$('barcode-torch').textContent='🔦 Flash 켜기';$('barcode-zoom-controls').hidden=true;$('barcode-snapshot').disabled=true;
   document.querySelectorAll('[data-barcode-zoom]').forEach(button=>{button.disabled=false;button.setAttribute('aria-pressed','false');});
 }
 function setBarcodeStatus(message,holdMs=0) {
@@ -681,7 +681,7 @@ function setBarcodeStatus(message,holdMs=0) {
 function barcodeScanningStatus() {
   const video=$('barcode-video'),track=video.srcObject?.getVideoTracks?.()[0],settings=track?.getSettings?.()||{};
   const width=video.videoWidth||settings.width,height=video.videoHeight||settings.height;
-  return `${state.barcodeEngine} · ${width&&height?`${width}×${height}`:'해상도 확인 중'} · 스캔 중`;
+  return `${state.barcodeEngine} · ${width&&height?`${width}×${height}`:'해상도 확인 중'} · Scanning`;
 }
 function updateBarcodeScanningStatus() {
   if(Date.now()>=state.barcodeStatusHoldUntil)$('barcode-status').textContent=barcodeScanningStatus();
@@ -694,7 +694,7 @@ async function openBarcodeCameraStream() {
   ];
   let lastError;
   for(const constraints of attempts){try{return await navigator.mediaDevices.getUserMedia(constraints);}catch(error){lastError=error;}}
-  throw lastError||Error('카메라에 연결할 수 없습니다.');
+  throw lastError||Error('Camera에 연결할 수 없습니다.');
 }
 async function configureBarcodeCamera(stream) {
   const track=stream.getVideoTracks()[0],capabilities=track?.getCapabilities?.()||{};
@@ -717,15 +717,15 @@ async function applyBarcodeZoom(value) {
   try{
     await track.applyConstraints({advanced:[{zoom}]});
     document.querySelectorAll('[data-barcode-zoom]').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.barcodeZoom)===zoom)));
-  }catch(error){setBarcodeStatus(`카메라 확대를 변경할 수 없습니다: ${error.message||'카메라 설정을 확인하세요.'}`,1800);}
+  }catch(error){setBarcodeStatus(`Camera 확대를 변경할 수 없습니다: ${error.message||'Camera 설정을 확인하세요.'}`,1800);}
 }
 async function toggleBarcodeTorch() {
   const track=$('barcode-video').srcObject?.getVideoTracks?.()[0];if(!track)return;
   const next=!state.barcodeTorchOn;
   try{
     await track.applyConstraints({advanced:[{torch:next}]});state.barcodeTorchOn=next;
-    const button=$('barcode-torch');button.setAttribute('aria-pressed',String(next));button.textContent=next?'🔦 플래시 끄기':'🔦 플래시 켜기';
-  }catch(error){$('barcode-status').textContent=`플래시를 변경할 수 없습니다: ${error.message||'카메라 설정을 확인하세요.'}`;}
+    const button=$('barcode-torch');button.setAttribute('aria-pressed',String(next));button.textContent=next?'🔦 Flash 끄기':'🔦 Flash 켜기';
+  }catch(error){$('barcode-status').textContent=`Flash를 변경할 수 없습니다: ${error.message||'Camera 설정을 확인하세요.'}`;}
 }
 async function createNativeBarcodeDetector() {
   if(typeof window.BarcodeDetector!=='function')return null;
@@ -785,7 +785,7 @@ async function loadZxingBarcodeReader() {
   }
 }
 async function readCurrentBarcodeFrame() {
-  const button=$('barcode-snapshot'),liveCanvas=getBarcodeScanCanvas();if(!liveCanvas)return setBarcodeStatus('카메라 화면을 준비하고 있습니다.');
+  const button=$('barcode-snapshot'),liveCanvas=getBarcodeScanCanvas();if(!liveCanvas)return setBarcodeStatus('Camera 화면을 준비하고 있습니다.');
   const canvas=document.createElement('canvas');canvas.width=liveCanvas.width;canvas.height=liveCanvas.height;canvas.getContext('2d').drawImage(liveCanvas,0,0);
   button.disabled=true;setBarcodeStatus('현재 화면 판독 중…');
   try{
@@ -793,25 +793,25 @@ async function readCurrentBarcodeFrame() {
     if(!recognized)recognized=decodeBarcodeWithZxing(canvas);
     if(!recognized)recognized=decodeBarcodeWithZxing(makeInvertedBarcodeCanvas(canvas));
     if(recognized)acceptBarcodeText(recognized);
-    else setBarcodeStatus('중앙 영역에서 코드를 찾지 못했습니다. 화면을 맞추고 다시 시도해 주세요.',2000);
+    else setBarcodeStatus('중앙 영역에서 Code를 찾지 못했습니다. 화면을 맞추고 다시 시도해 주세요.',2000);
   }finally{button.disabled=!$('barcode-video').srcObject;}
 }
 function acceptBarcodeText(raw) {
   const code=extractScannedCode(raw);
-  if(!code){$('barcode-status').textContent='코드를 읽지 못했습니다. 바코드를 화면에 맞춰 주세요.';return;}
+  if(!code){$('barcode-status').textContent='Code를 읽지 못했습니다. Barcode를 화면에 맞춰 주세요.';return;}
   if(code===state.lastBarcodeCode){clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);return;}
   if(navigator.vibrate)navigator.vibrate(80);
   state.lastBarcodeCode=code;clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);
   const product=findProductByScanCode(code);
   if(product){addScannedProduct(product,code);return;}
-  state.pendingBarcodeCode=code;state.selectedBarcodeProductId='';stopBarcodeScanner();$('barcode-new-code').value=code;$('barcode-product-search').value='';$('barcode-link-save').disabled=true;$('barcode-new-form').classList.remove('hidden');renderAliasProductResults('','barcode-product-results');setBarcodeStatus(`미등록 바코드 ${code} · 연결할 약품을 검색하세요.`,2200);$('barcode-product-search').focus();
+  state.pendingBarcodeCode=code;state.selectedBarcodeProductId='';stopBarcodeScanner();$('barcode-new-code').value=code;$('barcode-product-search').value='';$('barcode-link-save').disabled=true;$('barcode-new-form').classList.remove('hidden');renderAliasProductResults('','barcode-product-results');setBarcodeStatus(`미등록 Barcode ${code} · 연결할 약품을 검색하세요.`,2200);$('barcode-product-search').focus();
 }
 async function startBarcodeScanner() {
   if(state.barcodeStarting||state.barcodeControls||state.duplicatePending||!$('barcode-dialog').open)return;
-  if(!navigator.mediaDevices?.getUserMedia){$('barcode-status').textContent='이 브라우저에서 카메라를 사용할 수 없습니다.';return;}
+  if(!navigator.mediaDevices?.getUserMedia){$('barcode-status').textContent='이 Browser에서 Camera를 사용할 수 없습니다.';return;}
   state.barcodeStarting=true;
   try{
-    state.barcodeStatusHoldUntil=0;setBarcodeStatus('스캐너 준비 중…');
+    state.barcodeStatusHoldUntil=0;setBarcodeStatus('Scanner 준비 중…');
     const stream=await openBarcodeCameraStream();
     if(!$('barcode-dialog').open||state.pendingBarcodeCode){stream.getTracks().forEach(track=>track.stop());return;}
     const video=$('barcode-video');video.srcObject=stream;await configureBarcodeCamera(stream);await video.play();
@@ -820,9 +820,9 @@ async function startBarcodeScanner() {
     state.barcodeDetector=await createNativeBarcodeDetector();
     try{await loadZxingBarcodeReader();}catch(error){if(!state.barcodeDetector)throw error;}
     if(!$('barcode-dialog').open||!video.srcObject)return;
-    state.barcodeFrameCount=0;state.barcodeEngine=state.barcodeDetector?(state.barcodeReader?'내장 + ZXing':'내장 스캐너'):'ZXing';
+    state.barcodeFrameCount=0;state.barcodeEngine=state.barcodeDetector?(state.barcodeReader?'내장 + ZXing':'내장 Scanner'):'ZXing';
     $('barcode-snapshot').disabled=false;updateBarcodeScanningStatus();scheduleNativeBarcodeScan();
-  }catch(error){stopBarcodeScanner();setBarcodeStatus(`스캐너를 시작할 수 없습니다: ${error.message||'카메라 권한을 확인하세요.'}`);}
+  }catch(error){stopBarcodeScanner();setBarcodeStatus(`Scanner를 시작할 수 없습니다: ${error.message||'Camera 권한을 확인하세요.'}`);}
   finally{state.barcodeStarting=false;}
 }
 function openBarcodeScanner() {
@@ -837,19 +837,19 @@ function saveUnknownBarcodeProduct(event) {
   if(!product.barcodes.some(value=>[...scanCodeVariants(value)].some(codeVariant=>scanCodeVariants(code).has(codeVariant))))product.barcodes=[...product.barcodes,code];
   saveMaster([product.id]);addScannedProduct(product,code);state.pendingBarcodeCode='';state.selectedBarcodeProductId='';state.lastBarcodeCode=code;clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);$('barcode-new-form').reset();$('barcode-new-form').classList.add('hidden');startBarcodeScanner();
 }
-function captureCamera() { const video=$('camera-video');if(!video.videoWidth)return toast('카메라 화면이 준비될 때까지 기다려주세요.');const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0);canvas.toBlob(blob=>{if(blob)setImage(blob,`웹캠-${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}-${state.pages.length+1}.jpg`);},'image/jpeg',.92); }
-function croppedBlob(page) { return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const h=Math.max(1,Math.round(img.naturalHeight*state.cropHeight/100));const scale=Math.min(1,1800/img.naturalWidth);const canvas=document.createElement('canvas');canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(h*scale);canvas.getContext('2d').drawImage(img,0,0,img.naturalWidth,h,0,0,canvas.width,canvas.height);canvas.toBlob(b=>b?resolve(b):reject(Error('이미지 처리에 실패했습니다.')),'image/jpeg',.9);};img.onerror=()=>reject(Error('이미지를 열 수 없습니다.'));img.src=page.url;}); }
+function captureCamera() { const video=$('camera-video');if(!video.videoWidth)return toast('Camera 화면이 준비될 때까지 기다려주세요.');const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0);canvas.toBlob(blob=>{if(blob)setImage(blob,`Webcam-${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}-${state.pages.length+1}.jpg`);},'image/jpeg',.92); }
+function croppedBlob(page) { return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const h=Math.max(1,Math.round(img.naturalHeight*state.cropHeight/100));const scale=Math.min(1,1800/img.naturalWidth);const canvas=document.createElement('canvas');canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(h*scale);canvas.getContext('2d').drawImage(img,0,0,img.naturalWidth,h,0,0,canvas.width,canvas.height);canvas.toBlob(b=>b?resolve(b):reject(Error('Image 처리에 실패했습니다.')),'image/jpeg',.9);};img.onerror=()=>reject(Error('Image를 열 수 없습니다.'));img.src=page.url;}); }
 function blobDataUrl(blob) { return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(blob);}); }
 async function openAiVision(blob,prompt) {
-  const key=localStorage.getItem(API_KEY);if(!key)throw Error('설정에서 OpenAI API 키를 입력해주세요.');const blobs=Array.isArray(blob)?blob:[blob];const images=await Promise.all(blobs.map(blobDataUrl));
-  const content=[{type:'text',text:`이미지 ${images.length}장에 보이는 주문 품목과 보험코드를 모두 추출하세요. 페이지 간 중복 행도 빠뜨리지 마세요.`},...images.map(url=>({type:'image_url',image_url:{url,detail:'high'}}))];
+  const key=localStorage.getItem(API_KEY);if(!key)throw Error('설정에서 OpenAI API Key를 입력해주세요.');const blobs=Array.isArray(blob)?blob:[blob];const images=await Promise.all(blobs.map(blobDataUrl));
+  const content=[{type:'text',text:`Image ${images.length}장에 보이는 주문 품목과 보험 Code를 모두 추출하세요. Page 간 중복 행도 빠뜨리지 마세요.`},...images.map(url=>({type:'image_url',image_url:{url,detail:'high'}}))];
   const response=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},body:JSON.stringify({model:'gpt-4o-mini',temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:prompt},{role:'user',content}]})});
   if(!response.ok){const body=await response.json().catch(()=>({}));throw Error(body.error?.message||`OpenAI 요청 실패 (${response.status})`);}const result=await response.json();return JSON.parse(result.choices?.[0]?.message?.content||'{}');
 }
 async function analyze() {
-  const key=localStorage.getItem(API_KEY);if(!key)return toast('설정에서 API 키를 입력해주세요.');if(!state.pages.length)return toast('주문장 사진을 촬영하거나 선택해주세요.');
+  const key=localStorage.getItem(API_KEY);if(!key)return toast('설정에서 API Key를 입력해주세요.');if(!state.pages.length)return toast('주문장 사진을 촬영하거나 선택해주세요.');
   state.isAnalyzing=true;updateBottomBar();$('analyze-status').textContent='주문장 판독 중…';
-  try{const images=await Promise.all(state.pages.map(croppedBlob));const data=await openAiVision(images,`약국 주문장 판독기입니다. 전달된 모든 페이지를 하나의 주문장으로 보고 각 페이지의 모든 품목을 빠짐없이 추출하세요. 카탈로그에 등록된 약칭과 보험코드를 먼저 비교해 연결하고, 주문장에 보이는 약품명(약칭 포함)은 원문 그대로 name에 남기세요. 규격은 주문장 표기를 그대로 반환하고 보이지 않으면 빈 문자열로 반환하세요. 보이지 않는 규격은 추측하지 마세요. 카탈로그의 허용규격이 하나일 때만 앱이 보완합니다. JSON만 반환: {"items":[{"code":"보험코드 또는 빈 문자열","name":"주문장 표기","pack":"주문장 규격 또는 빈 문자열","quantity":1,"confidence":0.0,"needs_review":true}]}. 카탈로그: ${JSON.stringify(state.master.map(p=>({code:p.code,name:p.name,aliases:p.aliases,packs:p.packs,orderType:p.orderType,supplier:p.supplier,barcodes:p.barcodes})))}`);
+  try{const images=await Promise.all(state.pages.map(croppedBlob));const data=await openAiVision(images,`약국 주문장 판독기입니다. 전달된 모든 Page를 하나의 주문장으로 보고 각 Page의 모든 품목을 빠짐없이 추출하세요. Catalog에 등록된 약칭과 보험 Code를 먼저 비교해 연결하고, 주문장에 보이는 약품명(약칭 포함)은 원문 그대로 name에 남기세요. 규격은 주문장 표기를 그대로 반환하고 보이지 않으면 빈 문자열로 반환하세요. 보이지 않는 규격은 추측하지 마세요. Catalog의 허용규격이 하나일 때만 App이 보완합니다. JSON만 반환: {"items":[{"code":"보험 Code 또는 빈 문자열","name":"주문장 표기","pack":"주문장 규격 또는 빈 문자열","quantity":1,"confidence":0.0,"needs_review":true}]}. Catalog: ${JSON.stringify(state.master.map(p=>({code:p.code,name:p.name,aliases:p.aliases,packs:p.packs,orderType:p.orderType,supplier:p.supplier,barcodes:p.barcodes})))}`);
     const incoming=(Array.isArray(data.items)?data.items:[]).map(item=>{const p=findProduct(item);const slipPack=String(item.pack||'').trim();const pack=slipPack||(p?.packs.length===1?p.packs[0]:'');const rule=supplierRuleFor(p||String(item.name||''));const supplier=assignedSupplier(p||String(item.name||''));const qty=Number(item.quantity);const quantity=Number.isInteger(qty)&&qty>0?qty:1;const ready=orderCanEnterCart({pack,supplier,quantity});const customPackActive=!!(pack&&(!p||!p.packs.includes(pack)))||(!p?.packs.length&&!pack);return{id:crypto.randomUUID(),productId:p?.id||'',code:p?.code||String(item.code||'').trim(),name:p?.name||String(item.name||'').trim(),pack,quantity,supplier,customSupplier:'',customSupplierActive:false,customPack:pack,customPackActive,orderType:p?.orderType||'unclassified',fixedSupplier:!!(rule?.fixed&&supplier===rule.supplier),attemptedSuppliers:[],status:ready?'확정':'검토 필요',compareStatus:'',workDate:todayLocal(),sourceDevice:getDeviceId(),updatedAt:new Date().toISOString()};});
     const syncedMasterIds=new Set();for(const order of incoming.filter(orderCanEnterCart))syncedMasterIds.add(rememberCartOrderInMaster(order).id);if(syncedMasterIds.size)saveMaster([...syncedMasterIds]);
     queueIncomingOrders(incoming);
@@ -887,8 +887,8 @@ function extensionMessage(event) {
     const wasConnected=state.extensionConnected;state.extensionConnected=true;state.extensionLastSeen=Date.now();if(!wasConnected)updateBottomBar();return;
   }
   if(data.type==='CLOVERORDER_QUEUE_RECEIVED'){
-    $('extension-status').textContent=data.ok?`확장프로그램 대기열 전달 완료 · ${data.count||0}개`:`확장프로그램 전달 실패 · ${data.error||'확장프로그램 상태 확인'}`;
-    if(data.ok)toast(`${data.count||0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);else toast(data.error||'확장프로그램에 전달하지 못했습니다.');
+    $('extension-status').textContent=data.ok?`Extension 대기열 전달 완료 · ${data.count||0}개`:`Extension 전달 실패 · ${data.error||'Extension 상태 확인'}`;
+    if(data.ok)toast(`${data.count||0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);else toast(data.error||'Extension에 전달하지 못했습니다.');
     return;
   }
   if(data.type==='CLOVERORDER_ITEM_STATUS'){
@@ -912,15 +912,15 @@ function bind() {
   $('today').textContent=new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'}).format(new Date());
   $('order-range').value=state.orderRange;$('order-range').onchange=e=>{state.orderRange=e.target.value==='today'?'today':'recent';localStorage.setItem(ORDER_RANGE_KEY,state.orderRange);refreshOrders();};
   window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>25000){state.extensionConnected=false;updateBottomBar();}pingExtension();},10000);
-  setTimeout(()=>{if(!state.extensionConnected)$('extension-status').textContent='확장프로그램 미연결 · 설치 안내 확인';},3500);
+  setTimeout(()=>{if(!state.extensionConnected)$('extension-status').textContent='Extension 미연결 · 설치 안내 확인';},3500);
   document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`${b.dataset.view}-view`));});
   $('settings-open').onclick=()=>{$('api-key').value=localStorage.getItem(API_KEY)||'';$('supabase-url').value=state.syncConfig.url;$('supabase-key').value=state.syncConfig.anonKey;$('supabase-room').value=state.syncConfig.roomKey;$('settings-dialog').showModal();};
   document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
   $('add-order-open').onclick=()=>{$('quick-order-form').reset();$('quick-order-quantity').value='1';$('quick-order-dialog').showModal();$('quick-order-name').focus();};
   $('quick-order-form').onsubmit=addQuickOrder;
-  $('settings-form').onsubmit=e=>{e.preventDefault();const v=$('api-key').value.trim();if(v)localStorage.setItem(API_KEY,v);else localStorage.removeItem(API_KEY);saveSyncConfig();$('settings-dialog').close();updateBottomBar();toast(v?'설정을 이 브라우저에 저장했습니다.':'설정을 저장했습니다.');};
+  $('settings-form').onsubmit=e=>{e.preventDefault();const v=$('api-key').value.trim();if(v)localStorage.setItem(API_KEY,v);else localStorage.removeItem(API_KEY);saveSyncConfig();$('settings-dialog').close();updateBottomBar();toast(v?'설정을 이 Browser에 저장했습니다.':'설정을 저장했습니다.');};
   $('sync-now').onclick=()=>saveSyncConfig();
-  $('delete-key').onclick=()=>{localStorage.removeItem(API_KEY);$('api-key').value='';updateBottomBar();toast('저장된 API 키를 삭제했습니다.');};
+  $('delete-key').onclick=()=>{localStorage.removeItem(API_KEY);$('api-key').value='';updateBottomBar();toast('저장된 API Key를 삭제했습니다.');};
   $('toggle-key').onclick=()=>{$('api-key').type=$('api-key').type==='password'?'text':'password';$('toggle-key').textContent=$('api-key').type==='password'?'표시':'숨기기';};
   $('add-product').onclick=()=>openProduct();
   $('master-more').onclick=()=>{state.masterVisibleLimit+=50;renderMaster(true);};
@@ -934,7 +934,7 @@ function bind() {
   $('supplier-rule-keyword').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveSupplierRule();}};
   $('duplicate-merge').onclick=()=>resolveIncomingDuplicate(true);$('duplicate-keep').onclick=()=>resolveIncomingDuplicate(false);
   $('import-master').onclick=()=>{$('import-file').value='';$('import-file').click();};$('import-file').onchange=e=>e.target.files[0]&&importMaster(e.target.files[0]);
-  $('camera-button').onclick=startCamera;$('camera-capture').onclick=captureCamera;$('camera-analyze').onclick=()=>{if(!state.pages.length)return toast('먼저 주문장 페이지를 촬영해주세요.');$('camera-dialog').close();stopCamera();analyze();};$('camera-close').onclick=()=>{$('camera-dialog').close();stopCamera();};$('camera-dialog').addEventListener('close',stopCamera);
+  $('camera-button').onclick=startCamera;$('camera-capture').onclick=captureCamera;$('camera-analyze').onclick=()=>{if(!state.pages.length)return toast('먼저 주문장 Page를 촬영해주세요.');$('camera-dialog').close();stopCamera();analyze();};$('camera-close').onclick=()=>{$('camera-dialog').close();stopCamera();};$('camera-dialog').addEventListener('close',stopCamera);
   $('barcode-open').onclick=openBarcodeScanner;$('barcode-close').onclick=()=>{$('barcode-dialog').close();};$('barcode-torch').onclick=toggleBarcodeTorch;$('barcode-snapshot').onclick=readCurrentBarcodeFrame;document.querySelectorAll('[data-barcode-zoom]').forEach(button=>button.onclick=()=>applyBarcodeZoom(Number(button.dataset.barcodeZoom)));$('barcode-resume').onclick=resumeBarcodeScanner;$('barcode-product-search').oninput=()=>{state.selectedBarcodeProductId='';$('barcode-link-save').disabled=true;renderAliasProductResults($('barcode-product-search').value,'barcode-product-results');};$('barcode-new-form').onsubmit=saveUnknownBarcodeProduct;$('barcode-dialog').addEventListener('close',()=>{stopBarcodeScanner();state.pendingBarcodeCode='';state.selectedBarcodeProductId='';$('barcode-new-form').classList.add('hidden');});
   $('album-button').onclick=()=>$('album-input').click();$('album-input').onchange=e=>{[...e.target.files].forEach(file=>setImage(file,file.name));e.target.value='';};
   $('clear-photo').onclick=()=>{state.pages.forEach(page=>URL.revokeObjectURL(page.url));state.pages=[];state.image=null;state.readyToAnalyze=false;state.imageUrl='';$('album-input').value='';$('crop-area').classList.add('hidden');$('photo-actions').classList.remove('hidden');updatePhotoQueue();refreshOrders();};
