@@ -9,7 +9,8 @@
     "https://www.tjp.co.kr/Order/*",
     "https://tjp.co.kr/Order/*",
     "https://ibjp.co.kr/*",
-    "https://p.chungone.co.kr/*"
+    "https://p.chungone.co.kr/*",
+    "https://orderpharm.geo-pharm.com/*"
   ],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
@@ -36,7 +37,8 @@
         "https://www.tjp.co.kr/Order/*",
         "https://tjp.co.kr/Order/*",
         "https://ibjp.co.kr/*",
-        "https://p.chungone.co.kr/*"
+        "https://p.chungone.co.kr/*",
+        "https://orderpharm.geo-pharm.com/*"
       ],
       "js": ["wholesale-content.js"],
       "run_at": "document_idle"

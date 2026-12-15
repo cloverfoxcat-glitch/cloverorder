@@ -11,7 +11,8 @@
   function valueOf(el) { return el?.value ?? el?.textContent ?? ''; }
   function setField(el, value) {
     if (!el) throw new Error('설정한 입력 선택자를 찾지 못했습니다.');
-    if (el instanceof HTMLSelectElement) {
+    const view=el.ownerDocument?.defaultView;
+    if (view?.HTMLSelectElement&&el instanceof view.HTMLSelectElement) {
       const wanted = normalize(value);
       const option = [...el.options].find(x => normalize(x.textContent).includes(wanted) || normalize(x.value) === wanted);
       if (!option) throw new Error(`규격 “${value}” 항목을 찾지 못했습니다.`);
@@ -20,8 +21,9 @@
       const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
       if (setter) setter.call(el, String(value)); else el.value = String(value);
     }
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
+    const EventCtor=view?.Event||Event;
+    el.dispatchEvent(new EventCtor('input', { bubbles: true }));
+    el.dispatchEvent(new EventCtor('change', { bubbles: true }));
   }
   async function waitForResult(selector, name, timeoutMs = 12000) {
     const until = Date.now() + timeoutMs;
@@ -327,6 +329,103 @@
       }catch(error){await report(message,order,'failed',error.message||'청원양행 처리 실패');}
     }
   }
+  function validGeopharmName(name) { const value=String(name||'').trim();return Array.from(value).length>=2&&normalize(value)!=='제약'; }
+  function geoFrameDocument(frame) { try{return frame?.contentDocument||null;}catch{return null;} }
+  function geoDocumentLoaded(doc) { return !!(doc?.documentElement&&doc.readyState!=='loading'); }
+  function geoLoadingHidden(doc) {
+    if(!doc)return true;
+    const loading=doc.querySelector('.wrap-loading');if(!loading)return true;
+    if(loading.classList.contains('display-none'))return true;
+    const style=loading.ownerDocument.defaultView.getComputedStyle(loading);
+    return style.display==='none'||style.visibility==='hidden'||loading.getClientRects().length===0;
+  }
+  function geoListRows(doc) { return [...(doc?.querySelectorAll('tr[onclick*="item_detail_view"]')||[])]; }
+  function geoListSignature(doc) { return geoListRows(doc).map(row=>(row.innerText||row.textContent||'').trim()).join('\n'); }
+  async function waitForGeoList(frame,beforeDoc,beforeSignature,timeoutMs=18000) {
+    const started=Date.now(),deadline=started+timeoutMs;let lastSignature=null,stable=0;
+    while(Date.now()<deadline){
+      const doc=geoFrameDocument(frame),signature=geoListSignature(doc),loadingHidden=geoLoadingHidden(document)&&geoLoadingHidden(doc);
+      stable=signature===lastSignature?stable+1:0;
+      const refreshed=doc!==beforeDoc||signature!==beforeSignature||Date.now()-started>=1100;
+      if(geoDocumentLoaded(doc)&&loadingHidden&&refreshed&&stable>=2){await sleep(120);return {doc,rows:geoListRows(doc)};}
+      lastSignature=signature;await sleep(150);
+    }
+    throw new Error('지오팜 검색 결과 iframe 로딩 시간이 초과되었습니다.');
+  }
+  function geoDetailSignature(doc) {
+    const form=doc?.querySelector('#item_form');
+    return form?`${form.innerText||form.textContent}|${form.querySelector('#item_order_count')?.value||''}|${!!form.querySelector('#btn_add_cart')}`:'';
+  }
+  function geoElementVisible(el) {
+    if(!el)return false;
+    const style=el.ownerDocument.defaultView.getComputedStyle(el);
+    return style.display!=='none'&&style.visibility!=='hidden'&&el.getClientRects().length>0;
+  }
+  function geoDetailControls(doc) {
+    return {form:doc?.querySelector('#item_form'),quantity:doc?.querySelector('#item_form #item_order_count'),add:doc?.querySelector('#btn_add_cart')};
+  }
+  async function waitForGeoDetail(frame,beforeDoc,beforeSignature,timeoutMs=18000) {
+    const deadline=Date.now()+timeoutMs;let lastSignature=null,stable=0;
+    while(Date.now()<deadline){
+      const doc=geoFrameDocument(frame),controls=geoDetailControls(doc),signature=geoDetailSignature(doc);
+      stable=signature===lastSignature?stable+1:0;
+      const refreshed=doc!==beforeDoc||signature!==beforeSignature;
+      const ready=geoDocumentLoaded(doc)&&geoLoadingHidden(document)&&geoLoadingHidden(doc)&&refreshed&&stable>=1
+        &&controls.form&&geoElementVisible(controls.quantity)&&geoElementVisible(controls.add);
+      if(ready)return {doc,...controls};
+      lastSignature=signature;await sleep(150);
+    }
+    throw new Error('지오팜 상품 상세 iframe 또는 수량/주문담기 컨트롤을 불러오지 못했습니다.');
+  }
+  async function waitForGeoCartCompletion(timeoutMs=12000) {
+    const started=Date.now(),deadline=started+timeoutMs;let sawLoading=false,hiddenPasses=0;
+    while(Date.now()<deadline){
+      const detail=geoFrameDocument(query('#order_item_view_iframe'));
+      const hidden=geoLoadingHidden(document)&&geoLoadingHidden(detail);
+      if(!hidden){sawLoading=true;hiddenPasses=0;}
+      else if(sawLoading||Date.now()-started>=1500){hiddenPasses++;if(hiddenPasses>=2)return;}
+      await sleep(150);
+    }
+    throw new Error('지오팜 장바구니 반영 대기 시간이 초과되었습니다. 장바구니를 확인하세요.');
+  }
+  function matchGeopharmRows(rows,order) {
+    const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')];const link=cells[2]?.querySelector('a');return {row,company:textOf(cells[1]),name:String(link?.getAttribute('title')||textOf(link)||textOf(cells[2])).trim(),pack:textOf(cells[3]),code:normalize(textOf(cells[4])),stock:Number((textOf(cells[5]).replace(/,/g,'').match(/-?\d+(?:\.\d+)?/)||[])[0]||0)};})
+      .filter(item=>geoElementVisible(item.row)&&item.stock>0&&orderPackMatches(item.pack,order));
+    const code=normalize(order.code);
+    const exact=code?items.filter(item=>item.code===code):[];
+    if(exact.length===1)return {item:exact[0],method:'보험코드·규격'};
+    if(exact.length>1)return {error:'보험코드와 규격이 일치하는 지오팜 상품이 여러 개입니다. 수동 확인 필요'};
+    return bestNameMatch(items,order);
+  }
+  async function runGeopharmQueue(message) {
+    const listFrame=query('#item_list_iframe');
+    if(!listFrame){for(const order of message.orders||[])await report(message,order,'manual_review','#item_list_iframe 검색결과 창을 찾지 못했습니다. 지오팜 주문 화면을 확인하세요.');return;}
+    for(const order of message.orders||[]){
+      try{
+        await report(message,order,'searching','지오팜 상품 검색 중');
+        if(!validGeopharmName(order.name))throw new Error('지오팜 검색은 두 글자 이상 입력해야 하며 “제약” 단독 검색은 지원하지 않습니다.');
+        const nameField=query('#item_name'),pharmacyField=query('#pharm_name'),form=query('form[name="f2"]'),submit=query('input.btn_order_small2',form||document);
+        if(!nameField||!pharmacyField||!form||!submit||submit.disabled)throw new Error('지오팜 약품명 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
+        setField(pharmacyField,'');setField(nameField,String(order.name).trim());
+        const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);
+        submit.click();
+        const result=await waitForGeoList(listFrame,beforeDoc,beforeSignature);
+        if(!result.rows.length){await report(message,order,'failed','지오팜 검색 결과가 없습니다. 약품명을 확인하세요.');continue;}
+        const matched=matchGeopharmRows(result.rows,order);
+        if(!matched.item){await report(message,order,'manual_review',matched.error||'보험코드/상품명과 규격이 맞고 재고가 있는 지오팜 상품을 찾지 못했습니다.');continue;}
+        const detailFrame=query('#order_item_view_iframe');
+        if(!detailFrame)throw new Error('#order_item_view_iframe 상품상세 창을 찾지 못했습니다.');
+        const beforeDetail=geoFrameDocument(detailFrame),beforeDetailSignature=geoDetailSignature(beforeDetail);
+        const clickTarget=matched.item.row.querySelector('input.item_code')||matched.item.row;
+        clickTarget.click();
+        const detail=await waitForGeoDetail(detailFrame,beforeDetail,beforeDetailSignature);
+        if(detail.add.disabled)throw new Error('#btn_add_cart가 비활성화되어 있어 주문담기를 진행할 수 없습니다.');
+        setField(detail.quantity,order.quantity);detail.add.click();
+        await waitForGeoCartCompletion();
+        await report(message,order,'carted',`지오팜 장바구니 담기 완료 (${matched.method}). 최종 주문하기는 누르지 않았습니다.`);
+      }catch(error){await report(message,order,'failed',error.message||'지오팜 처리 실패');}
+    }
+  }
 
   function visible(el) {
     if (!(el instanceof Element)) return false;
@@ -625,7 +724,7 @@
       return true;
     }
     if (message?.type !== 'RUN_VENDOR_QUEUE') return;
-    const runner = message.adapter === 'upharm-wos' ? runUpharmQueue : message.adapter === 'tjp-darami' ? runTjpQueue : message.adapter === 'baikje' ? runBaekjeQueue : message.adapter === 'chungone' ? runChungoneQueue : runQueue;
+    const runner = message.adapter === 'upharm-wos' ? runUpharmQueue : message.adapter === 'tjp-darami' ? runTjpQueue : message.adapter === 'baikje' ? runBaekjeQueue : message.adapter === 'chungone' ? runChungoneQueue : message.adapter === 'geopharm' ? runGeopharmQueue : runQueue;
     runner(message).catch(error => console.error('거래처 주문 처리 실패', error));
     sendResponse({ ok: true });
   });

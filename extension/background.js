@@ -5,6 +5,7 @@ const UPHARM_NAMES = new Set(['신덕', '신덕약품', '유팜몰']);
 const TJP_URL = 'https://www.tjp.co.kr/Order/';
 const BAIKJE_URL = 'https://ibjp.co.kr/dist/comOrd';
 const CHUNGONE_URL = 'https://p.chungone.co.kr/order/order_list.asp';
+const GEOPHARM_URL = 'https://orderpharm.geo-pharm.com/pharmorder/order.php';
 
 async function readState() {
   const data = await chrome.storage.local.get(STORAGE_KEY);
@@ -34,6 +35,7 @@ function vendorFor(vendors, name) {
   if (['티제이팜', '티제이', 'tjp', '다람이'].some(alias => compact.includes(alias))) return { name: '티제이팜(다람이)', url: TJP_URL, adapter: 'tjp-darami' };
   if (['백제약품', '백제', 'ibjp'].some(alias => compact.includes(alias))) return { name: '백제약품', url: BAIKJE_URL, adapter: 'baikje' };
   if (['청원양행', '청원', 'chungone'].some(alias => compact.includes(alias))) return { name: '청원양행', url: CHUNGONE_URL, adapter: 'chungone' };
+  if (['지오팜', 'geopharm'].some(alias => compact.includes(alias)) || normalized.includes('geo-pharm')) return { name: '지오팜', url: GEOPHARM_URL, adapter: 'geopharm' };
   return vendors.find(v => String(v.name || '').trim().toLocaleLowerCase('ko') === normalized);
 }
 function originPattern(value) {
