@@ -15,7 +15,7 @@ function daysAgoLocal(days) { const [year,month,day]=todayLocal().split('-').map
 function isRecentOrderDate(date) { return typeof date==='string'&&date>=daysAgoLocal(2)&&date<=todayLocal(); }
 function loadCachedOrders(roomKey) { try { const rows=JSON.parse(localStorage.getItem(`${ORDER_CACHE_PREFIX}${roomKey}`)||'[]');return Array.isArray(rows)?rows.filter(o=>isRecentOrderDate(o.workDate)):[]; } catch { return []; } }
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
-const state = { master: loadMaster(), orders: loadCachedOrders(loadSyncConfig().roomKey), orderRange: localStorage.getItem(ORDER_RANGE_KEY)==='today'?'today':'recent', syncConfig: loadSyncConfig(), syncClient: null, syncChannel: null, syncReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: new Set(), syncMasterTimer: null, syncOrderTimer: null, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeStarting: false, barcodeScanTimer: null, barcodeEngine: '', barcodeTorchOn: false, pendingBarcodeCode: '', lastBarcodeCode: '', barcodeResetTimer: null, erpNames: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), orders: loadCachedOrders(loadSyncConfig().roomKey), orderRange: localStorage.getItem(ORDER_RANGE_KEY)==='today'?'today':'recent', syncConfig: loadSyncConfig(), syncClient: null, syncChannel: null, syncReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: new Set(), syncMasterTimer: null, syncOrderTimer: null, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', lastBarcodeCode: '', barcodeResetTimer: null, erpNames: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 
 function isEditableField(element) { return element instanceof HTMLElement&&element.matches('input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),textarea,select,[contenteditable="true"]'); }
 function isEditingRenderedList(kind) { const active=document.activeElement;if(!(active instanceof HTMLElement)||!active.matches('input,textarea'))return false;if(active instanceof HTMLInputElement&&['hidden','button','submit','reset','checkbox','radio','file','range'].includes(active.type))return false;return kind==='master'?!!active.closest('#master-rows'):!!active.closest('.order-cards'); }
@@ -469,7 +469,7 @@ function addScannedProduct(product,scanCode) {
     state.orders.push(order);
   }
   saveOrders([order.id]);refreshOrders();
-  $('barcode-status').textContent=`${product.name} · ${order.quantity}개 주문에 반영됨`;
+  setBarcodeStatus(`${product.name} · ${order.quantity}개 주문에 반영됨`,2200);
   toast(`${product.name} 주문 수량 ${order.quantity}개`);
 }
 function stopBarcodeScanner() {
@@ -479,12 +479,20 @@ function stopBarcodeScanner() {
   const video=$('barcode-video');const stream=video.srcObject;
   if(stream?.getTracks)stream.getTracks().forEach(track=>track.stop());
   video.pause();video.srcObject=null;
-  state.barcodeDetector=null;state.barcodeEngine='';state.barcodeTorchOn=false;$('barcode-torch').hidden=true;$('barcode-torch').setAttribute('aria-pressed','false');$('barcode-torch').textContent='🔦 플래시 켜기';
+  state.barcodeDetector=null;state.barcodeEngine='';state.barcodeZoomRange=null;state.barcodeTorchOn=false;$('barcode-torch').hidden=true;$('barcode-torch').setAttribute('aria-pressed','false');$('barcode-torch').textContent='🔦 플래시 켜기';$('barcode-zoom-controls').hidden=true;$('barcode-snapshot').disabled=true;
+  document.querySelectorAll('[data-barcode-zoom]').forEach(button=>{button.disabled=false;button.setAttribute('aria-pressed','false');});
+}
+function setBarcodeStatus(message,holdMs=0) {
+  $('barcode-status').textContent=message;
+  state.barcodeStatusHoldUntil=Math.max(state.barcodeStatusHoldUntil,Date.now()+holdMs);
 }
 function barcodeScanningStatus() {
   const video=$('barcode-video'),track=video.srcObject?.getVideoTracks?.()[0],settings=track?.getSettings?.()||{};
   const width=video.videoWidth||settings.width,height=video.videoHeight||settings.height;
   return `${state.barcodeEngine} · ${width&&height?`${width}×${height}`:'해상도 확인 중'} · 스캔 중`;
+}
+function updateBarcodeScanningStatus() {
+  if(Date.now()>=state.barcodeStatusHoldUntil)$('barcode-status').textContent=barcodeScanningStatus();
 }
 async function openBarcodeCameraStream() {
   const attempts=[
@@ -503,6 +511,21 @@ async function configureBarcodeCamera(stream) {
   }
   const torch=$('barcode-torch');
   if(capabilities.torch){torch.hidden=false;torch.disabled=false;}else{torch.hidden=true;torch.disabled=true;}
+  const zoom=capabilities.zoom;
+  if(zoom&&Number.isFinite(zoom.max)){
+    state.barcodeZoomRange={min:Number.isFinite(zoom.min)?zoom.min:1,max:zoom.max};$('barcode-zoom-controls').hidden=false;
+    document.querySelectorAll('[data-barcode-zoom]').forEach(button=>{const value=Number(button.dataset.barcodeZoom);button.disabled=value<state.barcodeZoomRange.min||value>state.barcodeZoomRange.max;});
+    const defaultZoom=Math.max(state.barcodeZoomRange.min,Math.min(2,state.barcodeZoomRange.max));
+    await applyBarcodeZoom(defaultZoom);
+  }else $('barcode-zoom-controls').hidden=true;
+}
+async function applyBarcodeZoom(value) {
+  const track=$('barcode-video').srcObject?.getVideoTracks?.()[0];if(!track||!state.barcodeZoomRange)return;
+  const zoom=Math.max(state.barcodeZoomRange.min,Math.min(value,state.barcodeZoomRange.max));
+  try{
+    await track.applyConstraints({advanced:[{zoom}]});
+    document.querySelectorAll('[data-barcode-zoom]').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.barcodeZoom)===zoom)));
+  }catch(error){setBarcodeStatus(`카메라 확대를 변경할 수 없습니다: ${error.message||'카메라 설정을 확인하세요.'}`,1800);}
 }
 async function toggleBarcodeTorch() {
   const track=$('barcode-video').srcObject?.getVideoTracks?.()[0];if(!track)return;
@@ -522,54 +545,92 @@ async function createNativeBarcodeDetector() {
     return new window.BarcodeDetector({formats});
   }catch{return null;}
 }
+function getBarcodeScanCanvas() {
+  const video=$('barcode-video');if(!video.videoWidth||!video.videoHeight)return null;
+  const side=Math.min(video.videoWidth,video.videoHeight)*.72;
+  $('barcode-aim-guide').style.width=`${Math.min(video.clientWidth,video.clientHeight)*.72}px`;
+  if(!state.barcodeCanvas)state.barcodeCanvas=document.createElement('canvas');
+  const canvas=state.barcodeCanvas,size=Math.max(720,Math.min(1080,Math.round(side)));
+  if(canvas.width!==size||canvas.height!==size){canvas.width=size;canvas.height=size;}
+  const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)return null;
+  context.drawImage(video,(video.videoWidth-side)/2,(video.videoHeight-side)/2,side,side,0,0,size,size);
+  return canvas;
+}
+function makeInvertedBarcodeCanvas(canvas) {
+  if(!state.barcodeInvertedCanvas)state.barcodeInvertedCanvas=document.createElement('canvas');
+  const inverted=state.barcodeInvertedCanvas;
+  if(inverted.width!==canvas.width||inverted.height!==canvas.height){inverted.width=canvas.width;inverted.height=canvas.height;}
+  const context=inverted.getContext('2d',{willReadFrequently:true});if(!context)return null;
+  const pixels=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height);
+  for(let i=0;i<pixels.data.length;i+=4){pixels.data[i]=255-pixels.data[i];pixels.data[i+1]=255-pixels.data[i+1];pixels.data[i+2]=255-pixels.data[i+2];}
+  context.putImageData(pixels,0,0);return inverted;
+}
+async function detectBarcodeFromCanvas(canvas) {
+  if(!state.barcodeDetector)return null;
+  try{return (await state.barcodeDetector.detect(canvas))?.[0]?.rawValue||null;}catch{return null;}
+}
+function decodeBarcodeWithZxing(canvas) {
+  if(!state.barcodeReader||!canvas)return null;
+  try{return state.barcodeReader.decodeFromCanvas(canvas)?.getText()||null;}catch{return null;}
+}
 function scheduleNativeBarcodeScan() {
   clearTimeout(state.barcodeScanTimer);
   state.barcodeScanTimer=setTimeout(async()=>{
-    const video=$('barcode-video');
-    if(!$('barcode-dialog').open||!video.srcObject||state.pendingBarcodeCode)return;
-    try{
-      const results=await state.barcodeDetector.detect(video);
-      if(results?.length)acceptBarcodeText(results[0].rawValue||'');
-    }catch{}
-    if(state.barcodeDetector&&video.srcObject&&$('barcode-dialog').open&&!state.pendingBarcodeCode){$('barcode-status').textContent=barcodeScanningStatus();scheduleNativeBarcodeScan();}
-  },130);
+    const video=$('barcode-video');if(!$('barcode-dialog').open||!video.srcObject||state.pendingBarcodeCode)return;
+    state.barcodeLastScanAt=Date.now();const canvas=getBarcodeScanCanvas();let recognized=null;state.barcodeFrameCount++;
+    if(canvas){recognized=await detectBarcodeFromCanvas(canvas);if(!recognized&&state.barcodeReader&&(!state.barcodeDetector||state.barcodeFrameCount%3===0))recognized=decodeBarcodeWithZxing(canvas);}
+    if(recognized)acceptBarcodeText(recognized);
+    if(video.srcObject&&$('barcode-dialog').open&&!state.pendingBarcodeCode){updateBarcodeScanningStatus();scheduleNativeBarcodeScan();}
+  },Math.max(0,150-(Date.now()-state.barcodeLastScanAt)));
 }
-async function startZxingBarcodeScan(video) {
+async function loadZxingBarcodeReader() {
   const [{BrowserMultiFormatReader},{BarcodeFormat,DecodeHintType}]=await Promise.all([
     import('https://esm.sh/@zxing/browser@0.1.5?bundle'),import('https://esm.sh/@zxing/library@0.21.3?bundle')
   ]);
-  if(!$('barcode-dialog').open||state.pendingBarcodeCode)return;
   if(!state.barcodeReader){
     const hints=new Map();hints.set(DecodeHintType.TRY_HARDER,true);hints.set(DecodeHintType.POSSIBLE_FORMATS,[BarcodeFormat.DATA_MATRIX,BarcodeFormat.QR_CODE,BarcodeFormat.EAN_13,BarcodeFormat.EAN_8,BarcodeFormat.CODE_128]);
     state.barcodeReader=new BrowserMultiFormatReader(hints,{delayBetweenScanAttempts:100,delayBetweenScanSuccess:100});
   }
-  state.barcodeEngine='ZXing';
-  state.barcodeControls=await state.barcodeReader.decodeFromVideoElement(video,result=>{if(result)acceptBarcodeText(result.getText());});
+}
+async function readCurrentBarcodeFrame() {
+  const button=$('barcode-snapshot'),liveCanvas=getBarcodeScanCanvas();if(!liveCanvas)return setBarcodeStatus('카메라 화면을 준비하고 있습니다.');
+  const canvas=document.createElement('canvas');canvas.width=liveCanvas.width;canvas.height=liveCanvas.height;canvas.getContext('2d').drawImage(liveCanvas,0,0);
+  button.disabled=true;setBarcodeStatus('현재 화면 판독 중…');
+  try{
+    let recognized=await detectBarcodeFromCanvas(canvas);
+    if(!recognized)recognized=decodeBarcodeWithZxing(canvas);
+    if(!recognized)recognized=decodeBarcodeWithZxing(makeInvertedBarcodeCanvas(canvas));
+    if(recognized)acceptBarcodeText(recognized);
+    else setBarcodeStatus('중앙 영역에서 코드를 찾지 못했습니다. 화면을 맞추고 다시 시도해 주세요.',2000);
+  }finally{button.disabled=!$('barcode-video').srcObject;}
 }
 function acceptBarcodeText(raw) {
   const code=extractScannedCode(raw);
   if(!code){$('barcode-status').textContent='코드를 읽지 못했습니다. 바코드를 화면에 맞춰 주세요.';return;}
   if(code===state.lastBarcodeCode){clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);return;}
+  if(navigator.vibrate)navigator.vibrate(80);
   state.lastBarcodeCode=code;clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);
   const product=findProductByScanCode(code);
   if(product){addScannedProduct(product,code);return;}
-  state.pendingBarcodeCode=code;stopBarcodeScanner();$('barcode-new-code').value=code;$('barcode-new-name').value='';$('barcode-new-pack').value='';$('barcode-new-mode').value='';$('barcode-new-form').classList.remove('hidden');$('barcode-status').textContent=`마스터에 없는 코드: ${code} · 정보를 등록해 주세요.`;$('barcode-new-name').focus();
+  state.pendingBarcodeCode=code;stopBarcodeScanner();$('barcode-new-code').value=code;$('barcode-new-name').value='';$('barcode-new-pack').value='';$('barcode-new-mode').value='';$('barcode-new-form').classList.remove('hidden');setBarcodeStatus(`마스터에 없는 코드: ${code} · 정보를 등록해 주세요.`,2200);$('barcode-new-name').focus();
 }
 async function startBarcodeScanner() {
   if(state.barcodeStarting||state.barcodeControls||!$('barcode-dialog').open)return;
   if(!navigator.mediaDevices?.getUserMedia){$('barcode-status').textContent='이 브라우저에서 카메라를 사용할 수 없습니다.';return;}
   state.barcodeStarting=true;
   try{
-    $('barcode-status').textContent='스캐너 준비 중…';
+    state.barcodeStatusHoldUntil=0;setBarcodeStatus('스캐너 준비 중…');
     const stream=await openBarcodeCameraStream();
     if(!$('barcode-dialog').open||state.pendingBarcodeCode){stream.getTracks().forEach(track=>track.stop());return;}
     const video=$('barcode-video');video.srcObject=stream;await configureBarcodeCamera(stream);await video.play();
     if(!video.videoWidth)await Promise.race([new Promise(resolve=>video.addEventListener('loadedmetadata',resolve,{once:true})),new Promise(resolve=>setTimeout(resolve,2000))]);
     if(!$('barcode-dialog').open||!video.srcObject)return;
     state.barcodeDetector=await createNativeBarcodeDetector();
-    if(state.barcodeDetector){state.barcodeEngine='내장 스캐너';$('barcode-status').textContent=barcodeScanningStatus();scheduleNativeBarcodeScan();}
-    else {await startZxingBarcodeScan(video);$('barcode-status').textContent=barcodeScanningStatus();}
-  }catch(error){stopBarcodeScanner();$('barcode-status').textContent=`스캐너를 시작할 수 없습니다: ${error.message||'카메라 권한을 확인하세요.'}`;}
+    try{await loadZxingBarcodeReader();}catch(error){if(!state.barcodeDetector)throw error;}
+    if(!$('barcode-dialog').open||!video.srcObject)return;
+    state.barcodeFrameCount=0;state.barcodeEngine=state.barcodeDetector?(state.barcodeReader?'내장 + ZXing':'내장 스캐너'):'ZXing';
+    $('barcode-snapshot').disabled=false;updateBarcodeScanningStatus();scheduleNativeBarcodeScan();
+  }catch(error){stopBarcodeScanner();setBarcodeStatus(`스캐너를 시작할 수 없습니다: ${error.message||'카메라 권한을 확인하세요.'}`);}
   finally{state.barcodeStarting=false;}
 }
 function openBarcodeScanner() {
@@ -667,7 +728,7 @@ function bind() {
   $('master-search').oninput=handleMasterSearchInput;$('export-master').onclick=exportMaster;$('export-master-csv').onclick=exportMasterCsv;
   $('import-master').onclick=()=>{$('import-file').value='';$('import-file').click();};$('import-file').onchange=e=>e.target.files[0]&&importMaster(e.target.files[0]);
   $('camera-button').onclick=startCamera;$('camera-capture').onclick=captureCamera;$('camera-analyze').onclick=()=>{if(!state.pages.length)return toast('먼저 주문장 페이지를 촬영해주세요.');$('camera-dialog').close();stopCamera();analyze();};$('camera-close').onclick=()=>{$('camera-dialog').close();stopCamera();};$('camera-dialog').addEventListener('close',stopCamera);
-  $('barcode-open').onclick=openBarcodeScanner;$('barcode-close').onclick=()=>{$('barcode-dialog').close();};$('barcode-torch').onclick=toggleBarcodeTorch;$('barcode-resume').onclick=resumeBarcodeScanner;$('barcode-new-form').onsubmit=saveUnknownBarcodeProduct;$('barcode-dialog').addEventListener('close',()=>{stopBarcodeScanner();state.pendingBarcodeCode='';$('barcode-new-form').classList.add('hidden');});
+  $('barcode-open').onclick=openBarcodeScanner;$('barcode-close').onclick=()=>{$('barcode-dialog').close();};$('barcode-torch').onclick=toggleBarcodeTorch;$('barcode-snapshot').onclick=readCurrentBarcodeFrame;document.querySelectorAll('[data-barcode-zoom]').forEach(button=>button.onclick=()=>applyBarcodeZoom(Number(button.dataset.barcodeZoom)));$('barcode-resume').onclick=resumeBarcodeScanner;$('barcode-new-form').onsubmit=saveUnknownBarcodeProduct;$('barcode-dialog').addEventListener('close',()=>{stopBarcodeScanner();state.pendingBarcodeCode='';$('barcode-new-form').classList.add('hidden');});
   $('album-button').onclick=()=>$('album-input').click();$('album-input').onchange=e=>{[...e.target.files].forEach(file=>setImage(file,file.name));e.target.value='';};
   $('dropzone').ondragover=e=>{e.preventDefault();$('dropzone').classList.add('dragover');};$('dropzone').ondragleave=()=>$('dropzone').classList.remove('dragover');$('dropzone').ondrop=e=>{e.preventDefault();$('dropzone').classList.remove('dragover');[...e.dataTransfer.files].forEach(file=>setImage(file,file.name));};
   $('clear-photo').onclick=()=>{state.pages.forEach(page=>URL.revokeObjectURL(page.url));state.pages=[];state.image=null;state.readyToAnalyze=false;state.imageUrl='';$('album-input').value='';$('crop-area').classList.add('hidden');$('photo-actions').classList.remove('hidden');updatePhotoQueue();refreshOrders();};
