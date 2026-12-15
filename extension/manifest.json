@@ -7,7 +7,9 @@
   "host_permissions": [
     "https://www.upharmmall.co.kr/*",
     "https://www.tjp.co.kr/Order/*",
-    "https://tjp.co.kr/Order/*"
+    "https://tjp.co.kr/Order/*",
+    "https://ibjp.co.kr/*",
+    "https://p.chungone.co.kr/*"
   ],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
@@ -32,7 +34,9 @@
       "matches": [
         "https://www.upharmmall.co.kr/*",
         "https://www.tjp.co.kr/Order/*",
-        "https://tjp.co.kr/Order/*"
+        "https://tjp.co.kr/Order/*",
+        "https://ibjp.co.kr/*",
+        "https://p.chungone.co.kr/*"
       ],
       "js": ["wholesale-content.js"],
       "run_at": "document_idle"
