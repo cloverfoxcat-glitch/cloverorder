@@ -26,7 +26,7 @@ function safeOrder(order) {
   if (!name || !pack || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) return null;
   const aliases = Array.isArray(order.aliases) ? order.aliases.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
   const packs = Array.isArray(order.packs) ? order.packs.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
-  return { id: crypto.randomUUID(), code: String(order.code || '').trim(), name, aliases, pack, packs, quantity, supplier: String(order.supplier || '').trim(), status: 'waiting', message: '' };
+  return { id: String(order.id||crypto.randomUUID()), code: String(order.code || '').trim(), name, aliases, pack, packs, quantity, supplier: String(order.supplier || '').trim(), fixedSupplier: !!order.fixedSupplier, attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).slice(0,5):[], status: 'waiting', message: '' };
 }
 function vendorFor(vendors, name) {
   const normalized = String(name || '').trim().toLocaleLowerCase('ko');
@@ -64,10 +64,18 @@ async function mutateGroup(jobId, groupId, mutate) {
   mutate(group); await writeState(state);
 }
 async function setGroupFailure(jobId, groupId, error) {
-  await mutateGroup(jobId, groupId, group => {
-    group.status = 'failed'; group.message = error;
-    group.orders.forEach(order => { if (order.status === 'waiting') { order.status = 'failed'; order.message = error; } });
-  });
+  const state=await readState();const job=state.jobs.find(x=>x.id===jobId);const group=job?.groups.find(x=>x.id===groupId);if(!group)return;
+  const ambiguous=/여러 개|후보가 \d+개|임의로 담지|수동 확인 필요|특정하지 못|눌렀지만|확인하지 못했/i.test(error);const retryable=!ambiguous&&/검색\s*결과|찾지 못|재고 0|재고가 없|품절|주문\s*불가|주문불가|비활성|상품을 찾|일치하는 품목|단가 오류|결과가 0건|out of stock|sold out|not found|no results|unavailable|disabled/i.test(error);
+  group.status='failed';group.message=error;
+  for(const order of group.orders){
+    if(order.status==='waiting'){order.status='failed';order.message=error;order.retryable=retryable;}
+  }
+  await writeState(state);
+  for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
+}
+async function reportItemToApp(job,order,supplier) {
+  if(!job?.sourceTabId)return;
+  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:order.supplier||supplier,status:order.status,message:order.message||'',retryable:!!order.retryable}});}catch{}
 }
 async function setGroupLoginRequired(jobId, groupId, message) {
   await mutateGroup(jobId, groupId, group => {
@@ -164,7 +172,7 @@ async function processJob(jobId) {
   if (!job) return;
   for (const group of job.groups) await processGroup(job.id, group.id);
 }
-async function queueOrders(orders) {
+async function queueOrders(orders, sourceTabId) {
   const state = await readState();
   const normalized = orders.map(safeOrder).filter(Boolean);
   if (!normalized.length) throw new Error('유효한 승인 항목이 없습니다.');
@@ -177,7 +185,7 @@ async function queueOrders(orders) {
     groupsBySupplier.get(groupKey).orders.push(order);
   }
   const job = {
-    id: crypto.randomUUID(), createdAt: new Date().toISOString(),
+    id: crypto.randomUUID(), createdAt: new Date().toISOString(), sourceTabId,
     groups: [...groupsBySupplier.values()].map(group => ({ id: crypto.randomUUID(), ...group, status: 'waiting', message: '대기 중', tabId: null }))
   };
   state.jobs = [job, ...state.jobs].slice(0, 15);
@@ -193,19 +201,21 @@ async function updateItemStatus(message, sender) {
   const item = group.orders.find(x => x.id === message.itemId);
   if (!item || !['searching', 'carted', 'failed', 'login_required', 'manual_review'].includes(message.status)) return;
   item.status = message.status; item.message = String(message.message || '').slice(0, 240);
+  item.retryable = !!message.retryable;
   group.status = group.orders.some(x => x.status === 'login_required') ? 'login_required'
     : group.orders.some(x => x.status === 'manual_review') ? 'manual_review'
       : group.orders.some(x => x.status === 'failed') ? 'failed'
         : group.orders.every(x => x.status === 'carted') ? 'carted' : 'searching';
   group.message = group.status === 'carted' ? '장바구니 담기 완료 · 결제하지 않았습니다.' : item.message || '품목 처리 중';
   await writeState(state);
+  await reportItemToApp(job,item,group.supplier);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'PING') { sendResponse({ ok: true, version: 1 }); return; }
   if (message?.type === 'QUEUE_APPROVED_ORDERS') {
     if (!trustedAppSender(sender)) { sendResponse({ ok: false, error: '허용된 약국 주문작업대 페이지에서만 주문을 받을 수 있습니다.' }); return; }
-    queueOrders(Array.isArray(message.orders) ? message.orders.slice(0, 250) : []).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
+    queueOrders(Array.isArray(message.orders) ? message.orders.slice(0, 250) : [],sender.tab.id).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
     return true;
   }
   if (message?.type === 'ITEM_STATUS') {

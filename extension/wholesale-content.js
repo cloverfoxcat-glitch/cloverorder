@@ -36,7 +36,8 @@
     throw new Error(`검색 결과에서 “${name}”을 찾지 못했습니다.`);
   }
   async function report(message, order, status, text) {
-    await chrome.runtime.sendMessage({ type: 'ITEM_STATUS', jobId: message.jobId, groupId: message.groupId, itemId: order.id, status, message: text });
+    const detail=String(text||'');const ambiguous=/여러 개|후보가 \d+개|임의로 담지|수동 확인 필요|특정하지 못|눌렀지만|확인하지 못했/i.test(detail);const retryable=['failed','manual_review'].includes(status)&&!ambiguous&&/검색\s*결과|찾지 못|재고 0|재고가 없|품절|주문\s*불가|주문불가|비활성|상품을 찾|일치하는 품목|단가 오류|결과가 0건|out of stock|sold out|not found|no results|unavailable|disabled/i.test(detail);
+    await chrome.runtime.sendMessage({ type: 'ITEM_STATUS', jobId: message.jobId, groupId: message.groupId, itemId: order.id, status, message: text, retryable });
   }
   async function runQueue(message) {
     const s = message.selectors || {};

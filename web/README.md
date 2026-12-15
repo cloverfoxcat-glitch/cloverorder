@@ -17,6 +17,10 @@ npm run build
 
 저장소의 **Settings → Pages → Build and deployment → Source**를 **GitHub Actions**로 설정한 뒤 `main` 브랜치에 `web/` 변경을 올리면 `.github/workflows/pages.yml`이 `web/dist`를 빌드하고 게시합니다.
 
+## 약칭·바코드 동기화
+
+약칭, 바코드, 제약사명과 거래처 규칙 메타데이터를 여러 기기에서 공유하려면 Supabase SQL 편집기에서 [`supabase-master-metadata.sql`](./supabase-master-metadata.sql)을 한 번 실행하세요. 이 보조 테이블이 없어도 기존 마스터/주문 동기화와 이 브라우저의 로컬 기능은 계속 동작합니다.
+
 ## 사용 순서
 
 1. 예외 품목 마스터에서 보험코드, 약품명, 약어, 허용 규격, 주거래 도매처를 등록합니다. JSON 백업 및 JSON/CSV 가져오기를 지원합니다.

@@ -10,6 +10,12 @@
   const nonces = new Set();
   const sendPageMessage = (payload, targetOrigin) => window.postMessage({ source, ...payload }, targetOrigin);
 
+  chrome.runtime.onMessage.addListener(message => {
+    if (message?.type === 'APP_ITEM_STATUS') {
+      sendPageMessage({ type: 'CLOVERORDER_ITEM_STATUS', ...message.payload }, location.origin);
+    }
+  });
+
   window.addEventListener('message', async event => {
     if (event.source !== window || event.origin !== location.origin || !trustedPage()) return;
     const message = event.data;
