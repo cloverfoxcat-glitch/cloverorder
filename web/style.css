@@ -89,6 +89,7 @@ dialog .button,.icon-button{min-height:44px}
 /* Desktop order desk; retain the compact single-column layout on phones. */
 .capture-actions{display:flex;gap:10px;margin-bottom:12px}
 .capture-actions .button{justify-content:center;min-height:48px}
+.capture-actions .barcode-open{margin-left:auto}
 .dropzone.dragover{border-color:var(--green);background:#eef7f0}
 .desk-sidebar{display:none}
 .order-group{min-width:0;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
@@ -165,7 +166,9 @@ input,select,textarea{font-size:16px}
   .group-heading h3{font-size:13px}
   .group-heading p{font-size:10px}
   .compare-actions{flex-wrap:wrap}
-  .capture-actions{display:grid;grid-template-columns:1fr}
+  .capture-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+  .capture-actions .button{width:100%;min-width:0;min-height:54px;padding:8px 5px;font-size:11px;line-height:1.35;white-space:normal}
+  .capture-actions .barcode-open{margin-left:0}
   .bottom-order-actions{grid-template-columns:1fr .65fr}
   .bottom-order-actions #send-manual{grid-column:1/-1;font-size:12px;min-height:42px}
   .camera-actions{grid-template-columns:1fr}
