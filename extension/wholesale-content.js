@@ -64,6 +64,145 @@
     }
   }
 
+  function validTjpNameQuery(value) {
+    const name=String(value||'').trim();
+    const korean=(name.match(/[가-힣ㄱ-ㅎㅏ-ㅣ]/g)||[]).length;
+    const english=(name.match(/[a-z]/gi)||[]).length;
+    return korean>=2||english>=3;
+  }
+  function tjpRows() { return [...(query('#table_id_1 tbody')?.querySelectorAll('tr')||[])]; }
+  function tjpTableSignature() { return tjpRows().map(row=>(row.innerText||row.textContent||'').trim()).join('\n'); }
+  async function waitForTjpSearch(previousSignature,timeoutMs=15000) {
+    const started=Date.now(),deadline=started+timeoutMs;let sawOverlay=false,changed=false,lastSignature=null,stablePasses=0;
+    while(Date.now()<deadline){
+      const loading=visible(query('#overlay_1'));if(loading)sawOverlay=true;
+      const signature=tjpTableSignature();if(signature!==previousSignature)changed=true;
+      if(!loading&&(sawOverlay||changed)){
+        stablePasses=signature===lastSignature?stablePasses+1:0;
+        if(stablePasses>=2){await sleep(120);return;}
+      }else if(!loading&&!sawOverlay&&!changed&&Date.now()-started>=900)return;
+      lastSignature=signature;await sleep(120);
+    }
+    throw new Error('#overlay_1 검색 로딩이 끝나지 않았습니다. 티제이팜 화면을 확인하세요.');
+  }
+  async function searchTjpProducts(queryText) {
+    const nameField=query('#search_name_1'),searchField=query('#search_name_2'),searchButton=query('#search_div_1 button');
+    if(!nameField||!searchField||!searchButton||!visible(searchField)||!visible(searchButton)||searchButton.disabled)throw new Error('티제이팜 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
+    setField(nameField,'');setField(searchField,queryText);
+    const previousSignature=tjpTableSignature();searchButton.click();await waitForTjpSearch(previousSignature);
+    const rows=tjpRows();
+    const empty=rows.some(row=>row.querySelector('.dataTables_empty'));
+    return {rows:empty?[]:rows.filter(row=>row.querySelectorAll(':scope > td').length>=8),empty};
+  }
+  function tjpStock(value) {
+    const raw=String(value||'').replace(/,/g,'').replace(/\s/g,'').trim();
+    const match=raw.match(/-?\d+(?:\.\d+)?/);return match?Number(match[0]):0;
+  }
+  function tjpPackMatches(actual,order) {
+    const requested=[order.pack,...(order.packs||[]),...(order.allowedPacks||[])].map(String).filter(Boolean);
+    const actualNormalized=normalize(actual);
+    return requested.some(pack=>{
+      const normalized=normalize(pack);
+      return packEquivalent(actual,pack)||actualNormalized===normalized||(normalized.length>=2&&actualNormalized.includes(normalized));
+    });
+  }
+  function tjpEditDistance(left,right) {
+    const row=Array.from({length:right.length+1},(_,i)=>i);
+    for(let i=1;i<=left.length;i++){
+      let diagonal=row[0];row[0]=i;
+      for(let j=1;j<=right.length;j++){const previous=row[j];row[j]=Math.min(row[j]+1,row[j-1]+1,diagonal+(left[i-1]===right[j-1]?0:1));diagonal=previous;}
+    }
+    return row[right.length];
+  }
+  function tjpNameScore(productName,order) {
+    const product=normalize(productName);if(!product)return 0;
+    const names=[order.name,...(order.aliases||[])].map(normalize).filter(name=>name.length>=2);
+    return names.reduce((best,name)=>{
+      if(name===product)return 1;
+      if(name.includes(product)||product.includes(name))return Math.max(best,.9*Math.min(name.length,product.length)/Math.max(name.length,product.length));
+      return Math.max(best,1-tjpEditDistance(name,product)/Math.max(name.length,product.length));
+    },0);
+  }
+  function matchTjpProduct(rows,order) {
+    const available=rows.map(row=>{
+      const cells=[...row.querySelectorAll(':scope > td')];
+      return {row,cells,name:textOf(cells[1]),pack:textOf(cells[2]),code:normalize(textOf(cells[4])),stock:tjpStock(textOf(cells[6]))+tjpStock(textOf(cells[7]))};
+    }).filter(item=>visible(item.row)&&item.stock>0&&tjpPackMatches(item.pack,order));
+    const code=normalize(order.code);
+    const codeMatches=code?available.filter(item=>item.code===code):[];
+    if(codeMatches.length===1)return {item:codeMatches[0],method:'보험코드·규격'};
+    if(codeMatches.length>1)return {error:'보험코드와 규격이 일치하는 재고 품목이 여러 개입니다. 수동 확인 필요'};
+    const ranked=available.map(item=>({...item,score:tjpNameScore(item.name,order)})).sort((a,b)=>b.score-a.score);
+    if(!ranked.length)return {error:'규격이 일치하고 재고가 있는 상품을 찾지 못했습니다.'};
+    if(ranked[0].score<=0)return {error:'검색 결과에서 상품명 또는 약어가 일치하는 품목을 찾지 못했습니다.'};
+    if(ranked.length>1&&Math.abs(ranked[0].score-ranked[1].score)<.015)return {error:'상품명·약어 유사도가 같은 재고 품목이 여러 개입니다. 수동 확인 필요'};
+    return {item:ranked[0],method:'상품명·약어 유사도·규격'};
+  }
+  async function waitForTjpSelectedItem(expectedName,timeoutMs=8000) {
+    const deadline=Date.now()+timeoutMs;
+    while(Date.now()<deadline){
+      const name=query('#ItemName'),quantity=query('#setPqty');
+      const selectedName=normalize(valueOf(name)),targetName=normalize(expectedName);
+      const nameMatches=selectedName&&(selectedName===targetName||selectedName.includes(targetName)||targetName.includes(selectedName));
+      if(name&&quantity&&visible(name)&&visible(quantity)&&nameMatches&&String(valueOf(quantity)).trim())return {name,quantity};
+      await sleep(120);
+    }
+    throw new Error('상품 행을 눌렀지만 #ItemName / #setPqty 입력값을 확인하지 못했습니다.');
+  }
+  async function waitForTjpDuplicateModal(timeoutMs=700) {
+    const deadline=Date.now()+timeoutMs;
+    while(Date.now()<deadline){const modal=query('.modal-cart');if(visible(modal))return modal;await sleep(100);}
+    return null;
+  }
+  async function waitForTjpCartOverlays(timeoutMs=12000) {
+    const started=Date.now(),deadline=started+timeoutMs;let sawOverlay=false,hiddenPasses=0;
+    while(Date.now()<deadline){
+      const visibleOverlay=['#overlay_2','#overlay_3'].some(selector=>visible(query(selector)));
+      if(visibleOverlay){sawOverlay=true;hiddenPasses=0;}
+      else if(sawOverlay){hiddenPasses++;if(hiddenPasses>=2)return;}
+      else if(Date.now()-started>=900)return;
+      await sleep(150);
+    }
+    throw new Error('#overlay_2 / #overlay_3 완료 대기 시간이 초과되었습니다. 장바구니를 확인하세요.');
+  }
+  async function runTjpQueue(message) {
+    const orders=message.orders||[];
+    const view=query('input[name="radio_view"][value="1"]');
+    if(!view){for(const order of orders)await report(message,order,'manual_review','상품주문 라디오 #radio_1을 찾지 못했습니다. 티제이팜 주문 화면을 확인하세요.');return;}
+    if(!view.checked){view.click();await sleep(150);}
+    if(!view.checked){for(const order of orders)await report(message,order,'manual_review','상품주문(#radio_1) 선택 상태를 확인하지 못했습니다.');return;}
+    for(const order of orders){
+      try{
+        await report(message,order,'searching','티제이팜 상품 검색 중');
+        let results;
+        if(String(order.code||'').trim())results=await searchTjpProducts(String(order.code).trim());
+        if(!results||results.rows.length===0){
+          if(!validTjpNameQuery(order.name))throw new Error('약품명 검색은 한글 2글자 이상 또는 영문 3글자 이상이어야 합니다.');
+          results=await searchTjpProducts(String(order.name).trim());
+        }
+        if(results.empty||results.rows.length===0){await report(message,order,'failed','티제이팜 검색 결과가 없습니다. 보험코드와 약품명을 확인하세요.');continue;}
+        const matched=matchTjpProduct(results.rows,order);
+        if(!matched.item){await report(message,order,'manual_review',matched.error||'상품과 규격을 확실히 매칭하지 못했습니다.');continue;}
+        matched.item.row.click();
+        const fields=await waitForTjpSelectedItem(matched.item.name);
+        const save=query('#btnBasketSave');
+        if(!save)throw new Error('#btnBasketSave 장바구니 버튼을 찾지 못했습니다.');
+        if(save.disabled)throw new Error('#btnBasketSave가 비활성화되어 있습니다. 품절 또는 단가 오류일 수 있습니다.');
+        setField(fields.quantity,order.quantity);save.click();
+        const duplicate=await waitForTjpDuplicateModal();
+        if(duplicate){
+          const confirm=query('#ModalCartAdd_Btn',duplicate)||query('#ModalCartAdd_Btn');
+          if(!confirm||confirm.disabled)throw new Error('중복 상품 수량 합산 버튼 #ModalCartAdd_Btn을 사용할 수 없습니다.');
+          confirm.click();
+        }
+        await waitForTjpCartOverlays();
+        await report(message,order,'carted',`티제이팜 장바구니 추가 완료 (${matched.method}). 주문 확정은 하지 않았습니다.`);
+      }catch(error){
+        await report(message,order,'failed',error.message||'티제이팜 처리 실패');
+      }
+    }
+  }
+
   function visible(el) {
     if (!(el instanceof Element)) return false;
     const style = getComputedStyle(el);
@@ -361,7 +500,7 @@
       return true;
     }
     if (message?.type !== 'RUN_VENDOR_QUEUE') return;
-    const runner = message.adapter === 'upharm-wos' ? runUpharmQueue : runQueue;
+    const runner = message.adapter === 'upharm-wos' ? runUpharmQueue : message.adapter === 'tjp-darami' ? runTjpQueue : runQueue;
     runner(message).catch(error => console.error('거래처 주문 처리 실패', error));
     sendResponse({ ok: true });
   });

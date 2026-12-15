@@ -4,7 +4,11 @@
   "version": "0.1.0",
   "description": "약국 주문작업대의 승인된 수동주문을 도매처별 대기열로 전달합니다.",
   "permissions": ["storage", "tabs", "scripting"],
-  "host_permissions": ["https://www.upharmmall.co.kr/*"],
+  "host_permissions": [
+    "https://www.upharmmall.co.kr/*",
+    "https://www.tjp.co.kr/Order/*",
+    "https://tjp.co.kr/Order/*"
+  ],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js"
@@ -25,7 +29,11 @@
       "run_at": "document_start"
     },
     {
-      "matches": ["https://www.upharmmall.co.kr/*"],
+      "matches": [
+        "https://www.upharmmall.co.kr/*",
+        "https://www.tjp.co.kr/Order/*",
+        "https://tjp.co.kr/Order/*"
+      ],
       "js": ["wholesale-content.js"],
       "run_at": "document_idle"
     }
