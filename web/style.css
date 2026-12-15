@@ -247,3 +247,16 @@ input,select,textarea{font-size:16px}
 @media(max-width:900px){.supplier-rule-form{grid-template-columns:1fr 1fr}.supplier-rule-form .inline-check{grid-column:1/-1}.alias-register-form{grid-template-columns:1fr}.supplier-priority-list{grid-template-columns:1fr}.cart-order-row{grid-template-columns:minmax(130px,1fr) minmax(130px,.85fr) 75px 48px 34px}}
 @media(max-width:600px){.supplier-rule-row{grid-template-columns:1fr auto auto}.supplier-rule-row span{grid-column:1/-1;grid-row:2}.alias-row{grid-template-columns:1fr auto;gap:4px 8px}.alias-row span{grid-column:1/-1;grid-row:2}.cart-order-row{min-width:620px}.supplier-rules-card{padding:11px}.supplier-rules-card summary .muted{display:block;margin:4px 0 0}}
 #duplicate-order-dialog{width:min(420px,calc(100% - 24px));max-width:420px}#duplicate-order-message{margin:8px 0 18px;color:#56645b;font-size:13px;line-height:1.6}#duplicate-order-dialog .dialog-actions{position:static;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+/* Bulk deletion and compact management headers */
+.bulk-delete{white-space:nowrap;padding:7px 10px;font-size:10px}
+.results-head-actions,.vendor-header-actions,.list-heading,.rules-heading{display:flex;align-items:center;gap:8px}
+.order-stage-heading>button{margin-left:auto}
+.vendor-header-actions{flex-wrap:wrap;justify-content:flex-end}
+.list-heading{justify-content:space-between;margin-bottom:12px}
+.alias-list-card .list-heading h3{margin:0}
+.rules-heading{justify-content:space-between;align-items:flex-start}
+.rules-heading details{flex:1;min-width:0}
+.rules-heading>button{flex:none}
+.supplier-rules-card summary{cursor:pointer;font-size:13px;font-weight:700;color:#314238}
+@media(max-width:760px){.results-head-actions{flex-wrap:wrap;justify-content:flex-end}.results-head-actions .result-count{margin-right:auto}.bulk-delete{padding:7px 8px;font-size:10px}.vendor-header-actions{gap:5px}.rules-heading{align-items:center}.rules-heading summary .muted{display:block;margin:4px 0 0}}
