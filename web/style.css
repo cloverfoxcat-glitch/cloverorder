@@ -135,7 +135,7 @@ input,select,textarea{font-size:16px}
   .desk-sidebar h3{margin:0 0 9px;font-size:16px}
   .desk-sidebar>p,.desk-sidebar li{font-size:12px;color:#718077;line-height:1.65}
   .desk-sidebar ul{padding-left:18px;margin:14px 0 0}
-  .desk-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:17px}
+  .desk-stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:17px}
   .desk-stats>div{display:grid;gap:6px;background:#f2f7f2;border-radius:10px;padding:11px 8px;text-align:center}
   .desk-stats span{font-size:10px;color:#78857b}.desk-stats strong{font-size:20px;color:var(--green)}
   .criteria-summary{margin:0 0 18px;padding:12px 15px;background:#edf3ed;border-radius:10px;color:#42604c}
@@ -220,3 +220,4 @@ input,select,textarea{font-size:16px}
 @media(max-width:760px){.results-head{align-items:center;flex-direction:row;justify-content:space-between}.results-head .step-row{flex:1;min-width:0}.results-head .step-row>div{min-width:0}.results-head-actions{gap:6px}.add-order-button{font-size:10px;padding:8px 9px}.result-count{white-space:nowrap}}
 @media(max-width:600px){.quick-order-fields{grid-template-columns:1fr}}
 .master-more{display:block;margin:14px auto 4px;min-width:190px}
+.field-label.needs-review{color:#a86a25}
