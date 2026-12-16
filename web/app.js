@@ -4,6 +4,8 @@ const MASTER_ROOM_CURRENT_KEY = 'cloverorder.master.room.current.v1';
 const API_KEY = 'cloverorder.openai.key';
 const SYNC_CONFIG_KEY = 'cloverorder.supabase.config.v1';
 const ORDER_CACHE_PREFIX = 'cloverorder.orders.cache.v1:';
+const ORDER_TOMBSTONE_PREFIX = 'cloverorder.orders.deleted.v1:';
+const ORDER_DELETE_PENDING_PREFIX = 'cloverorder.orders.delete-pending.v1:';
 const ORDER_RANGE_KEY = 'cloverorder.orders.range.v1';
 const DEVICE_KEY = 'cloverorder.device.id.v1';
 const SUPPLIER_RULES_KEY = 'cloverorder.supplier-rules.v1';
@@ -23,8 +25,12 @@ function todayLocal() { const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'A
 function daysAgoLocal(days) { const [year,month,day]=todayLocal().split('-').map(Number);const date=new Date(Date.UTC(year,month-1,day));date.setUTCDate(date.getUTCDate()-days);return date.toISOString().slice(0,10); }
 function isRecentOrderDate(date) { return typeof date==='string'&&date>=daysAgoLocal(2)&&date<=todayLocal(); }
 function loadCachedOrders(roomKey) { try { const rows=JSON.parse(localStorage.getItem(`${ORDER_CACHE_PREFIX}${roomKey}`)||'[]');return Array.isArray(rows)?rows.filter(o=>isRecentOrderDate(o.workDate)):[]; } catch { return []; } }
+function loadOrderTombstones(roomKey) { try { const ids=JSON.parse(localStorage.getItem(`${ORDER_TOMBSTONE_PREFIX}${roomKey}`)||'[]');return new Set(Array.isArray(ids)?ids.map(String):[]); } catch { return new Set(); } }
+function loadPendingOrderDeletes(roomKey) { try { const ids=JSON.parse(localStorage.getItem(`${ORDER_DELETE_PENDING_PREFIX}${roomKey}`)||'[]');return new Set(Array.isArray(ids)?ids.map(String):[]); } catch { return new Set(); } }
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
-const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', orders: loadCachedOrders(loadSyncConfig().roomKey), orderRange: localStorage.getItem(ORDER_RANGE_KEY)==='today'?'today':'recent', syncConfig: loadSyncConfig(), syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: new Set(), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const initialSyncConfig=loadSyncConfig();
+const initialOrderTombstones=loadOrderTombstones(initialSyncConfig.roomKey);
+const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, orderRange: localStorage.getItem(ORDER_RANGE_KEY)==='today'?'today':'recent', syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 
 function applyDeviceMode(mode=state.deviceMode) {
   state.deviceMode=mode==='mobile'?'mobile':'desktop';document.body.dataset.deviceMode=state.deviceMode;
@@ -62,21 +68,17 @@ function scheduleUiFlush(delay=500) {
     if(state.composing||Date.now()<state.compositionQuietUntil){scheduleUiFlush(500);return;}
     if(isEditingRenderedList('master')||isEditingRenderedList('orders')){state.uiFlushTimer=null;return;}
     const pending=state.deferredRemoteEvents.splice(0);
-    const shouldSyncOrderSnapshot=pending.some(event=>event.kind==='orderRows');
     for(const event of pending){
       if(event.kind==='master')applyMasterEventNow(event.payload);
       else if(event.kind==='orders')applyOrderEventNow(event.payload);
       else if(event.kind==='masterRows')replaceMasterRows(event.rows,event.localChangesAfter);
-      else if(event.kind==='orderRows')mergeOrderRows(event.rows);
+      else if(event.kind==='orderRows'&&event.generation===state.orderSnapshotGeneration)replaceOrderRows(event.rows,event.localChangesAfter);
       else if(event.kind==='metadata')applyMasterMetadataEvent(event.payload);
     }
     if(pending.some(event=>event.kind==='masterRows'))flushPendingMasterSync();
     if(state.pendingMasterRender){state.pendingMasterRender=false;renderMaster(true);}
     if(state.pendingOrderRender){state.pendingOrderRender=false;renderOrders(true);}
     updateBottomBar();
-    if(shouldSyncOrderSnapshot&&state.syncClient){
-      syncOrderRows(state.orders.map(o=>o.id)).catch(error=>{syncStatus('Offline');console.warn('Supabase 초기 동기화 실패',error.message);});
-    }
   },delay);
 }
 function rememberLocalEcho(kind,id,updatedAt) {
@@ -180,8 +182,31 @@ function syncStatus(label, connected=false) {
 }
 function updateMetadataSyncHint() { const target=$('master-metadata-sync-status');if(!target)return;target.textContent=state.metadataSyncAvailable===false?'현재 Supabase에 Metadata Table이 없습니다. web/supabase-master-metadata.sql을 한 번 실행하면 약칭·Barcode가 기기 간 동기화됩니다.':'약칭·Barcode는 pharmacy_master_metadata Table로 동기화됩니다. 최초 설정에는 web/supabase-master-metadata.sql 실행이 필요합니다.'; }
 function cacheOrders() {
+  state.orders=state.orders.filter(order=>!currentOrderTombstones().has(order.id));
   for(const order of state.orders){order.workDate=order.workDate||todayLocal();order.sourceDevice=order.sourceDevice||getDeviceId();}
   localStorage.setItem(`${ORDER_CACHE_PREFIX}${state.syncConfig.roomKey}`,JSON.stringify(state.orders));
+}
+function currentOrderTombstones() {
+  for(const id of loadOrderTombstones(state.syncConfig.roomKey))state.orderTombstones.add(id);
+  return state.orderTombstones;
+}
+function markOrdersDeleted(ids) {
+  const tombstones=currentOrderTombstones();let changed=false;
+  for(const id of ids)if(id&&!tombstones.has(id)){tombstones.add(id);changed=true;}
+  if(changed){state.orderSnapshotGeneration++;localStorage.setItem(`${ORDER_TOMBSTONE_PREFIX}${state.syncConfig.roomKey}`,JSON.stringify([...tombstones]));}
+  state.orders=state.orders.filter(order=>!tombstones.has(order.id));
+  return tombstones;
+}
+function receiveOrderTombstones(ids) {
+  let changed=false;for(const id of ids||[])if(id&&!state.orderTombstones.has(id)){state.orderTombstones.add(id);changed=true;}
+  if(changed)state.orderSnapshotGeneration++;
+  state.orders=state.orders.filter(order=>!state.orderTombstones.has(order.id));cacheOrders();refreshOrders();
+}
+function persistPendingOrderDeletes(removedIds=[]) {
+  const key=`${ORDER_DELETE_PENDING_PREFIX}${state.syncConfig.roomKey}`,merged=loadPendingOrderDeletes(state.syncConfig.roomKey);
+  for(const id of state.syncPendingDeletes)merged.add(id);
+  for(const id of removedIds){merged.delete(id);state.syncPendingDeletes.delete(id);}
+  state.syncPendingDeletes=new Set(merged);localStorage.setItem(key,JSON.stringify([...merged]));
 }
 function orderToRow(order) {
   const status=order.cartedAt?`장바구니 담기 완료 · ${order.cartedAt} · ${order.cartedSupplier||order.supplier||''}`:order.status||'검토 필요';return {id:order.id,room_key:state.syncConfig.roomKey,work_date:order.workDate||todayLocal(),drug_name:order.name,unit:order.pack||'',qty:Number(order.quantity)||1,order_mode:order.orderType||'unclassified',wholesaler:order.supplier||'',approved:order.status==='확정',status,source_device:order.sourceDevice||getDeviceId(),updated_at:order.updatedAt||new Date().toISOString()};
@@ -227,9 +252,15 @@ function deleteSupabaseMasterIds(ids) {
   state.syncClient.from('pharmacy_master').delete().in('id',[...new Set(ids)]).eq('room_key',state.syncConfig.roomKey).then(({error})=>{if(error)console.warn('Supabase 중복 약품 정리 실패',error.message);});
 }
 function mergeOrderRows(rows) {
-  const byId=new Map(state.orders.map(o=>[o.id,o]));
-  for(const row of rows){if(!row?.id||!row.drug_name||!isRecentOrderDate(row.work_date))continue;const remote=remoteOrder(row);const local=byId.get(row.id);byId.set(row.id,local&&Date.parse(local.updatedAt||0)>Date.parse(remote.updatedAt||0)?local:remote);}
+  const tombstones=currentOrderTombstones(),byId=new Map(state.orders.filter(order=>!tombstones.has(order.id)).map(o=>[o.id,o]));
+  for(const row of rows){if(!row?.id||tombstones.has(row.id)||!row.drug_name||!isRecentOrderDate(row.work_date))continue;const remote=remoteOrder(row);const local=byId.get(row.id);byId.set(row.id,local&&Date.parse(local.updatedAt||0)>Date.parse(remote.updatedAt||0)?local:remote);}
   state.orders=[...byId.values()].filter(o=>isRecentOrderDate(o.workDate));cacheOrders();refreshOrders();
+}
+function replaceOrderRows(rows,localChangesAfter=Date.now()) {
+  const tombstones=currentOrderTombstones(),byId=new Map();
+  for(const row of rows||[]){if(!row?.id||tombstones.has(row.id)||!row.drug_name||!isRecentOrderDate(row.work_date))continue;byId.set(row.id,remoteOrder(row));}
+  for(const order of state.orders){if(tombstones.has(order.id)||!state.syncPendingOrders.has(order.id)||Date.parse(order.updatedAt||0)<localChangesAfter)continue;byId.set(order.id,order);}
+  state.orders=[...byId.values()];cacheOrders();refreshOrders();
 }
 let syncClientSignature='';
 async function fetchAllSupabaseRows(buildQuery,pageSize=1000) {
@@ -282,11 +313,31 @@ function applyMasterMetadataEvent(payload) {
 }
 async function syncOrderRows(ids) {
   if(!state.syncClient||!ids.length)return;
-  const rows=ids.map(id=>state.orders.find(o=>o.id===id)).filter(Boolean).map(orderToRow);
+  const tombstones=currentOrderTombstones(),rows=ids.filter(id=>!tombstones.has(id)).map(id=>state.orders.find(o=>o.id===id)).filter(Boolean).map(orderToRow);
   if(!rows.length)return;
   rows.forEach(row=>rememberLocalEcho('orders',row.id,row.updated_at));
   const {error}=await state.syncClient.from('pharmacy_orders').upsert(rows,{onConflict:'id'});
   if(error)throw error;
+}
+function flushPendingOrderSync() {
+  clearTimeout(state.syncOrderTimer);state.syncOrderTimer=null;
+  if(!state.syncClient){const waiters=state.syncOrderWaiters.splice(0);waiters.forEach(resolve=>resolve(false));return Promise.resolve(false);}
+  const upserts=[...state.syncPendingOrders],deletes=[...state.syncPendingDeletes],waiters=state.syncOrderWaiters.splice(0);
+  state.syncPendingOrders.clear();state.syncPendingDeletes.clear();
+  if(!upserts.length&&!deletes.length)return state.syncOrderQueue;
+  const operation=state.syncOrderQueue.catch(()=>{}).then(async()=>{
+    await syncOrderRows(upserts);
+    if(deletes.length){const {error}=await state.syncClient.from('pharmacy_orders').delete().in('id',deletes).eq('room_key',state.syncConfig.roomKey);if(error)throw error;}
+    persistPendingOrderDeletes(deletes);
+    return true;
+  });
+  state.syncOrderQueue=operation;
+  operation.then(()=>waiters.forEach(resolve=>resolve(true)),error=>{
+    for(const id of upserts)if(!currentOrderTombstones().has(id))state.syncPendingOrders.add(id);
+    for(const id of deletes)state.syncPendingDeletes.add(id);persistPendingOrderDeletes();
+    syncStatus('Offline');console.warn('Supabase 주문 동기화 실패',error.message);waiters.forEach(resolve=>resolve(false));
+  });
+  return operation;
 }
 function queueMasterSync(ids) {
   if(!state.syncClient||!ids?.length)return;
@@ -305,23 +356,17 @@ function flushPendingMasterSync() {
 function saveOrders(ids=[],deletedIds=[]) {
   const now=new Date().toISOString();
   for(const id of ids){const order=state.orders.find(o=>o.id===id);if(order){order.updatedAt=now;order.workDate=order.workDate||todayLocal();order.sourceDevice=order.sourceDevice||getDeviceId();}}
+  if(deletedIds.length)markOrdersDeleted(deletedIds);
   cacheOrders();
-  if(!state.syncClient)return Promise.resolve(true);
-  ids.forEach(id=>{state.syncPendingDeletes.delete(id);state.syncPendingOrders.add(id);});
-  deletedIds.forEach(id=>{state.syncPendingOrders.delete(id);state.syncPendingDeletes.add(id);});
+  ids.forEach(id=>{if(currentOrderTombstones().has(id))return;state.syncPendingDeletes.delete(id);state.syncPendingOrders.add(id);});
+  deletedIds.forEach(id=>{state.syncPendingOrders.delete(id);state.syncPendingDeletes.add(id);});if(deletedIds.length)persistPendingOrderDeletes();
   const result=new Promise(resolve=>state.syncOrderWaiters.push(resolve));clearTimeout(state.syncOrderTimer);
-  const flush=async()=>{
-    if(state.composing||Date.now()<state.compositionQuietUntil){state.syncOrderTimer=setTimeout(flush,500);return;}
-    const upserts=[...state.syncPendingOrders],deletes=[...state.syncPendingDeletes],waiters=state.syncOrderWaiters.splice(0);state.syncPendingOrders.clear();state.syncPendingDeletes.clear();
-    const deletedIds=new Set(deletes);
-    const operation=state.syncOrderQueue.then(async()=>{
-      await syncOrderRows(upserts.filter(id=>!deletedIds.has(id)));
-      if(deletes.length){const {error}=await state.syncClient.from('pharmacy_orders').delete().in('id',deletes).eq('room_key',state.syncConfig.roomKey);if(error)throw error;}
-    });
-    state.syncOrderQueue=operation.catch(()=>{});
-    operation.then(()=>waiters.forEach(resolve=>resolve(true)),error=>{syncStatus('Offline');console.warn('Supabase 주문 동기화 실패',error.message);waiters.forEach(resolve=>resolve(false));});
-  };
-  state.syncOrderTimer=setTimeout(flush,500);
+  if(!state.syncClient){const waiters=state.syncOrderWaiters.splice(0);waiters.forEach(resolve=>resolve(false));return Promise.resolve(false);}
+  if(deletedIds.length)flushPendingOrderSync();
+  else state.syncOrderTimer=setTimeout(()=>{
+    if(state.composing||Date.now()<state.compositionQuietUntil){state.syncOrderTimer=setTimeout(()=>flushPendingOrderSync(),500);return;}
+    flushPendingOrderSync();
+  },500);
   return result;
 }
 function renderQuickOrderProductResults(query) {
@@ -390,6 +435,8 @@ function applyMasterEvent(payload) {
 }
 function applyOrderEvent(payload) {
   if(payload.eventType!=='DELETE'&&consumeLocalEcho('orders',payload.new))return;
+  if(payload.eventType==='DELETE'&&payload.old?.id)markOrdersDeleted([payload.old.id]);
+  else if(payload.new?.room_key===state.syncConfig.roomKey)state.orderSnapshotGeneration++;
   if(state.composing||Date.now()<state.compositionQuietUntil){state.deferredRemoteEvents.push({kind:'orders',payload});scheduleUiFlush(500);return;}
   applyOrderEventNow(payload);
 }
@@ -398,35 +445,36 @@ function applyMasterEventNow(payload) {
   if(payload.new?.room_key===state.syncConfig.roomKey)mergeMasterRows([payload.new]);
 }
 function applyOrderEventNow(payload) {
-  if(payload.eventType==='DELETE'){state.orders=state.orders.filter(o=>o.id!==payload.old?.id);cacheOrders();refreshOrders();return;}
-  if(payload.new?.room_key===state.syncConfig.roomKey&&isRecentOrderDate(payload.new?.work_date))mergeOrderRows([payload.new]);
+  if(payload.eventType==='DELETE'){markOrdersDeleted([payload.old?.id]);cacheOrders();refreshOrders();return;}
+  if(payload.new?.room_key===state.syncConfig.roomKey&&isRecentOrderDate(payload.new?.work_date)&&!currentOrderTombstones().has(payload.new?.id))mergeOrderRows([payload.new]);
 }
 async function performSyncNow() {
   while(state.composing||Date.now()<state.compositionQuietUntil)await new Promise(resolve=>setTimeout(resolve,100));
   const config=state.syncConfig;
   if(!config.url||!config.anonKey||!config.roomKey){if(state.syncClient&&state.syncChannel)await state.syncClient.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';state.syncClient=null;syncClientSignature='';syncStatus('Offline · URL, Key, 동기화 Code를 입력하세요.');return false;}
   if(!/^[a-zA-Z0-9_-]{1,64}$/.test(config.roomKey)){syncStatus('Offline · 동기화 Code는 영문·숫자·-_만 사용할 수 있습니다.');return false;}
-  const localChangesAfter=Date.now();state.masterSnapshotReady=false;
+  state.masterSnapshotReady=false;
   if(!state.syncReady)syncStatus('연결 중…');
   try{
     const client=await ensureSyncClient(config);
+    await flushPendingOrderSync();
     await loadSupplierPriorityFromSupabase(client);
     if(state.syncChannel&&state.syncChannelRoom!==config.roomKey){await client.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';}
+    const localChangesAfter=Date.now(),orderGeneration=state.orderSnapshotGeneration;
     const [masters,orders]=await Promise.all([
       fetchAllSupabaseRows((from,to)=>client.from('pharmacy_master').select('*').eq('room_key',config.roomKey).order('id',{ascending:true}).range(from,to)),
       client.from('pharmacy_orders').select('*').eq('room_key',config.roomKey).gte('work_date',daysAgoLocal(2)).lte('work_date',todayLocal())
     ]);
     if(orders.error)throw orders.error;
     if(state.composing||Date.now()<state.compositionQuietUntil){
-      state.deferredRemoteEvents.push({kind:'masterRows',rows:masters,localChangesAfter},{kind:'orderRows',rows:orders.data||[]});
+      state.deferredRemoteEvents.push({kind:'masterRows',rows:masters,localChangesAfter},{kind:'orderRows',rows:orders.data||[],localChangesAfter,generation:orderGeneration});
       scheduleUiFlush(500);
     }else{
-      replaceMasterRows(masters,localChangesAfter);mergeOrderRows(orders.data||[]);
+      replaceMasterRows(masters,localChangesAfter);if(orderGeneration===state.orderSnapshotGeneration)replaceOrderRows(orders.data||[],localChangesAfter);
       const metadataWasAvailable=state.metadataSyncAvailable;
       try{await loadMasterMetadata();}catch(error){updateMetadataSyncHint();console.warn('Supabase 약어/Barcode Metadata를 읽을 수 없습니다. pharmacy_master_metadata Table 설정을 확인하세요.',error.message);}
       if(metadataWasAvailable!==state.metadataSyncAvailable&&state.syncChannel){await client.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';}
       clearTimeout(state.syncMasterTimer);await flushPendingMasterSync();
-      await syncOrderRows(state.orders.map(o=>o.id));
       try{await syncMasterMetadata(state.master.map(p=>p.id));}catch(error){console.warn('Supabase 약어/Barcode Metadata를 쓸 수 없습니다. pharmacy_master_metadata Table 설정을 확인하세요.',error.message);}
     }
     cacheOrders();
@@ -457,9 +505,9 @@ function saveSyncConfig() {
   const config={url:$('supabase-url').value.trim().replace(/\/$/,''),anonKey:$('supabase-key').value.trim(),roomKey:$('supabase-room').value.trim()||'clover'};
   const changed=config.url!==state.syncConfig.url||config.anonKey!==state.syncConfig.anonKey||config.roomKey!==state.syncConfig.roomKey;
   localStorage.setItem(SYNC_CONFIG_KEY,JSON.stringify(config));
-  const roomChanged=config.roomKey!==state.syncConfig.roomKey;state.syncConfig=config;if(roomChanged)state.masterSnapshotReady=false;
+  const roomChanged=config.roomKey!==state.syncConfig.roomKey;state.syncConfig=config;if(roomChanged){state.masterSnapshotReady=false;state.orderSnapshotGeneration++;state.orderTombstones=loadOrderTombstones(config.roomKey);state.syncPendingDeletes=loadPendingOrderDeletes(config.roomKey);}
   if(changed){state.syncReady=false;syncStatus('연결 중…');}
-  if(roomChanged){state.master=loadMasterForRoom(config.roomKey);state.orders=loadCachedOrders(config.roomKey);renderMaster();refreshOrders();updateCounts();}
+  if(roomChanged){state.master=loadMasterForRoom(config.roomKey);state.orders=loadCachedOrders(config.roomKey).filter(order=>!state.orderTombstones.has(order.id));renderMaster();refreshOrders();updateCounts();}
   return syncNow();
 }
 function initializeSync() {
@@ -1124,6 +1172,7 @@ function pingExtension(){window.postMessage({source:'cloverorder-web',type:'CLOV
 
 function bind() {
   bindCompositionGuards();
+  window.addEventListener('storage',event=>{if(event.key!==`${ORDER_TOMBSTONE_PREFIX}${state.syncConfig.roomKey}`||!event.newValue)return;try{const ids=JSON.parse(event.newValue);if(Array.isArray(ids))receiveOrderTombstones(ids.map(String));}catch{}});
   $('device-mode-toggle').onclick=()=>{state.deviceMode=state.deviceMode==='mobile'?'desktop':'mobile';localStorage.setItem(DEVICE_MODE_KEY,state.deviceMode);applyDeviceMode();};
   const responsiveMode=window.matchMedia?.('(max-width: 760px)');responsiveMode?.addEventListener?.('change',event=>{if(!localStorage.getItem(DEVICE_MODE_KEY)){state.deviceMode=event.matches?'mobile':'desktop';applyDeviceMode();}});
   updateMetadataSyncHint();
