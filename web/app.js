@@ -29,7 +29,7 @@ function loadPendingOrderDeletes(roomKey) { try { const ids=JSON.parse(localStor
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
 const initialSyncConfig=loadSyncConfig();
 const initialOrderTombstones=loadOrderTombstones(initialSyncConfig.roomKey);
-const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', editingMobileOrderId: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionStatusMessage: '', extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', editingMobileOrderId: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 let selectedCartSupplier='';
 
 function applyDeviceMode(mode=state.deviceMode) {
@@ -764,7 +764,6 @@ function updateBottomBar() {
   else if(hasApiKey&&analyzeStatus.textContent===missingKeyMessage)analyzeStatus.textContent='';
   setDisabled($('send-cart-orders'),ready===0||!state.extensionConnected);
   document.querySelectorAll('[data-send-vendor]').forEach(button=>{button.disabled=!state.extensionConnected||!ordersForSupplier(button.dataset.sendVendor).some(order=>!order.cartedAt);});
-  const extensionStatus=$('extension-status');extensionStatus.textContent=state.extensionStatusMessage;extensionStatus.classList.toggle('hidden',!state.extensionStatusMessage);
 }
 function refreshOrders(force = false) { renderOrders(force);updateBottomBar(); }
 
@@ -904,7 +903,7 @@ function sendCartOrders(orders,supplier='') {
   if(!ready.length)return toast(supplier?`${supplier}에 담을 주문이 없습니다.`:'장바구니 대기 주문이 없습니다.');
   if(!state.extensionConnected)return toast('Extension을 설치한 뒤 다시 시도해주세요.');
   const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId);return{id:order.id,code:order.code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,supplier:normalizeOrderSupplier(order.supplier),fixedSupplier:!!order.fixedSupplier,attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority()};})};
-  state.extensionStatusMessage='';updateBottomBar();
+  updateBottomBar();
   window.postMessage(payload,window.location.origin);
 }
 function exportMasterCsv() { download('전체약품-목록.csv',csvRows([['보험 Code','약품명','약어','허용 규격','주문 구분','주거래 도매처','제약사','Barcode'],...state.master.map(p=>[p.code,p.name,p.aliases.join('|'),p.packs.join('|'),typeLabel(p.orderType),p.supplier,p.manufacturer,p.barcodes.join('|')])]),'text/csv;charset=utf-8'); }
@@ -1283,10 +1282,10 @@ function extensionMessage(event) {
   if(event.source!==window||event.origin!==window.location.origin)return;
   const data=event.data;if(!data||data.source!=='cloverorder-extension')return;
   if(data.type==='CLOVERORDER_EXTENSION_PONG'&&data.nonce===state.extensionNonce){
-    const wasConnected=state.extensionConnected;state.extensionConnected=true;state.extensionStatusMessage='';state.extensionLastSeen=Date.now();if(!wasConnected)updateBottomBar();else $('extension-status').classList.add('hidden');return;
+    const wasConnected=state.extensionConnected;state.extensionConnected=true;state.extensionLastSeen=Date.now();if(!wasConnected)updateBottomBar();return;
   }
   if(data.type==='CLOVERORDER_QUEUE_RECEIVED'){
-    state.extensionStatusMessage=data.ok?'':`Extension 오류 · ${data.error||'전달 실패'}`;updateBottomBar();
+    updateBottomBar();
     if(data.ok)toast(`${data.count||0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);else toast(data.error||'Extension에 전달하지 못했습니다.');
     return;
   }
@@ -1315,8 +1314,7 @@ function bind() {
   updateMetadataSyncHint();
   renderSupplierRules();renderSupplierPriority();renderAliases();renderAliasProductResults('','alias-product-results');
   $('today').textContent=new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'}).format(new Date());
-  window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>25000){state.extensionConnected=false;state.extensionStatusMessage='Extension 연결 끊김 · 설치 안내 확인';updateBottomBar();}pingExtension();},10000);
-  setTimeout(()=>{if(!state.extensionConnected){state.extensionStatusMessage='Extension 미연결 · 설치 안내 확인';updateBottomBar();}},3500);
+  window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>25000){state.extensionConnected=false;updateBottomBar();}pingExtension();},10000);
   document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`${b.dataset.view}-view`));});
   applyDeviceMode();
   $('settings-open').onclick=()=>{$('api-key').value=localStorage.getItem(API_KEY)||'';$('supabase-url').value=state.syncConfig.url;$('supabase-key').value=state.syncConfig.anonKey;$('supabase-room').value=state.syncConfig.roomKey;$('settings-dialog').showModal();};

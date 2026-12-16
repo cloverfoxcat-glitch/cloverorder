@@ -115,7 +115,6 @@ dialog .button,.icon-button{min-height:44px}
 .medicine-name{display:block}
 .order-card-head>div{display:grid;gap:5px;min-width:0}
 .order-card-head small{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:#89948c;font-size:10px}
-.extension-status{grid-column:1/-1;margin:0;text-align:right;color:#78857b;font-size:10px}
 input,select,textarea{font-size:16px}
 @media(min-width:761px){
   body{padding-bottom:110px}
@@ -156,7 +155,6 @@ input,select,textarea{font-size:16px}
   .order-card-controls{grid-template-columns:minmax(100px,.7fr) minmax(0,1.3fr);gap:10px}
   .bottom-bar{display:flex;justify-content:flex-end;padding:12px 34px;border:1px solid #e2e8e2;border-bottom:0;border-radius:14px 14px 0 0}
   .bottom-order-actions{width:min(100%,440px);grid-template-columns:1fr}
-  .extension-status{align-self:center}
   .bottom-bar .button{min-height:48px}
   dialog{position:relative;margin:auto;border-radius:16px;max-height:90vh}
   .dialog-actions{position:static}
@@ -274,6 +272,9 @@ input,select,textarea{font-size:16px}
 .bulk-delete{white-space:nowrap;padding:7px 10px;font-size:10px}
 .results-head-actions,.vendor-header-actions,.list-heading,.rules-heading{display:flex;align-items:center;gap:8px}
 .order-stage-heading>button{margin-left:auto}
+.cart-stage .bottom-order-actions{display:flex;flex:0 0 auto;width:auto;margin-left:auto}
+.cart-stage #send-cart-orders{width:auto;min-height:36px;padding:8px 12px;font-size:12px;white-space:nowrap}
+body:not([data-device-mode="mobile"]) #bottom-bar{display:none!important}
 .vendor-header-actions{flex-wrap:wrap;justify-content:flex-end}
 .list-heading{justify-content:space-between;margin-bottom:12px}
 .alias-list-card .list-heading h3{margin:0}
