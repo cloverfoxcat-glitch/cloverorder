@@ -219,6 +219,13 @@ input,select,textarea{font-size:16px}
 .quick-order-fields{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
 .quick-order-fields label{min-width:0}
 .quick-order-fields input,.quick-order-fields select{width:100%;min-height:46px;font-size:16px!important}
+.quick-order-options{display:grid;gap:5px;max-height:190px;overflow:auto;margin-top:6px}
+.quick-order-options[hidden]{display:none}
+.quick-order-option{display:grid;gap:3px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fbfcfa;color:#334138;text-align:left;cursor:pointer}
+.quick-order-option strong{font-size:11px}.quick-order-option small{font-size:9px;color:#7d897f}
+.quick-pack-options{display:flex;flex-wrap:wrap;max-height:none}
+.quick-pack-option{min-height:34px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#405349;font:inherit;font-size:11px;cursor:pointer}
+.quick-pack-option.selected,.quick-pack-option:hover,.quick-order-option:hover{border-color:#70a387;background:#eef7f0}
 @media(max-width:760px){.results-head{align-items:center;flex-direction:row;justify-content:space-between}.results-head .step-row{flex:1;min-width:0}.results-head .step-row>div{min-width:0}.results-head-actions{gap:6px}.add-order-button{font-size:10px;padding:8px 9px}.result-count{white-space:nowrap}}
 @media(max-width:600px){.quick-order-fields{grid-template-columns:1fr}}
 .master-more{display:block;margin:14px auto 4px;min-width:190px}
