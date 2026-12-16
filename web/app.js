@@ -33,6 +33,9 @@ const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.ge
 function applyDeviceMode(mode=state.deviceMode) {
   state.deviceMode=mode==='mobile'?'mobile':'desktop';document.body.dataset.deviceMode=state.deviceMode;
   const button=$('device-mode-toggle');if(button){button.textContent=state.deviceMode==='mobile'?'PC 주문 화면':'휴대폰 입력 화면';button.setAttribute('aria-pressed',String(state.deviceMode==='mobile'));}
+  $('camera-button').textContent=state.deviceMode==='mobile'?'📷 주문장 사진 찍기':'주문장 Scan';
+  $('album-button').textContent='주문장 Image 선택';$('barcode-open').classList.toggle('hidden',state.deviceMode!=='mobile');
+  const uploadHeading=document.querySelector('#orders-view>.step-row h2');if(uploadHeading)uploadHeading.textContent=state.deviceMode==='mobile'?'주문장 사진 찍기 또는 Image 선택':'주문장 Scan 또는 Image 선택';
   if(state.deviceMode==='mobile'&&!$('orders-view').classList.contains('active'))document.querySelector('.tab[data-view="orders"]')?.click();
   if(state.pages.length)updatePhotoQueue();renderMobileCaptureSummary();updateBottomBar();
 }
@@ -896,6 +899,12 @@ function setImage(blob,name='주문장 사진') {
   if(!blob||!blob.type?.startsWith('image/'))return toast('Image File을 선택해주세요.');
   const page={blob,name,url:URL.createObjectURL(blob)};state.pages.push(page);state.readyToAnalyze=true;updatePhotoQueue();refreshOrders();
 }
+function addImageFiles(fileList) {
+  const files=[...fileList].filter(file=>file?.type?.startsWith('image/'));
+  if(!files.length)return false;
+  files.forEach(file=>setImage(file,file.name||'주문장 Image'));
+  return true;
+}
 function stopCamera() { if(state.cameraStream){state.cameraStream.getTracks().forEach(track=>track.stop());state.cameraStream=null;}$('camera-video').srcObject=null; }
 function canFallbackCamera(error) { return ['OverconstrainedError','ConstraintNotSatisfiedError','NotFoundError','TypeError'].includes(error?.name); }
 async function connectCamera() {
@@ -1267,9 +1276,20 @@ function bind() {
   $('supplier-rule-keyword').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveSupplierRule();}};
   $('duplicate-merge').onclick=()=>resolveIncomingDuplicate(true);$('duplicate-keep').onclick=()=>resolveIncomingDuplicate(false);
   $('import-master').onclick=()=>{$('import-file').value='';$('import-file').click();};$('import-file').onchange=e=>e.target.files[0]&&importMaster(e.target.files[0]);
-  $('camera-button').onclick=startCamera;$('camera-capture').onclick=captureCamera;$('camera-analyze').onclick=()=>{if(!state.pages.length)return toast('먼저 주문장 Page를 촬영해주세요.');$('camera-dialog').close();stopCamera();analyze();};$('camera-close').onclick=()=>{$('camera-dialog').close();stopCamera();};$('camera-dialog').addEventListener('close',stopCamera);
+  $('camera-button').onclick=()=>{if(state.deviceMode==='mobile')startCamera();else{alert('로컬 Scanner 연결 전에는 Scan Image 파일을 선택하세요.');$('camera-input').click();}};
+  $('camera-input').onchange=e=>{addImageFiles(e.target.files);e.target.value='';};
+  $('camera-capture').onclick=captureCamera;$('camera-analyze').onclick=()=>{if(!state.pages.length)return toast('먼저 주문장 Page를 촬영해주세요.');$('camera-dialog').close();stopCamera();analyze();};$('camera-close').onclick=()=>{$('camera-dialog').close();stopCamera();};$('camera-dialog').addEventListener('close',stopCamera);
   $('barcode-open').onclick=openBarcodeScanner;$('barcode-close').onclick=()=>{$('barcode-dialog').close();};$('barcode-torch').onclick=toggleBarcodeTorch;$('barcode-snapshot').onclick=readCurrentBarcodeFrame;document.querySelectorAll('[data-barcode-zoom]').forEach(button=>button.onclick=()=>applyBarcodeZoom(Number(button.dataset.barcodeZoom)));$('barcode-resume').onclick=resumeBarcodeScanner;$('barcode-product-search').oninput=()=>{state.selectedBarcodeProductId='';$('barcode-link-save').disabled=true;renderAliasProductResults($('barcode-product-search').value,'barcode-product-results');};$('barcode-new-form').onsubmit=saveUnknownBarcodeProduct;$('barcode-dialog').addEventListener('close',()=>{stopBarcodeScanner();state.pendingBarcodeCode='';state.selectedBarcodeProductId='';$('barcode-new-form').classList.add('hidden');});
-  $('album-button').onclick=()=>$('album-input').click();$('album-input').onchange=e=>{[...e.target.files].forEach(file=>setImage(file,file.name));e.target.value='';};
+  $('album-button').onclick=()=>$('album-input').click();$('album-input').onchange=e=>{addImageFiles(e.target.files);e.target.value='';};
+  const imageDropTarget=$('photo-actions').closest('.upload-card');
+  imageDropTarget.addEventListener('dragover',event=>{if(state.deviceMode!=='desktop'||![...(event.dataTransfer?.types||[])].includes('Files'))return;event.preventDefault();imageDropTarget.classList.add('is-dragover');});
+  imageDropTarget.addEventListener('dragleave',event=>{if(!imageDropTarget.contains(event.relatedTarget))imageDropTarget.classList.remove('is-dragover');});
+  imageDropTarget.addEventListener('drop',event=>{if(state.deviceMode!=='desktop')return;event.preventDefault();imageDropTarget.classList.remove('is-dragover');if(!addImageFiles(event.dataTransfer?.files||[]))toast('Drop한 항목에서 Image File을 찾지 못했습니다.');});
+  document.addEventListener('paste',event=>{
+    if(state.deviceMode!=='desktop'||event.target instanceof HTMLElement&&event.target.closest('input,textarea,[contenteditable="true"]'))return;
+    const items=[...(event.clipboardData?.items||[])],files=items.filter(item=>item.kind==='file'&&item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);
+    if(files.length){event.preventDefault();addImageFiles(files);}
+  });
   $('clear-photo').onclick=()=>{state.pages.forEach(page=>URL.revokeObjectURL(page.url));state.pages=[];state.image=null;state.readyToAnalyze=false;state.imageUrl='';$('album-input').value='';$('crop-area').classList.add('hidden');$('photo-actions').classList.remove('hidden');updatePhotoQueue();refreshOrders();};
   $('crop-height').oninput=e=>{state.cropHeight=Number(e.target.value);$('photo-preview').style.clipPath=`inset(0 0 ${100-state.cropHeight}% 0)`;$('photo-preview').style.height=`${350*state.cropHeight/100}px`;};$('reset-crop').onclick=()=>{$('crop-height').value=100;state.cropHeight=100;$('photo-preview').style.clipPath='';$('photo-preview').style.height='';};
   $('analyze-button').onclick=analyze;
