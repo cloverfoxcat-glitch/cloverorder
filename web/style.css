@@ -70,7 +70,7 @@ main{padding:20px 16px 18px}
 .empty-card span{font-size:24px;margin-bottom:8px;color:#aab8ad}.empty-card strong{font-size:12px;color:#5e6c62}.empty-card small{font-size:10px;margin-top:5px}
 .bottom-bar{z-index:20;width:min(100%,480px);margin:0 auto;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #e2e8e2}
 .bottom-bar .button{min-height:52px;border-radius:12px;font-size:14px;touch-action:manipulation;transition:none}
-.bottom-order-actions{display:grid;grid-template-columns:1fr 88px;gap:8px}.copy-button{justify-content:center}
+.bottom-order-actions{display:grid;grid-template-columns:1fr;gap:8px}
 .master-top{display:block;margin-bottom:14px}.master-top h2{font-size:21px}.master-top .muted{font-size:11px;line-height:1.5}
 .master-tools{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:13px}
 .master-tools .button{min-height:46px}.master-tools #add-product{grid-column:span 2}
@@ -150,7 +150,7 @@ input,select,textarea{font-size:16px}
   .order-card{padding:16px}
   .order-card-controls{grid-template-columns:minmax(100px,.7fr) minmax(0,1.3fr);gap:10px}
   .bottom-bar{display:flex;justify-content:flex-end;padding:12px 34px;border:1px solid #e2e8e2;border-bottom:0;border-radius:14px 14px 0 0}
-  .bottom-order-actions{width:min(100%,700px);grid-template-columns:1.2fr .75fr 1.65fr}
+  .bottom-order-actions{width:min(100%,440px);grid-template-columns:1fr}
   .extension-status{align-self:center}
   .bottom-bar .button{min-height:48px}
   dialog{position:relative;margin:auto;border-radius:16px;max-height:90vh}
@@ -168,8 +168,7 @@ input,select,textarea{font-size:16px}
   .capture-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
   .capture-actions .button{width:100%;min-width:0;min-height:54px;padding:8px 5px;font-size:11px;line-height:1.35;white-space:normal}
   .capture-actions .barcode-open{margin-left:0}
-  .bottom-order-actions{grid-template-columns:1fr .65fr}
-  .bottom-order-actions #send-manual{grid-column:1/-1;font-size:12px;min-height:42px}
+  .bottom-order-actions{grid-template-columns:1fr}
   .camera-actions{grid-template-columns:1fr}
 }
 .local-badge.is-synced{color:#176849;font-weight:700}
