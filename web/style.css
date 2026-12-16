@@ -121,7 +121,7 @@ input,select,textarea{font-size:16px}
   body{padding-bottom:110px}
   .topbar,main,.bottom-bar{width:min(100%,1100px)}
   .topbar{height:76px;padding:0 34px;position:relative}
-  main{padding:34px 34px 22px}
+  main{padding:12px 34px 22px}
   .intro{display:flex;margin-bottom:24px}
   .intro h1{font-size:29px}
   .date-pill{display:block;margin:0}
@@ -129,8 +129,9 @@ input,select,textarea{font-size:16px}
   .tab{font-size:13px;padding-bottom:13px}
   .step-row{margin-bottom:14px}
   .work-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(260px,.75fr);gap:18px;margin-bottom:19px}
-  .upload-card{padding:10px}
+  .upload-card{padding:8px}
   .photo-actions{display:block}
+  .photo-actions .button{min-height:34px;padding:7px 10px;border-radius:8px;font-size:10px}
   .capture-actions{margin-bottom:0}
   .crop-area:not(.hidden){margin-top:10px}
   #analyze-status:empty{display:none}
@@ -238,7 +239,9 @@ input,select,textarea{font-size:16px}
 .field-label.needs-review{color:#a86a25}
 .work-grid{grid-template-columns:minmax(0,1fr)}
 .order-stage{margin:0 0 16px;padding:14px;background:#fff;border:1px solid var(--line);border-radius:14px}
+.review-stage{margin-bottom:10px;padding:7px 10px}
 .order-stage-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.review-stage .order-stage-heading{margin-bottom:0}
 .order-stage-heading h3{font-size:14px;margin:0 0 3px}
 .order-stage-heading p{font-size:11px;color:var(--muted);margin:0}
 .review-order-list{display:grid;gap:8px;overflow-x:auto}
