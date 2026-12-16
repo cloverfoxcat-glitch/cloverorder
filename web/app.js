@@ -33,7 +33,7 @@ function loadPendingOrderDeletes(roomKey) { try { const ids=JSON.parse(localStor
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
 const initialSyncConfig=loadSyncConfig();
 const initialOrderTombstones=loadOrderTombstones(initialSyncConfig.roomKey);
-const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', editingMobileOrderId: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', selectedAliasExampleProductId: '', aliasExamples: loadAliasExamples(), supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', editingMobileOrderId: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeAudioContext: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeFullCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', selectedAliasExampleProductId: '', aliasExamples: loadAliasExamples(), supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 let selectedCartSupplier='';
 let selectedCartPage=0;
 
@@ -1139,7 +1139,7 @@ function addScannedProduct(product,scanCode) {
   const pack=product.packs.length===1?product.packs[0]:'';const supplier=assignedSupplier(product);const rule=supplierRuleFor(product);
   const order={id:crypto.randomUUID(),productId:product.id,code:product.code||scanCode,name:product.name,pack,quantity:1,supplier,customSupplier:'',customSupplierActive:false,customPack:pack,customPackActive:false,orderType:product.orderType||'unclassified',fixedSupplier:!!(rule?.fixed&&supplier===rule.supplier),attemptedSuppliers:[],status:'검토 필요',compareStatus:'',workDate:todayLocal(),sourceDevice:getDeviceId(),updatedAt:new Date().toISOString()};
   if(orderCanEnterCart(order)){order.status='확정';const saved=rememberCartOrderInMaster(order);saveMaster([saved.id]);}
-  queueIncomingOrders([order]);setBarcodeStatus(`${product.name} · 주문 목록에 반영됨`,2200);
+  queueIncomingOrders([order]);setBarcodeStatus(`✅ 인식됨 · ${product.name} · 주문 목록에 반영됨`,2600);
 }
 function orderMatchesProduct(left,right) { if(left.productId&&right.productId&&left.productId===right.productId)return true;const a=canonical(left.code||left.name),b=canonical(right.code||right.name);return !!(a&&b&&a===b)||canonical(left.name)===canonical(right.name); }
 function queueIncomingOrders(orders) { state.mobileSendStatus='';state.duplicateQueue.push(...orders);processIncomingOrderQueue(); }
@@ -1168,6 +1168,7 @@ function stopBarcodeScanner() {
 }
 function setBarcodeStatus(message,holdMs=0) {
   $('barcode-status').textContent=message;
+  $('barcode-status').classList.toggle('is-success',String(message).startsWith('✅'));
   state.barcodeStatusHoldUntil=Math.max(state.barcodeStatusHoldUntil,Date.now()+holdMs);
 }
 function barcodeScanningStatus() {
@@ -1176,7 +1177,7 @@ function barcodeScanningStatus() {
   return `${state.barcodeEngine} · ${width&&height?`${width}×${height}`:'해상도 확인 중'} · Scanning`;
 }
 function updateBarcodeScanningStatus() {
-  if(Date.now()>=state.barcodeStatusHoldUntil)$('barcode-status').textContent=barcodeScanningStatus();
+  if(Date.now()>=state.barcodeStatusHoldUntil){$('barcode-status').classList.remove('is-success');$('barcode-status').textContent=barcodeScanningStatus();}
 }
 async function openBarcodeCameraStream() {
   const attempts=[
@@ -1192,6 +1193,9 @@ async function configureBarcodeCamera(stream) {
   const track=stream.getVideoTracks()[0],capabilities=track?.getCapabilities?.()||{};
   if(Array.isArray(capabilities.focusMode)&&capabilities.focusMode.includes('continuous')){
     try{await track.applyConstraints({advanced:[{focusMode:'continuous'}]});}catch{}
+  }
+  if(Array.isArray(capabilities.exposureMode)&&capabilities.exposureMode.includes('continuous')){
+    try{await track.applyConstraints({advanced:[{exposureMode:'continuous'}]});}catch{}
   }
   const torch=$('barcode-torch');
   if(capabilities.torch){torch.hidden=false;torch.disabled=false;}else{torch.hidden=true;torch.disabled=true;}
@@ -1241,6 +1245,14 @@ function getBarcodeScanCanvas() {
   context.drawImage(video,(video.videoWidth-side)/2,(video.videoHeight-side)/2,side,side,0,0,size,size);
   return canvas;
 }
+function getBarcodeFullFrameCanvas() {
+  const video=$('barcode-video');if(!video.videoWidth||!video.videoHeight)return null;
+  if(!state.barcodeFullCanvas)state.barcodeFullCanvas=document.createElement('canvas');
+  const canvas=state.barcodeFullCanvas,scale=Math.min(1,1280/video.videoWidth),width=Math.round(video.videoWidth*scale),height=Math.round(video.videoHeight*scale);
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+  const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)return null;
+  context.drawImage(video,0,0,width,height);return canvas;
+}
 function makeInvertedBarcodeCanvas(canvas) {
   if(!state.barcodeInvertedCanvas)state.barcodeInvertedCanvas=document.createElement('canvas');
   const inverted=state.barcodeInvertedCanvas;
@@ -1264,6 +1276,8 @@ function scheduleNativeBarcodeScan() {
     const video=$('barcode-video');if(!$('barcode-dialog').open||!video.srcObject||state.pendingBarcodeCode)return;
     state.barcodeLastScanAt=Date.now();const canvas=getBarcodeScanCanvas();let recognized=null;state.barcodeFrameCount++;
     if(canvas){recognized=await detectBarcodeFromCanvas(canvas);if(!recognized&&state.barcodeReader&&(!state.barcodeDetector||state.barcodeFrameCount%2===0))recognized=decodeBarcodeWithZxing(canvas);}
+    if(!recognized&&state.barcodeFrameCount%2===0){const fullCanvas=getBarcodeFullFrameCanvas();if(fullCanvas){recognized=await detectBarcodeFromCanvas(fullCanvas);if(!recognized&&state.barcodeReader)recognized=decodeBarcodeWithZxing(fullCanvas);}}
+    if(!recognized&&canvas&&state.barcodeFrameCount%4===0&&state.barcodeReader)recognized=decodeBarcodeWithZxing(makeInvertedBarcodeCanvas(canvas));
     if(recognized)acceptBarcodeText(recognized);
     if(video.srcObject&&$('barcode-dialog').open&&!state.pendingBarcodeCode){updateBarcodeScanningStatus();scheduleNativeBarcodeScan();}
   },Math.max(0,150-(Date.now()-state.barcodeLastScanAt)));
@@ -1291,13 +1305,25 @@ async function readCurrentBarcodeFrame() {
 }
 function acceptBarcodeText(raw) {
   const code=extractScannedCode(raw);
-  if(!code){$('barcode-status').textContent='Code를 읽지 못했습니다. Barcode를 화면에 맞춰 주세요.';return;}
+  if(!code){setBarcodeStatus('Code를 읽지 못했습니다. Barcode를 화면에 맞춰 주세요.',1800);return;}
   if(code===state.lastBarcodeCode){clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);return;}
-  if(navigator.vibrate)navigator.vibrate(80);
+  barcodeSuccessFeedback();
   state.lastBarcodeCode=code;clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);
   const product=findProductByScanCode(code);
   if(product){addScannedProduct(product,code);return;}
-  state.pendingBarcodeCode=code;state.selectedBarcodeProductId='';stopBarcodeScanner();$('barcode-new-code').value=code;$('barcode-product-search').value='';$('barcode-link-save').disabled=true;$('barcode-new-form').classList.remove('hidden');renderAliasProductResults('','barcode-product-results');setBarcodeStatus(`미등록 Barcode ${code} · 연결할 약품을 검색하세요.`,2200);$('barcode-product-search').focus();
+  state.pendingBarcodeCode=code;state.selectedBarcodeProductId='';stopBarcodeScanner();$('barcode-new-code').value=code;$('barcode-product-search').value='';$('barcode-link-save').disabled=true;$('barcode-new-form').classList.remove('hidden');renderAliasProductResults('','barcode-product-results');setBarcodeStatus(`✅ 인식됨 · 미등록 Code ${code} · 연결할 약품을 검색하세요.`,3500);$('barcode-product-search').focus();
+}
+function unlockBarcodeAudio() {
+  const AudioContextClass=window.AudioContext||window.webkitAudioContext;if(!AudioContextClass)return;
+  try{if(!state.barcodeAudioContext)state.barcodeAudioContext=new AudioContextClass();if(state.barcodeAudioContext.state==='suspended')state.barcodeAudioContext.resume().catch(()=>{});}catch{}
+}
+function barcodeSuccessFeedback() {
+  try{navigator.vibrate?.([90,45,120]);}catch{}
+  try{
+    unlockBarcodeAudio();const context=state.barcodeAudioContext;if(!context||context.state!=='running')return;
+    const start=context.currentTime;
+    for(const [offset,frequency] of [[0,740],[.13,990]]){const oscillator=context.createOscillator(),gain=context.createGain();oscillator.type='sine';oscillator.frequency.value=frequency;gain.gain.setValueAtTime(.0001,start+offset);gain.gain.exponentialRampToValueAtTime(.16,start+offset+.015);gain.gain.exponentialRampToValueAtTime(.0001,start+offset+.14);oscillator.connect(gain);gain.connect(context.destination);oscillator.start(start+offset);oscillator.stop(start+offset+.15);}
+  }catch{}
 }
 async function startBarcodeScanner() {
   if(state.barcodeStarting||state.barcodeControls||state.duplicatePending||!$('barcode-dialog').open)return;
@@ -1322,7 +1348,7 @@ async function startBarcodeScanner() {
   finally{state.barcodeStarting=false;}
 }
 function openBarcodeScanner() {
-  $('barcode-new-form').classList.add('hidden');$('barcode-dialog').showModal();startBarcodeScanner();
+  unlockBarcodeAudio();$('barcode-new-form').classList.add('hidden');$('barcode-dialog').showModal();startBarcodeScanner();
 }
 function resumeBarcodeScanner() {
   state.pendingBarcodeCode='';$('barcode-new-form').reset();$('barcode-new-form').classList.add('hidden');startBarcodeScanner();
