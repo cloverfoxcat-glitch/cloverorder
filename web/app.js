@@ -28,7 +28,7 @@ function loadPendingOrderDeletes(roomKey) { try { const ids=JSON.parse(localStor
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
 const initialSyncConfig=loadSyncConfig();
 const initialOrderTombstones=loadOrderTombstones(initialSyncConfig.roomKey);
-const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionStatusMessage: '', extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionStatusMessage: '', extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 
 function applyDeviceMode(mode=state.deviceMode) {
   state.deviceMode=mode==='mobile'?'mobile':'desktop';document.body.dataset.deviceMode=state.deviceMode;
@@ -931,7 +931,7 @@ function stopBarcodeScanner() {
   const video=$('barcode-video');const stream=video.srcObject;
   if(stream?.getTracks)stream.getTracks().forEach(track=>track.stop());
   video.pause();video.srcObject=null;
-  state.barcodeDetector=null;state.barcodeEngine='';state.barcodeZoomRange=null;state.barcodeTorchOn=false;$('barcode-torch').hidden=true;$('barcode-torch').setAttribute('aria-pressed','false');$('barcode-torch').textContent='🔦 Flash 켜기';$('barcode-zoom-controls').hidden=true;$('barcode-snapshot').disabled=true;
+  state.barcodeDetector=null;state.barcodeDetectorFormats=[];state.barcodeEngine='';state.barcodeZoomRange=null;state.barcodeTorchOn=false;$('barcode-torch').hidden=true;$('barcode-torch').setAttribute('aria-pressed','false');$('barcode-torch').textContent='🔦 Flash 켜기';$('barcode-zoom-controls').hidden=true;$('barcode-snapshot').disabled=true;
   document.querySelectorAll('[data-barcode-zoom]').forEach(button=>{button.disabled=false;button.setAttribute('aria-pressed','false');});
 }
 function setBarcodeStatus(message,holdMs=0) {
@@ -948,7 +948,7 @@ function updateBarcodeScanningStatus() {
 }
 async function openBarcodeCameraStream() {
   const attempts=[
-    {video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false},
+    {video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}},audio:false},
     {video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false},
     {video:true,audio:false}
   ];
@@ -991,9 +991,10 @@ async function createNativeBarcodeDetector() {
   if(typeof window.BarcodeDetector!=='function')return null;
   try{
     const supported=await window.BarcodeDetector.getSupportedFormats();
-    const preferred=['data_matrix','qr_code','ean_13','ean_8','code_128'];
+    const preferred=['qr_code','data_matrix','ean_13','code_128'];
     const formats=preferred.filter(format=>supported.includes(format));
-    if(!['data_matrix','qr_code','ean_13'].every(format=>formats.includes(format)))return null;
+    if(!formats.length)return null;
+    state.barcodeDetectorFormats=formats;
     return new window.BarcodeDetector({formats});
   }catch{return null;}
 }
@@ -1030,7 +1031,7 @@ function scheduleNativeBarcodeScan() {
   state.barcodeScanTimer=setTimeout(async()=>{
     const video=$('barcode-video');if(!$('barcode-dialog').open||!video.srcObject||state.pendingBarcodeCode)return;
     state.barcodeLastScanAt=Date.now();const canvas=getBarcodeScanCanvas();let recognized=null;state.barcodeFrameCount++;
-    if(canvas){recognized=await detectBarcodeFromCanvas(canvas);if(!recognized&&state.barcodeReader&&(!state.barcodeDetector||state.barcodeFrameCount%3===0))recognized=decodeBarcodeWithZxing(canvas);}
+    if(canvas){recognized=await detectBarcodeFromCanvas(canvas);if(!recognized&&state.barcodeReader&&(!state.barcodeDetector||state.barcodeFrameCount%2===0))recognized=decodeBarcodeWithZxing(canvas);}
     if(recognized)acceptBarcodeText(recognized);
     if(video.srcObject&&$('barcode-dialog').open&&!state.pendingBarcodeCode){updateBarcodeScanningStatus();scheduleNativeBarcodeScan();}
   },Math.max(0,150-(Date.now()-state.barcodeLastScanAt)));
@@ -1040,7 +1041,7 @@ async function loadZxingBarcodeReader() {
     import('https://esm.sh/@zxing/browser@0.1.5?bundle'),import('https://esm.sh/@zxing/library@0.21.3?bundle')
   ]);
   if(!state.barcodeReader){
-    const hints=new Map();hints.set(DecodeHintType.TRY_HARDER,true);hints.set(DecodeHintType.POSSIBLE_FORMATS,[BarcodeFormat.DATA_MATRIX,BarcodeFormat.QR_CODE,BarcodeFormat.EAN_13,BarcodeFormat.EAN_8,BarcodeFormat.CODE_128]);
+    const hints=new Map();hints.set(DecodeHintType.TRY_HARDER,true);hints.set(DecodeHintType.POSSIBLE_FORMATS,[BarcodeFormat.QR_CODE,BarcodeFormat.DATA_MATRIX,BarcodeFormat.EAN_13,BarcodeFormat.CODE_128,BarcodeFormat.EAN_8]);
     state.barcodeReader=new BrowserMultiFormatReader(hints,{delayBetweenScanAttempts:100,delayBetweenScanSuccess:100});
   }
 }
@@ -1078,7 +1079,10 @@ async function startBarcodeScanner() {
     if(!video.videoWidth)await Promise.race([new Promise(resolve=>video.addEventListener('loadedmetadata',resolve,{once:true})),new Promise(resolve=>setTimeout(resolve,2000))]);
     if(!$('barcode-dialog').open||!video.srcObject)return;
     state.barcodeDetector=await createNativeBarcodeDetector();
-    try{await loadZxingBarcodeReader();}catch(error){if(!state.barcodeDetector)throw error;}
+    try{await loadZxingBarcodeReader();}catch(error){
+      const required=['qr_code','data_matrix','ean_13','code_128'];
+      if(!state.barcodeDetector||!required.every(format=>state.barcodeDetectorFormats.includes(format)))throw Error(`전체 Barcode 포맷을 사용할 수 없습니다. ZXing을 불러오지 못했습니다: ${error.message||'Network error'}`);
+    }
     if(!$('barcode-dialog').open||!video.srcObject)return;
     state.barcodeFrameCount=0;state.barcodeEngine=state.barcodeDetector?(state.barcodeReader?'내장 + ZXing':'내장 Scanner'):'ZXing';
     $('barcode-snapshot').disabled=false;updateBarcodeScanningStatus();scheduleNativeBarcodeScan();
