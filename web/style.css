@@ -290,7 +290,7 @@ input,select,textarea{font-size:16px}
 .review-orders-dialog .review-column-head{margin-top:4px}
 .review-orders-dialog .review-order-list{max-height:min(62dvh,660px);overflow:auto;padding:0 2px 4px}
 .review-orders-dialog .review-order-row{min-width:680px}
-.master-list-dialog .master-list{max-height:min(62dvh,660px);overflow:auto;padding:0 2px 4px}
+.master-list-dialog .master-list{grid-template-columns:repeat(2,minmax(0,1fr));max-height:min(62dvh,660px);overflow:auto;padding:0 2px 4px}
 .master-list-launch{display:grid;justify-items:center;gap:10px;padding:18px 0 4px}
 .master-list-launch .master-empty{margin:0;text-align:center}
 .master-list-launch .button{min-width:160px}
@@ -303,6 +303,13 @@ input,select,textarea{font-size:16px}
 #supplier-rules-panel{flex:1;min-width:0}
 .master-list-dialog>.master-toolbar{padding:8px 0}
 .master-list-launch{min-height:80px}
+.product-name-field{position:relative}
+.product-name-options{position:absolute;top:100%;left:0;right:0;z-index:8;display:grid;gap:4px;max-height:220px;overflow:auto;padding:5px;border:1px solid var(--line);border-radius:9px;background:#fff;box-shadow:0 8px 20px #18281c24}
+.product-name-options[hidden]{display:none}
+.product-name-option{display:grid;gap:3px;width:100%;padding:8px 10px;border:1px solid #e4eae4;border-radius:7px;background:#fff;color:#304036;text-align:left;font:inherit;cursor:pointer}
+.product-name-option:hover,.product-name-option:focus{border-color:#799780;background:#f2f7f1}
+.product-name-option strong{font-size:11px}.product-name-option small{font-size:9px;color:#7a877e}
+@media(max-width:600px){.master-list-dialog .master-list{grid-template-columns:minmax(0,1fr)}}
 
 /* Mobile is an order capture companion; desktop keeps the full order workflow. */
 .device-mode-toggle{white-space:nowrap}

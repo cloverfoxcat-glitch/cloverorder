@@ -657,7 +657,7 @@ function extensionFailureMarkup(order) {
 function renderMaster(force=false) {
   if(!force&&(state.composing||isEditingRenderedList('master'))){state.pendingMasterRender=true;scheduleUiFlush();return;}
   const query = $('master-search').value.toLocaleLowerCase('ko').trim();
-  const entries = state.master.filter(p => [p.code,p.name,p.manufacturer,...p.aliases,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType)].join(' ').toLocaleLowerCase('ko').includes(query));
+  const entries = state.master.filter(p => [p.code,p.name,p.manufacturer,...p.aliases,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType)].join(' ').toLocaleLowerCase('ko').includes(query)).sort((a,b)=>a.name.localeCompare(b.name,'ko',{sensitivity:'base'}));
   const pageSize=10,pageCount=Math.ceil(entries.length/pageSize);state.masterPage=Math.min(state.masterPage,Math.max(0,pageCount-1));
   const start=state.masterPage*pageSize,visibleEntries=entries.slice(start,start+pageSize);
   $('master-rows').innerHTML = visibleEntries.map(p => `<article class="master-item" data-id="${escapeHtml(p.id)}"><div class="master-item-title"><div><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.code || '보험 Code 미등록')}</small></div><div><button class="text-button edit-product" data-id="${escapeHtml(p.id)}">상세 수정</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(p.packs.join(', ')||'미등록')}</p></div><div><span>주거래도매처</span><p>${escapeHtml(normalizeOrderSupplier(p.supplier)||'미등록')}</p></div></div></article>`).join('');
@@ -880,9 +880,19 @@ function clearReviewOrders() { deleteOrdersByIds(reviewOrders(visibleOrders()),'
 function clearVisibleOrders() { deleteOrdersByIds(visibleOrders(),'표시된 주문'); }
 function clearVendorOrders(supplier) { deleteOrdersByIds(ordersForSupplier(supplier,readyCartOrders(visibleOrders())),`${supplier} 장바구니 항목`); }
 
+function renderProductNameOptions(query) {
+  const target=$('product-name-options');if(!target)return;
+  const text=canonical(query);if(!text){target.hidden=true;target.innerHTML='';return;}
+  const matches=state.master.filter(product=>canonical(product.name).includes(text)||product.aliases.some(alias=>canonical(alias).includes(text))).sort((a,b)=>a.name.localeCompare(b.name,'ko',{sensitivity:'base'})).slice(0,10);
+  target.innerHTML=matches.map(product=>`<button type="button" class="product-name-option" role="option" data-product-suggestion="${escapeHtml(product.id)}"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code||'보험 Code 미등록')} · ${escapeHtml(product.manufacturer||'제약사 미등록')} · ${escapeHtml(product.packs.join(', ')||'규격 미등록')}</small></button>`).join('');
+  target.hidden=!matches.length;
+  target.querySelectorAll('[data-product-suggestion]').forEach(button=>{button.onmousedown=event=>event.preventDefault();button.onclick=()=>{const product=state.master.find(item=>item.id===button.dataset.productSuggestion);if(!product)return;$('product-id').value=product.id;$('product-code').value=product.code;$('product-name').value=product.name;$('product-manufacturer').value=product.manufacturer||'';$('product-aliases').value=product.aliases.join(', ');$('product-barcodes').value=product.barcodes.join(', ');$('product-packs').value=product.packs.join(', ');$('product-type').value=product.orderType;$('product-supplier').value=product.supplier;$('product-dialog-title').textContent='약품 정보 수정';target.hidden=true;};});
+}
+
 function openProduct(id='') {
   const p=state.master.find(x=>x.id===id);$('product-form').reset();$('product-id').value=p?.id||'';$('product-dialog-title').textContent=p?'약품 정보 수정':'약품 추가';
   if(p){$('product-code').value=p.code;$('product-name').value=p.name;$('product-manufacturer').value=p.manufacturer||'';$('product-aliases').value=p.aliases.join(', ');$('product-barcodes').value=p.barcodes.join(', ');$('product-packs').value=p.packs.join(', ');$('product-type').value=p.orderType;$('product-supplier').value=p.supplier;}
+  $('product-name-options').hidden=true;$('product-name-options').innerHTML='';
   $('product-dialog').showModal();
 }
 
@@ -1336,6 +1346,7 @@ function bind() {
   document.querySelectorAll('[data-review-prev]').forEach(button=>button.onclick=()=>changeReviewPage(-1));document.querySelectorAll('[data-review-next]').forEach(button=>button.onclick=()=>changeReviewPage(1));
   $('clear-aliases').onclick=clearAliases;$('clear-supplier-rules').onclick=clearSupplierRules;
   $('mobile-clear-orders').onclick=()=>deleteOrdersByIds(mobileCaptureOrders(),'오늘 입력 항목');
+  $('product-name').oninput=()=>renderProductNameOptions($('product-name').value);$('product-name').onfocus=()=>renderProductNameOptions($('product-name').value);$('product-name').onblur=()=>setTimeout(()=>{$('product-name-options').hidden=true;},140);
   $('product-form').onsubmit=e=>{e.preventDefault();const id=$('product-id').value||crypto.randomUUID(),previous=state.master.find(x=>x.id===id),supplier=$('product-supplier').value.trim();const product=normalizeProduct({id,code:$('product-code').value,name:$('product-name').value,manufacturer:$('product-manufacturer').value,aliases:$('product-aliases').value,barcodes:$('product-barcodes').value,packs:$('product-packs').value,orderType:$('product-type').value,supplier,supplierSource:previous&&previous.supplier===supplier?previous.supplierSource:(supplier?'manual':''),updatedAt:new Date().toISOString()});const i=state.master.findIndex(x=>x.id===id);if(i<0)state.master.push(product);else{product.fixedSupplier=!!state.master[i].fixedSupplier;state.master[i]=product;}const rule=supplierRuleFor(product);if(!product.supplier&&rule){product.supplier=rule.supplier;product.supplierSource='rule';product.fixedSupplier=!!rule.fixed;product.supplierRuleKeyword=rule.keyword;}else if(product.supplier&&product.supplierSource!=='rule')product.fixedSupplier=false;saveMaster([id]);$('product-dialog').close();toast('전체 약품 목록에 저장했습니다.');};
   $('master-search').oninput=handleMasterSearchInput;$('export-master-csv').onclick=exportMasterCsv;
   $('supplier-rule-save').onclick=saveSupplierRule;$('supplier-rules-apply').onclick=applySupplierRulesToMaster;
