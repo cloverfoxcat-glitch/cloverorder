@@ -12,6 +12,9 @@ const SUPPLIER_PRIORITY_KEY = 'cloverorder.supplier-priority.v1';
 const SUPPLIER_PRIORITY_VERSION_KEY = 'cloverorder.supplier-priority.version.v1';
 const SUPPLIER_PRIORITY_UPDATED_KEY = 'cloverorder.supplier-priority.updated.v1';
 const SUPPLIER_PRIORITY_VERSION = '3';
+const SUPPLIER_SETTINGS_MIGRATED_KEY = 'cloverorder.supplier-settings.metadata-migrated.v1';
+const SUPPLIER_SETTINGS_PRODUCT_ID = '00000000-0000-4000-8000-00000000c10e';
+const SUPPLIER_SETTINGS_MARKER = 'cloverorder.supplier-settings.v1';
 const DEFAULT_SUPPLIER_PRIORITY = ['신덕','티제이팜','백제약품','청원양행','지오팜'];
 const EXCLUSIVE_SUPPLIER = '청원양행';
 const PENDING_IMAGE_METADATA_MARKER = 'cloverorder.pending-image.v1';
@@ -121,38 +124,76 @@ function loadSupplierPriority() {
     return normalizeSupplierPriority(value);
   }catch{return defaultSupplierPriority();}
 }
-function saveSupplierRules() { localStorage.setItem(SUPPLIER_RULES_KEY,JSON.stringify(state.supplierRules));renderSupplierRules(); }
+function persistSupplierSettingsLocally(updatedAt=new Date().toISOString()) {
+  state.supplierRules=normalizeSupplierRules(state.supplierRules);
+  state.supplierPriority=normalizeSupplierPriority(state.supplierPriority);
+  localStorage.setItem(SUPPLIER_RULES_KEY,JSON.stringify(state.supplierRules));
+  localStorage.setItem(SUPPLIER_PRIORITY_KEY,JSON.stringify(state.supplierPriority));
+  localStorage.setItem(SUPPLIER_PRIORITY_VERSION_KEY,SUPPLIER_PRIORITY_VERSION);
+  localStorage.setItem(SUPPLIER_PRIORITY_UPDATED_KEY,updatedAt);
+}
+function normalizeSupplierRules(rules) {
+  const normalized=[],seen=new Set();
+  for(const rule of Array.isArray(rules)?rules:[]){const keyword=String(rule?.keyword||'').trim(),supplier=normalizeOrderSupplier(rule?.supplier);if(!keyword||!ORDER_SUPPLIERS.includes(supplier))continue;const key=canonical(keyword);if(seen.has(key))continue;seen.add(key);normalized.push({keyword,supplier,fixed:false});}
+  return normalized;
+}
+function supplierSettingsRow() {
+  return {product_id:SUPPLIER_SETTINGS_PRODUCT_ID,room_key:state.syncConfig.roomKey,manufacturer:JSON.stringify({supplierPriority:enabledSupplierPriority(),supplierRules:normalizeSupplierRules(state.supplierRules)}),aliases:[],barcodes:[],supplier_source:SUPPLIER_SETTINGS_MARKER,supplier_rule_keyword:'',fixed_supplier:false,updated_at:localStorage.getItem(SUPPLIER_PRIORITY_UPDATED_KEY)||new Date().toISOString()};
+}
+function saveSupplierRules() { state.supplierRules=normalizeSupplierRules(state.supplierRules);const updatedAt=new Date().toISOString();persistSupplierSettingsLocally(updatedAt);renderSupplierRules();syncSupplierSettingsToSupabase(); }
 function saveSupplierPriority() {
   state.supplierPriority=normalizeSupplierPriority(state.supplierPriority);
-  const updatedAt=new Date().toISOString();localStorage.setItem(SUPPLIER_PRIORITY_KEY,JSON.stringify(state.supplierPriority));localStorage.setItem(SUPPLIER_PRIORITY_VERSION_KEY,SUPPLIER_PRIORITY_VERSION);localStorage.setItem(SUPPLIER_PRIORITY_UPDATED_KEY,updatedAt);renderSupplierPriority();renderVendorCartGroups(readyCartOrders());syncSupplierPriorityToSupabase();
+  const updatedAt=new Date().toISOString();persistSupplierSettingsLocally(updatedAt);renderSupplierPriority();renderVendorCartGroups(readyCartOrders());syncSupplierSettingsToSupabase();
 }
 function enabledSupplierPriority() { return normalizeSupplierPriority(state.supplierPriority); }
 function setSupplierPrioritySyncStatus(message) { const target=$('supplier-priority-sync-status');if(target)target.textContent=message; }
-function applyRemoteSupplierPriority(row) {
-  if(!row||row.room_key!==state.syncConfig.roomKey||!Array.isArray(row.supplier_priority))return false;
-  const remoteTime=Date.parse(row.updated_at||'')||0,localTime=Date.parse(localStorage.getItem(SUPPLIER_PRIORITY_UPDATED_KEY)||'')||0;
-  if(remoteTime<=localTime)return false;
-  state.supplierPriority=normalizeSupplierPriority(row.supplier_priority);localStorage.setItem(SUPPLIER_PRIORITY_KEY,JSON.stringify(state.supplierPriority));localStorage.setItem(SUPPLIER_PRIORITY_VERSION_KEY,SUPPLIER_PRIORITY_VERSION);localStorage.setItem(SUPPLIER_PRIORITY_UPDATED_KEY,row.updated_at||new Date().toISOString());renderSupplierPriority();renderVendorCartGroups(readyCartOrders());setSupplierPrioritySyncStatus('Supabase 설정을 불러왔습니다.');return true;
+function isSupplierSettingsMetadata(row) { return row?.product_id===SUPPLIER_SETTINGS_PRODUCT_ID||row?.supplier_source===SUPPLIER_SETTINGS_MARKER; }
+function applySupplierSettingsPayload(payload,updatedAt) {
+  if(!payload||typeof payload!=='object')return false;
+  state.supplierPriority=normalizeSupplierPriority(payload.supplierPriority);
+  state.supplierRules=normalizeSupplierRules(payload.supplierRules);
+  persistSupplierSettingsLocally(updatedAt||new Date().toISOString());
+  localStorage.setItem(SUPPLIER_SETTINGS_MIGRATED_KEY,'1');
+  renderSupplierPriority();renderSupplierRules();renderVendorCartGroups(readyCartOrders());
+  return true;
 }
-function syncSupplierPriorityToSupabase() {
+function mergeSupplierRules(localRules,remoteRules) {
+  const merged=normalizeSupplierRules(remoteRules),byKeyword=new Map(merged.map((rule,index)=>[canonical(rule.keyword),index]));
+  for(const rule of normalizeSupplierRules(localRules)){const key=canonical(rule.keyword);if(byKeyword.has(key))merged[byKeyword.get(key)]=rule;else{byKeyword.set(key,merged.length);merged.push(rule);}}
+  return merged;
+}
+async function syncSupplierSettingsToSupabase() {
   if(!state.syncClient){setSupplierPrioritySyncStatus(state.syncConfig.anonKey?'Supabase 연결 중 · 저장 후 동기화됩니다.':'이 기기에 저장됨 · Supabase 연결 필요');return;}
-  setSupplierPrioritySyncStatus('Supabase에 저장 중…');
+  if(state.metadataSyncAvailable===false){setSupplierPrioritySyncStatus('Metadata Table 연결 실패 · pharmacy_master_metadata 권한을 확인하세요.');return;}
+  if(state.metadataSyncAvailable!==true){setSupplierPrioritySyncStatus('pharmacy_master_metadata 확인 후 거래처 설정을 저장합니다.');return;}
+  setSupplierPrioritySyncStatus('Supabase에 거래처 설정 저장 중…');
   state.supplierPriorityQueue=state.supplierPriorityQueue.then(async()=>{
-    const updatedAt=localStorage.getItem(SUPPLIER_PRIORITY_UPDATED_KEY)||new Date().toISOString();
-    const row={room_key:state.syncConfig.roomKey,supplier_priority:enabledSupplierPriority(),updated_at:updatedAt};
-    const {error}=await state.syncClient.from('pharmacy_settings').upsert(row,{onConflict:'room_key'});
+    const {error}=await state.syncClient.from('pharmacy_master_metadata').upsert(supplierSettingsRow(),{onConflict:'product_id'});
     if(error)throw error;
-    setSupplierPrioritySyncStatus('Supabase와 동기화됨');
-  }).catch(error=>{setSupplierPrioritySyncStatus('Supabase 저장 실패 · web/supabase-settings.sql을 실행했는지 확인하세요.');console.warn('Supabase 거래처 우선순위 저장 실패',error.message);});
+    localStorage.setItem(SUPPLIER_SETTINGS_MIGRATED_KEY,'1');setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');
+  }).catch(error=>{setSupplierPrioritySyncStatus('Supabase 저장 실패 · pharmacy_master_metadata Table 권한을 확인하세요.');console.warn('Supabase 거래처 설정 저장 실패',error.message);});
+  return state.supplierPriorityQueue;
 }
-async function loadSupplierPriorityFromSupabase(client) {
-  try{
-    const {data,error}=await client.from('pharmacy_settings').select('room_key,supplier_priority,updated_at').eq('room_key',state.syncConfig.roomKey).maybeSingle();
-    if(error)throw error;
-    if(!data){syncSupplierPriorityToSupabase();return;}
-    const localTime=Date.parse(localStorage.getItem(SUPPLIER_PRIORITY_UPDATED_KEY)||'')||0,remoteTime=Date.parse(data.updated_at||'')||0;
-    if(localTime>remoteTime)syncSupplierPriorityToSupabase();else if(!applyRemoteSupplierPriority(data))setSupplierPrioritySyncStatus('Supabase와 동기화됨');
-  }catch(error){setSupplierPrioritySyncStatus('Supabase Table 미설정 · web/supabase-settings.sql을 실행하세요.');console.warn('Supabase 거래처 우선순위를 읽지 못했습니다.',error.message);}
+async function reconcileSupplierSettingsMetadata(row) {
+  const migrated=localStorage.getItem(SUPPLIER_SETTINGS_MIGRATED_KEY)==='1';
+  const localTime=Date.parse(localStorage.getItem(SUPPLIER_PRIORITY_UPDATED_KEY)||'')||0;
+  const hasLocalSettings=state.supplierRules.length>0||localTime>0;
+  if(!row){
+    if(!migrated||hasLocalSettings)await syncSupplierSettingsToSupabase();
+    return;
+  }
+  let remote={};try{remote=JSON.parse(row.manufacturer||'{}');}catch{}
+  if(!migrated&&hasLocalSettings){
+    const remoteTime=Date.parse(row.updated_at||'')||0,localWins=localTime>remoteTime;
+    state.supplierPriority=localWins?normalizeSupplierPriority(state.supplierPriority):normalizeSupplierPriority(remote.supplierPriority);
+    state.supplierRules=mergeSupplierRules(state.supplierRules,remote.supplierRules);
+    const updatedAt=new Date(Math.max(Date.now(),remoteTime,localTime+1)).toISOString();persistSupplierSettingsLocally(updatedAt);
+    renderSupplierPriority();renderSupplierRules();renderVendorCartGroups(readyCartOrders());await syncSupplierSettingsToSupabase();return;
+  }
+  const remoteTime=Date.parse(row.updated_at||'')||0;
+  if(!migrated||remoteTime>localTime){applySupplierSettingsPayload(remote,row.updated_at);setSupplierPrioritySyncStatus('거래처 설정을 Supabase에서 불러왔습니다.');return;}
+  if(localTime>remoteTime)await syncSupplierSettingsToSupabase();
+  else setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');
 }
 function normalizeProduct(p = {}) {
   const type = ['auto', 'manual', 'unclassified'].includes(p.orderType) ? p.orderType : 'unclassified';
@@ -194,7 +235,7 @@ function syncStatus(label, connected=false) {
   if($('local-badge'))$('local-badge').classList.toggle('is-synced',connected);
   renderMobileCaptureSummary();
 }
-function updateMetadataSyncHint() { const target=$('master-metadata-sync-status');if(!target)return;target.textContent=state.metadataSyncAvailable===false?'현재 Supabase에 Metadata Table이 없습니다. web/supabase-master-metadata.sql을 한 번 실행하면 약칭·Barcode가 기기 간 동기화됩니다.':'약칭·Barcode는 pharmacy_master_metadata Table로 동기화됩니다. 최초 설정에는 web/supabase-master-metadata.sql 실행이 필요합니다.'; }
+function updateMetadataSyncHint() { const target=$('master-metadata-sync-status');if(!target)return;target.textContent=state.metadataSyncAvailable===false?'현재 Supabase에 Metadata Table이 없습니다. web/supabase-master-metadata.sql을 한 번 실행하면 약칭·Barcode·거래처 설정이 기기 간 동기화됩니다.':'약칭·Barcode·거래처 설정은 pharmacy_master_metadata Table로 동기화됩니다. 최초 설정에는 web/supabase-master-metadata.sql 실행이 필요합니다.'; }
 function cacheOrders() {
   state.orders=state.orders.filter(order=>!currentOrderTombstones().has(order.id));
   for(const order of state.orders){order.workDate=order.workDate||todayLocal();order.sourceDevice=order.sourceDevice||getDeviceId();}
@@ -364,6 +405,7 @@ async function loadMasterMetadata() {
   try{data=await fetchAllSupabaseRows((from,to)=>state.syncClient.from('pharmacy_master_metadata').select('*').eq('room_key',state.syncConfig.roomKey).order('product_id',{ascending:true}).range(from,to));}
   catch(error){state.metadataSyncAvailable=false;throw error;}state.metadataSyncAvailable=true;
   updateMetadataSyncHint();
+  await reconcileSupplierSettingsMetadata(data.find(isSupplierSettingsMetadata)||null);
   let changed=false;const imageRows=data.filter(isPendingImageMetadata),imageIds=new Set(imageRows.map(row=>String(row.product_id)));
   for(const page of [...state.pages])if(page.syncId&&!imageIds.has(page.syncId))removePendingImageById(page.syncId);
   for(const row of imageRows)await applyPendingImageMetadata(row);
@@ -371,8 +413,8 @@ async function loadMasterMetadata() {
   if(changed){storeMasterCache();renderAliases();renderMaster();}
 }
 function applyMasterMetadataEvent(payload) {
-  if(payload.eventType==='DELETE'){removePendingImageById(payload.old?.product_id);return;}
-  const row=payload.new;if(!row||row.room_key!==state.syncConfig.roomKey)return;if(isPendingImageMetadata(row)){void applyPendingImageMetadata(row);return;}const product=state.master.find(item=>item.id===row.product_id);if(!product)return;
+  if(payload.eventType==='DELETE'){if(payload.old?.product_id===SUPPLIER_SETTINGS_PRODUCT_ID)return;removePendingImageById(payload.old?.product_id);return;}
+  const row=payload.new;if(!row||row.room_key!==state.syncConfig.roomKey)return;if(isSupplierSettingsMetadata(row)){void reconcileSupplierSettingsMetadata(row);return;}if(isPendingImageMetadata(row)){void applyPendingImageMetadata(row);return;}const product=state.master.find(item=>item.id===row.product_id);if(!product)return;
   if(state.composing||Date.now()<state.compositionQuietUntil){state.deferredRemoteEvents.push({kind:'metadata',payload});scheduleUiFlush(500);return;}
   product.manufacturer=String(row.manufacturer||'');product.aliases=list(row.aliases);product.barcodes=list(row.barcodes);product.supplierSource=String(row.supplier_source||'');product.supplierRuleKeyword=String(row.supplier_rule_keyword||'');product.fixedSupplier=!!row.fixed_supplier;ensureSupplierRuleFromProduct(product);storeMasterCache();renderMaster();renderAliases();renderSupplierRules();refreshOrders();
 }
@@ -548,7 +590,6 @@ async function performSyncNow() {
   try{
     const client=await ensureSyncClient(config);
     await flushPendingOrderSync();
-    await loadSupplierPriorityFromSupabase(client);
     if(state.syncChannel&&state.syncChannelRoom!==config.roomKey){await client.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';}
     const localChangesAfter=Date.now(),orderGeneration=state.orderSnapshotGeneration;
     const [masters,orders]=await Promise.all([
@@ -571,8 +612,7 @@ async function performSyncNow() {
     if(!state.syncChannel){
       let channel=client.channel(`pharmacy-room-${config.roomKey}`)
         .on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_master',filter:`room_key=eq.${config.roomKey}`},applyMasterEvent)
-        .on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_orders',filter:`room_key=eq.${config.roomKey}`},applyOrderEvent)
-        .on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_settings',filter:`room_key=eq.${config.roomKey}`},payload=>{if(payload.eventType==='DELETE'){state.supplierPriority=defaultSupplierPriority();saveSupplierPriority();return;}applyRemoteSupplierPriority(payload.new);});
+        .on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_orders',filter:`room_key=eq.${config.roomKey}`},applyOrderEvent);
       if(state.metadataSyncAvailable)channel=channel.on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_master_metadata',filter:`room_key=eq.${config.roomKey}`},applyMasterMetadataEvent);
       state.syncChannel=channel.subscribe(status=>{
           if(status==='SUBSCRIBED'){syncStatus('연결됨',true);}
@@ -948,7 +988,7 @@ async function clearMaster() {
       const client=await ensureSyncClient(state.syncConfig);
       const {error}=await client.from('pharmacy_master').delete().eq('room_key',state.syncConfig.roomKey);
       if(error)throw error;
-      if(state.metadataSyncAvailable){const metadataResult=await client.from('pharmacy_master_metadata').delete().eq('room_key',state.syncConfig.roomKey);if(metadataResult.error)throw metadataResult.error;}
+      if(state.metadataSyncAvailable){const metadataResult=await client.from('pharmacy_master_metadata').delete().eq('room_key',state.syncConfig.roomKey).neq('supplier_source',SUPPLIER_SETTINGS_MARKER);if(metadataResult.error)throw metadataResult.error;}
       const {data:remaining,error:verifyError}=await client.from('pharmacy_master').select('id').eq('room_key',state.syncConfig.roomKey);
       if(verifyError)throw verifyError;
       if(remaining?.length)throw Error('Supabase에 약품 목록이 남아 있습니다. Table 권한을 확인해주세요.');
