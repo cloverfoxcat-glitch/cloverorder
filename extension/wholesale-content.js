@@ -686,6 +686,7 @@
   }
   function packEquivalent(actual, requested) {
     const clean = value => String(value || '').toLocaleLowerCase('ko').replace(/[\s\-_,./()[\]]/g, '');
+    const primaryPack = value => String(value || '').split(/[\/／]/, 1)[0].trim();
     const parse = value => {
       const text = clean(value);
       const match = text.match(/^(\d+(?:\.\d+)?)(.*)$/);
@@ -700,7 +701,7 @@
       if (!Object.prototype.hasOwnProperty.call(aliases, suffix)) return null;
       return { count: Number(match[1]), unit: aliases[suffix] };
     };
-    const left = parse(actual), right = parse(requested);
+    const left = parse(primaryPack(actual)), right = parse(primaryPack(requested));
     if (!left || !right || left.count !== right.count) return false;
     return !left.unit || !right.unit || left.unit === right.unit;
   }
