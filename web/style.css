@@ -288,3 +288,32 @@ input,select,textarea{font-size:16px}
 .supplier-rule-fixed-label input{width:1.25em;height:1.25em;flex:none}
 .master-list-dialog>.master-toolbar{padding:8px 0}
 .master-list-launch{min-height:80px}
+
+/* Mobile is an order capture companion; desktop keeps the full order workflow. */
+.device-mode-toggle{white-space:nowrap}
+.mobile-capture-summary{display:none}
+.mobile-summary-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.mobile-summary-head h2{margin:0;font-size:16px}
+.mobile-summary-head .muted{margin:5px 0 0;font-size:11px;line-height:1.45}
+.mobile-capture-items{display:grid;gap:7px;margin-top:12px}
+.mobile-capture-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px;border:1px solid #e3e9e3;border-radius:10px;background:#fbfcfa}
+.mobile-capture-item>div{display:grid;gap:4px;min-width:0}
+.mobile-capture-item strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.mobile-capture-item small{color:#78857c;font-size:10px}
+.mobile-item-status{flex:none;color:#7d887f;font-size:10px}
+.mobile-item-status.is-ready{color:#176849;font-weight:700}
+.mobile-capture-empty,.mobile-capture-more{margin:0;padding:10px 2px;color:#78857c;font-size:11px}
+body[data-device-mode="mobile"] .tabs{display:none}
+body[data-device-mode="mobile"] #orders-view{padding-bottom:20px}
+body[data-device-mode="mobile"] .work-grid{grid-template-columns:minmax(0,1fr);gap:10px}
+body[data-device-mode="mobile"] .status-card{display:none}
+body[data-device-mode="mobile"] .local-badge{display:none}
+body[data-device-mode="mobile"] .top-actions{gap:6px}
+body[data-device-mode="mobile"] .device-mode-toggle{min-height:34px;padding:6px 9px;font-size:10px}
+body[data-device-mode="mobile"] .upload-card{padding:12px}
+body[data-device-mode="mobile"] .upload-card .photo-actions{display:flex;flex-wrap:wrap;gap:7px}
+body[data-device-mode="mobile"] .upload-card .photo-actions>*{flex:1 1 30%;min-width:0}
+body[data-device-mode="mobile"] .mobile-capture-summary{display:block;margin:10px 0 14px;padding:13px}
+body[data-device-mode="mobile"] .results-section,
+body[data-device-mode="mobile"] #bottom-order-actions{display:none!important}
+body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
