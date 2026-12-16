@@ -195,6 +195,14 @@ async function reconcileSupplierSettingsMetadata(row) {
   if(localTime>remoteTime)await syncSupplierSettingsToSupabase();
   else setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');
 }
+async function loadLegacySupplierSettingsForMigration() {
+  if(localStorage.getItem(SUPPLIER_SETTINGS_MIGRATED_KEY)==='1')return null;
+  try{
+    const {data,error}=await state.syncClient.from('pharmacy_settings').select('room_key,supplier_priority,updated_at').eq('room_key',state.syncConfig.roomKey).maybeSingle();
+    if(error||!data)return null;
+    return {product_id:'legacy-pharmacy-settings',room_key:data.room_key,manufacturer:JSON.stringify({supplierPriority:data.supplier_priority,supplierRules:[]}),supplier_source:SUPPLIER_SETTINGS_MARKER,updated_at:data.updated_at};
+  }catch{return null;}
+}
 function normalizeProduct(p = {}) {
   const type = ['auto', 'manual', 'unclassified'].includes(p.orderType) ? p.orderType : 'unclassified';
   const supplier=String(p.supplier||p.wholesaler||'').trim();return { id: p.id || crypto.randomUUID(), code: String(p.code || p.insuranceCode || '').trim(), name: String(p.name || p.drugName || '').trim(), manufacturer:String(p.manufacturer||p.company||'').trim(), aliases: list(p.aliases || p.abbreviations), barcodes: list(p.barcodes || p.barcode), packs: list(p.packs || p.allowedPacks || p.specifications), supplier, supplierSource:p.supplierSource||(supplier?'legacy':''), supplierRuleKeyword:String(p.supplierRuleKeyword||''), fixedSupplier:!!p.fixedSupplier, orderType: type, updatedAt: String(p.updatedAt || '1970-01-01T00:00:00.000Z') };
@@ -405,7 +413,8 @@ async function loadMasterMetadata() {
   try{data=await fetchAllSupabaseRows((from,to)=>state.syncClient.from('pharmacy_master_metadata').select('*').eq('room_key',state.syncConfig.roomKey).order('product_id',{ascending:true}).range(from,to));}
   catch(error){state.metadataSyncAvailable=false;throw error;}state.metadataSyncAvailable=true;
   updateMetadataSyncHint();
-  await reconcileSupplierSettingsMetadata(data.find(isSupplierSettingsMetadata)||null);
+  const remoteSettings=data.find(isSupplierSettingsMetadata)||await loadLegacySupplierSettingsForMigration();
+  await reconcileSupplierSettingsMetadata(remoteSettings||null);
   let changed=false;const imageRows=data.filter(isPendingImageMetadata),imageIds=new Set(imageRows.map(row=>String(row.product_id)));
   for(const page of [...state.pages])if(page.syncId&&!imageIds.has(page.syncId))removePendingImageById(page.syncId);
   for(const row of imageRows)await applyPendingImageMetadata(row);
