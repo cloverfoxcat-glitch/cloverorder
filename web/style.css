@@ -271,6 +271,15 @@ input,select,textarea{font-size:16px}
 .cart-stage #send-cart-orders{width:auto;min-height:36px;padding:8px 12px;font-size:12px;white-space:nowrap}
 body:not([data-device-mode="mobile"]){padding-bottom:0!important}
 body:not([data-device-mode="mobile"]) #bottom-bar{display:none!important}
+body:not([data-device-mode="mobile"]) #photo-actions,body:not([data-device-mode="mobile"]) .crop-area,body:not([data-device-mode="mobile"]) #analyze-card-button,body:not([data-device-mode="mobile"]) #analyze-status{display:none!important}
+.desktop-barcode-entry{display:none}
+body:not([data-device-mode="mobile"]) .desktop-barcode-entry{display:grid;grid-template-columns:minmax(220px,1fr) auto;gap:10px;align-items:end}
+.desktop-barcode-entry label{grid-column:1/-1;margin-bottom:-6px;color:#536158;font-size:11px;font-weight:700}
+.desktop-barcode-entry input{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid #dfe5df;border-radius:9px;background:#fff;color:#26342b;font:inherit;font-size:14px}
+.desktop-barcode-entry input:focus{outline:2px solid #176849;outline-offset:1px}
+.desktop-barcode-entry .button{min-height:44px;white-space:nowrap}
+.desktop-barcode-entry #desktop-barcode-status{grid-column:1/-1;min-height:16px;margin:0;color:#176849;font-size:12px;font-weight:700}
+.barcode-link-mode #barcode-camera-preview,.barcode-link-mode #barcode-camera-controls,.barcode-link-mode #barcode-hint{display:none!important}
 .vendor-header-actions{flex-wrap:wrap;justify-content:flex-end}
 .list-heading{justify-content:space-between;margin-bottom:12px}
 .alias-list-card .list-heading h3{margin:0}
