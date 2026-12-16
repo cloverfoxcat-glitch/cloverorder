@@ -325,3 +325,4 @@ body[data-device-mode="mobile"] .mobile-capture-summary{display:block;margin:10p
 body[data-device-mode="mobile"] .results-section,
 body[data-device-mode="mobile"] #bottom-order-actions{display:none!important}
 body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
+@media(max-width:760px){.rules-heading{align-items:flex-start}.rules-heading>button{align-self:flex-start;margin-top:36px}}
