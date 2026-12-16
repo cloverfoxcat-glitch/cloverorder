@@ -328,6 +328,9 @@ body[data-device-mode="mobile"] .local-badge{display:none}
 body[data-device-mode="mobile"] .top-actions{gap:6px}
 body[data-device-mode="mobile"] .device-mode-toggle{min-height:34px;padding:6px 9px;font-size:10px}
 body[data-device-mode="mobile"] .upload-card{padding:12px}
+body:not([data-device-mode="mobile"]) #bottom-bar #analyze-button{display:none!important}
+body[data-device-mode="mobile"] #analyze-card-button{display:none!important}
+.upload-card #analyze-card-button{margin-top:12px}
 body[data-device-mode="mobile"] .image-import-hint{display:none}
 body[data-device-mode="mobile"] .upload-card .photo-actions{display:flex;flex-wrap:wrap;gap:7px}
 body[data-device-mode="mobile"] .upload-card .photo-actions>*{flex:1 1 30%;min-width:0}

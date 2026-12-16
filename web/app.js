@@ -692,13 +692,15 @@ function renderOrders(force=false) {
 function updateBottomBar() {
   const visible=visibleOrders();
   const ready=readyCartOrders().filter(order=>!order.cartedAt).length;
-  const showAnalyze = visible.length === 0 || Boolean(state.readyToAnalyze);
-  const analyzeButton=$('analyze-button'),actions=$('bottom-order-actions');
-  analyzeButton.classList.toggle('hidden', !showAnalyze);
-  actions.classList.toggle('hidden', showAnalyze);
+  const isMobile=state.deviceMode==='mobile';
+  const showAnalyze = isMobile ? (visible.length === 0 || Boolean(state.readyToAnalyze)) : state.pages.length>0;
+  const analyzeButton=$('analyze-button'),cardAnalyzeButton=$('analyze-card-button');
+  analyzeButton.classList.toggle('hidden', !isMobile||!showAnalyze);
+  cardAnalyzeButton.classList.toggle('hidden', isMobile||!showAnalyze);
   const setDisabled=(element,disabled)=>{if(element.disabled!==disabled)element.disabled=disabled;};
   const hasApiKey=!!localStorage.getItem(API_KEY),analyzeStatus=$('analyze-status'),missingKeyMessage='설정에서 OpenAI API Key를 입력해주세요.';
-  setDisabled(analyzeButton,state.isAnalyzing||!(state.pages.length&&hasApiKey));
+  const analyzeDisabled=state.isAnalyzing||!(state.pages.length&&hasApiKey);
+  setDisabled(analyzeButton,analyzeDisabled);setDisabled(cardAnalyzeButton,analyzeDisabled);
   if(state.pages.length&&!hasApiKey&&!state.isAnalyzing&&!analyzeStatus.textContent)analyzeStatus.textContent=missingKeyMessage;
   else if(hasApiKey&&analyzeStatus.textContent===missingKeyMessage)analyzeStatus.textContent='';
   setDisabled($('send-cart-orders'),ready===0||!state.extensionConnected);
@@ -1292,7 +1294,7 @@ function bind() {
   });
   $('clear-photo').onclick=()=>{state.pages.forEach(page=>URL.revokeObjectURL(page.url));state.pages=[];state.image=null;state.readyToAnalyze=false;state.imageUrl='';$('album-input').value='';$('crop-area').classList.add('hidden');$('photo-actions').classList.remove('hidden');updatePhotoQueue();refreshOrders();};
   $('crop-height').oninput=e=>{state.cropHeight=Number(e.target.value);$('photo-preview').style.clipPath=`inset(0 0 ${100-state.cropHeight}% 0)`;$('photo-preview').style.height=`${350*state.cropHeight/100}px`;};$('reset-crop').onclick=()=>{$('crop-height').value=100;state.cropHeight=100;$('photo-preview').style.clipPath='';$('photo-preview').style.height='';};
-  $('analyze-button').onclick=analyze;
+  $('analyze-button').onclick=analyze;$('analyze-card-button').onclick=analyze;
   $('send-cart-orders').onclick=()=>sendCartOrders(readyCartOrders());
   $('mobile-send-to-pc').onclick=sendMobileOrdersToPc;
   window.addEventListener('focus',()=>{if(state.syncClient)syncNow();});
