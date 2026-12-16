@@ -157,11 +157,16 @@
     const allItems=rows.map(row=>{
       const cells=[...row.querySelectorAll(':scope > td')],first=tjpStock(textOf(cells[6])),second=tjpStock(textOf(cells[7]));
       const stock=first===null&&second===null?null:first===0&&second===0?0:first>0||second>0?(first||0)+(second||0):null;
-      return {row,cells,name:textOf(cells[1]),pack:textOf(cells[2]),code:normalize(textOf(cells[4])),stock};
+      return {row,cells,name:textOf(cells[1]),pack:textOf(cells[2]),code:normalize(textOf(cells[4])),branchStock:first,stock};
     }).filter(item=>visible(item.row));
     const code=normalize(order.code),codeRows=code?allItems.filter(item=>item.code===code):[],codeMatches=codeRows.filter(item=>tjpPackMatches(item.pack,order));
     if(codeMatches.length===1)return {item:codeMatches[0],method:'보험코드·규격',outOfStock:codeMatches[0].stock===0};
-    if(codeMatches.length>1)return {error:'보험코드와 규격이 일치하는 품목이 여러 개입니다. 수동 확인 필요'};
+    if(codeMatches.length>1){
+      const selected=codeMatches.find(item=>item.branchStock!==null&&item.branchStock>0)||codeMatches.find(item=>item.stock!==null&&item.stock>0);
+      if(selected)return {item:selected,method:selected.branchStock>0?'분당재고 우선·보험코드·규격':'재고 있는 첫 행·보험코드·규격',outOfStock:false};
+      if(codeMatches.every(item=>item.stock===0))return {item:codeMatches[0],method:'보험코드·규격',outOfStock:true};
+      return {error:'보험코드·규격 일치 중복 행에서 재고를 확인하지 못했습니다. 수동 확인 필요'};
+    }
     if(codeRows.length===1)return {error:packMismatchMessage(codeRows[0].pack,order)};
     const ranked=allItems.map(item=>({...item,score:tjpNameScore(item.name,order)})).sort((a,b)=>b.score-a.score);
     if(!ranked.length||ranked[0].score<=0)return {error:'검색 결과에서 상품명 또는 약어가 일치하는 품목을 찾지 못했습니다. 수동 확인 필요'};
@@ -249,15 +254,39 @@
     if(ranked.length>1&&Math.abs(ranked[0].score-ranked[1].score)<.015)return {error:'상품명/규격 일치 후보가 여러 개입니다. 수동 확인 필요'};
     return {item:ranked[0]};
   }
-  function baekjeRows() { return [...(query('.orderTable_1a table tbody.q-virtual-scroll__content')?.querySelectorAll('tr')||[])]; }
+  function baekjeRows() { return [...(query('.orderTable_1a table tbody.q-virtual-scroll__content',baekjeActiveDocument)?.querySelectorAll('tr')||[])]; }
+  let baekjeActiveDocument=document;
+  function baekjeDocuments() {
+    const documents=[],pending=[document],seen=new Set();
+    while(pending.length){const current=pending.shift();if(!current||seen.has(current))continue;seen.add(current);documents.push(current);
+      for(const frame of current.querySelectorAll('iframe')){try{if(frame.contentDocument)pending.push(frame.contentDocument);}catch{}}
+    }
+    return documents;
+  }
+  function baekjeLoginRequired() {
+    return baekjeDocuments().some(doc=>{
+      const path=String(doc.location?.pathname||'').toLocaleLowerCase('en'),pageText=String(doc.body?.innerText||'');
+      if(/login|signin|memberlogin|session/.test(path)||/로그인이\s*필요|로그인\s*후|세션이?\s*만료|다시\s*로그인|로그인\s*화면/i.test(pageText))return true;
+      const password=[...doc.querySelectorAll('input[type="password"]')].some(visible);
+      return password&&/로그인|아이디|비밀번호/i.test(pageText);
+    });
+  }
+  function findBaekjeSearchControls() {
+    for(const doc of baekjeDocuments()){
+      const input=query('.SearchComp_wrap .input_search1 input',doc)||[...doc.querySelectorAll('input[type="text"],input[type="search"]')].find(el=>visible(el)&&!el.disabled&&/search|검색|약품|상품/i.test(`${el.placeholder||''} ${el.className||''} ${el.name||''}`));
+      const button=query('.btn_srch button, .btn_srch input[type="button"], .btn_srch input[type="submit"]',doc)||[...doc.querySelectorAll('button,input[type="button"],input[type="submit"],[role="button"],a')].find(el=>visible(el)&&!el.disabled&&/검색/.test(textOf(el)||el.getAttribute('aria-label')||el.title||el.value||''));
+      if(input&&button&&visible(input)&&visible(button)&&!input.disabled&&!button.disabled)return {input,button,doc};
+    }
+    return null;
+  }
   function baekjeSignature() {
-    const empty=visible(query('.no-date'))?'empty':'';
+    const empty=visible(query('.no-date',baekjeActiveDocument))?'empty':'';
     return `${empty}|${baekjeRows().map(row=>(row.innerText||row.textContent||'').trim()).join('\n')}`;
   }
   async function waitForBaekjeResults(previousSignature,didMutate=()=>false,timeoutMs=15000) {
     const started=Date.now(),deadline=started+timeoutMs;let lastSignature=null,stable=0;
     while(Date.now()<deadline){
-      const signature=baekjeSignature(),rows=baekjeRows(),empty=visible(query('.no-date'))||(!rows.some(visible)&&hasEmptyProductMessage());
+      const signature=baekjeSignature(),rows=baekjeRows(),empty=visible(query('.no-date',baekjeActiveDocument))||(!rows.some(visible)&&(/해당\s*상품이\s*없|검색\s*결과가\s*없|검색된\s*상품이\s*없/i.test(baekjeActiveDocument.body?.innerText||'')));
       const ready=empty||rows.some(visible);
       stable=signature===lastSignature?stable+1:0;
       if(ready&&stable>=2&&(signature!==previousSignature||didMutate())){await sleep(100);return {rows:empty?[]:rows.filter(visible),empty};}
@@ -266,9 +295,11 @@
     throw new Error('백제약품 상품 검색 결과를 기다리는 시간이 초과되었습니다.');
   }
   async function searchBaekje(queryText) {
-    const input=query('.SearchComp_wrap .input_search1 input'),button=query('.btn_srch button');
-    if(!input||!button||!visible(input)||!visible(button)||button.disabled)throw new Error('백제약품 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
-    const before=baekjeSignature(),root=query('.orderTable_1a table')?.parentElement||query('.orderTable_1a'),observer=observeMutations(root);setField(input,queryText);button.click();try{return await waitForBaekjeResults(before,()=>observer.changed);}finally{observer.disconnect();}
+    if(baekjeLoginRequired())throw new Error('백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');
+    const controls=findBaekjeSearchControls();
+    if(!controls)throw new Error('백제약품 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
+    const {input,button,doc}=controls;baekjeActiveDocument=doc;
+    const before=baekjeSignature(),root=query('.orderTable_1a table',doc)?.parentElement||query('.orderTable_1a',doc),observer=observeMutations(root);setField(input,queryText);button.click();try{return await waitForBaekjeResults(before,()=>observer.changed);}finally{observer.disconnect();}
   }
   function baekjeStock(row) {
     const text=textOf(row.querySelector('td.td-inven')).replace(/,/g,'').trim();
@@ -286,8 +317,10 @@
     return named.item?{...named,outOfStock:named.item.stock===0}:named;
   }
   async function runBaekjeQueue(message) {
+    if(baekjeLoginRequired()){for(const order of message.orders||[])await report(message,order,'login_required','백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');return;}
     for(const order of message.orders||[]){
       try{
+        if(baekjeLoginRequired()){await report(message,order,'login_required','백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');continue;}
         await report(message,order,'searching','백제약품 상품 검색 중');
         let results;
         if(String(order.code||'').trim())results=await searchBaekje(String(order.code).trim());
@@ -301,7 +334,7 @@
         if(!quantity||!add||quantity.disabled||add.disabled){await report(message,order,'manual_review','백제약품 장바구니 입력을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
         setField(quantity,order.quantity);add.click();await sleep(450);
         await report(message,order,'carted',`백제약품 장바구니 담기 완료 (${matched.method}).`);
-      }catch(error){await report(message,order,'manual_review',`${error.message||'백제약품 처리 중 오류'} · 수동 확인 필요`);}
+      }catch(error){const detail=error.message||'백제약품 처리 중 오류';await report(message,order,/로그인 필요|세션/i.test(detail)?'login_required':'manual_review',/로그인 필요|세션/i.test(detail)?detail:`${detail} · 수동 확인 필요`);}
     }
   }
   function chungoneRows() { return [...(query('#goods_form table tbody')?.querySelectorAll('tr[id^="order_goods_"]')||[])]; }
@@ -499,8 +532,8 @@
   }
 
   function visible(el) {
-    if (!(el instanceof Element)) return false;
-    const style = getComputedStyle(el);
+    if (!el||el.nodeType!==1) return false;
+    const style = el.ownerDocument?.defaultView?.getComputedStyle(el)||getComputedStyle(el);
     return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
   }
   function textOf(el) { return String(el?.value || el?.innerText || el?.textContent || '').trim(); }
@@ -612,7 +645,14 @@
     return { table, tbody, allRows, rows, signature };
   }
   function tableSignature(info) { return info?.signature ?? null; }
-  async function waitForUpharmTable(previousSignature, sameQuery, timeoutMs = 14000) {
+  function upharmRowMatchesOrder(row,order) {
+    const cells=[...row.querySelectorAll(':scope > td')];if(cells.length<3)return false;
+    const code=normalize(textOf(cells[0])),wantedCode=normalize(order.code);
+    if(wantedCode&&code===wantedCode)return true;
+    const name=normalize(textOf(cells[2])),wantedNames=[order.name,...(order.aliases||[])].map(normalize).filter(Boolean);
+    return wantedNames.some(wanted=>wanted===name||wanted.includes(name)||name.includes(wanted));
+  }
+  async function waitForUpharmTable(previousSignature, sameQuery, order, timeoutMs = 14000) {
     const started=Date.now(),deadline=started+timeoutMs;
     let lastSignature = '';
     let stablePasses = 0;
@@ -620,7 +660,8 @@
       const info = findUpharmTable();
       const signature = tableSignature(info);
       const emptyStable=!!info&&!info.rows.length&&Date.now()-started>=900;
-      const refreshed = signature !== null && (signature !== previousSignature || sameQuery || emptyStable);
+      const unchangedMatchReady=!!info&&Date.now()-started>=900&&info.rows.some(row=>upharmRowMatchesOrder(row,order));
+      const refreshed = signature !== null && (signature !== previousSignature || sameQuery || emptyStable || unchangedMatchReady);
       if (refreshed && signature === lastSignature) stablePasses++;
       else stablePasses = 0;
       if (refreshed && stablePasses >= 2) return info;
@@ -749,7 +790,7 @@
           searchTerm=term;
           const sameQuery=normalize(textOf(area.input))===normalize(term)&&previousQuery===normalize(term);
           const before=tableSignature(findUpharmTable());setField(area.input,term);area.button.click();
-          info=await waitForUpharmTable(before,sameQuery);previousQuery=normalize(term);
+          info=await waitForUpharmTable(before,sameQuery,order);previousQuery=normalize(term);
           if(!info||info.rows.length)break;
         }
         if (!info) {
