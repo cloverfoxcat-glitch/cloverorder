@@ -110,6 +110,27 @@ async function getReusableBaekjeTab() {
   const matching=tabs.filter(isBaekjeDomainTab);
   return matching.find(isBaekjeOrderTab)||matching[0]||null;
 }
+function isChungoneDomainTab(tab) {
+  try { const url=new URL(tab.url);return url.protocol==='https:'&&url.hostname.toLocaleLowerCase('en')==='p.chungone.co.kr'; }
+  catch { return false; }
+}
+function isChungoneOrderTab(tab) {
+  try { return isChungoneDomainTab(tab)&&new URL(tab.url).pathname.toLocaleLowerCase('en').startsWith('/order/order_list.asp'); }
+  catch { return false; }
+}
+function isGeopharmDomainTab(tab) {
+  try { const url=new URL(tab.url);return url.protocol==='https:'&&url.hostname.toLocaleLowerCase('en')==='orderpharm.geo-pharm.com'; }
+  catch { return false; }
+}
+function isGeopharmOrderTab(tab) {
+  try { return isGeopharmDomainTab(tab)&&new URL(tab.url).pathname.toLocaleLowerCase('en').startsWith('/pharmorder/order.php'); }
+  catch { return false; }
+}
+async function getReusableSupplierTab(matches,preferred) {
+  const tabs=await chrome.tabs.query({});
+  const matching=tabs.filter(matches);
+  return matching.find(preferred)||matching[0]||null;
+}
 async function waitForUpharmDestination(tabId, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -159,12 +180,24 @@ async function processGroup(jobId, groupId) {
 
   try {
     await mutateGroup(jobId, groupId, g => { g.status = 'searching'; g.message = '도매처 탭 여는 중'; });
-    let tab = vendor.adapter === 'upharm-wos' ? await getReusableUpharmTab() : vendor.adapter === 'baikje' ? await getReusableBaekjeTab() : null;
+    let tab = vendor.adapter === 'upharm-wos' ? await getReusableUpharmTab()
+      : vendor.adapter === 'baikje' ? await getReusableBaekjeTab()
+      : vendor.adapter === 'chungone' ? await getReusableSupplierTab(isChungoneDomainTab,isChungoneOrderTab)
+      : vendor.adapter === 'geopharm' ? await getReusableSupplierTab(isGeopharmDomainTab,isGeopharmOrderTab)
+      : null;
     if (tab) {
       tab = await chrome.tabs.update(tab.id, { active: true });
       if(vendor.adapter==='upharm-wos')tab=await enterUpharmSimpleOrder(tab.id);
       else if(vendor.adapter==='baikje'&&!isBaekjeOrderTab(tab)){
         tab=await chrome.tabs.update(tab.id,{url:BAIKJE_URL,active:true});
+        await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+      }
+      else if(vendor.adapter==='chungone'&&!isChungoneOrderTab(tab)){
+        tab=await chrome.tabs.update(tab.id,{url:vendor.url||CHUNGONE_URL,active:true});
+        await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+      }
+      else if(vendor.adapter==='geopharm'&&!isGeopharmOrderTab(tab)){
+        tab=await chrome.tabs.update(tab.id,{url:vendor.url||GEOPHARM_URL,active:true});
         await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
       }
     } else {
