@@ -254,7 +254,6 @@
     if(ranked.length>1&&Math.abs(ranked[0].score-ranked[1].score)<.015)return {error:'상품명/규격 일치 후보가 여러 개입니다. 수동 확인 필요'};
     return {item:ranked[0]};
   }
-  function baekjeRows() { return [...(query('.orderTable_1a table tbody.q-virtual-scroll__content',baekjeActiveDocument)?.querySelectorAll('tr')||[])]; }
   let baekjeActiveDocument=document;
   function baekjeDocuments() {
     const documents=[],pending=[document],seen=new Set();
@@ -282,39 +281,93 @@
     }
     return null;
   }
+  function baekjeSearchTable(doc=baekjeActiveDocument) {
+    for(const table of doc.querySelectorAll('table')){
+      if(!visible(table))continue;
+      const headerRows=[...table.querySelectorAll('thead tr,tr')].filter(row=>row.closest('thead')||row.querySelector(':scope > th'));
+      for(const headerRow of headerRows){
+        const headers=[...headerRow.querySelectorAll(':scope > th,:scope > td')].map(cell=>normalize(textOf(cell)));
+        const indexOf=predicate=>headers.findIndex(predicate);
+        const columns={
+          code:indexOf(text=>text.includes(normalize('보험코드'))),
+          name:indexOf(text=>text.includes(normalize('품목'))||text.includes(normalize('상품'))),
+          pack:indexOf(text=>text.includes(normalize('규격'))||text.includes(normalize('단위'))),
+          add:indexOf(text=>text.includes(normalize('담기'))||text.includes(normalize('장바구니'))),
+          stock:indexOf(text=>text.includes(normalize('재고'))),
+          quantity:indexOf(text=>text.includes(normalize('수량')))
+        };
+        if([columns.code,columns.name,columns.pack,columns.add,columns.stock].every(index=>index>=0))return {table,headerRow,headers,columns};
+      }
+    }
+    return null;
+  }
+  function baekjeRows() {
+    const info=baekjeSearchTable();if(!info)return [];
+    const requiredIndex=Math.max(info.columns.code,info.columns.name,info.columns.pack,info.columns.add,info.columns.stock);
+    return [...(info.table.querySelector('tbody')?.querySelectorAll('tr')||[])].filter(row=>{
+      if(!visible(row)||row.hidden||row.matches('.jqgfirstrow,[hidden],[aria-hidden="true"]'))return false;
+      const cells=[...row.querySelectorAll(':scope > td')];if(cells.length<=requiredIndex)return false;
+      const label=normalize(row.innerText||row.textContent);
+      return !/검색된결과가없|검색결과가없|해당상품이없|조회된상품이없/.test(label);
+    });
+  }
+  function baekjeRowMatchesOrder(row,order) {
+    const columns=baekjeSearchTable()?.columns,cells=[...row.querySelectorAll(':scope > td')];if(!columns)return false;
+    const code=normalize(textOf(cells[columns.code])),wantedCode=normalize(order.code);
+    if(wantedCode&&code===wantedCode)return true;
+    const name=normalize(textOf(cells[columns.name])),wantedNames=[order.name,...(order.aliases||[])].map(normalize).filter(Boolean);
+    return wantedNames.some(wanted=>wanted===name||wanted.includes(name)||name.includes(wanted));
+  }
+  function baekjeColumnCell(row,key,classSelector) {
+    const preferred=query(classSelector,row);if(preferred)return preferred;
+    const index=baekjeSearchTable()?.columns[key];return Number.isInteger(index)?row.querySelectorAll(':scope > td')[index]||null:null;
+  }
+  function setBaekjeSearchInput(input,value) {
+    const view=input.ownerDocument.defaultView,setter=Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype,'value')?.set;
+    if(!setter)throw new Error('백제약품 검색 입력칸의 value setter를 찾지 못했습니다.');
+    setter.call(input,String(value));
+    input.dispatchEvent(new view.Event('input',{bubbles:true}));
+    input.dispatchEvent(new view.Event('change',{bubbles:true}));
+  }
   function pressEnter(el) {
     const view=el?.ownerDocument?.defaultView,KeyboardEventCtor=view?.KeyboardEvent||KeyboardEvent;
     for(const type of ['keydown','keypress','keyup'])el.dispatchEvent(new KeyboardEventCtor(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
   }
   function baekjeSignature() {
-    const empty=visible(query('.no-date',baekjeActiveDocument))?'empty':'';
-    return `${empty}|${baekjeRows().map(row=>(row.innerText||row.textContent||'').trim()).join('\n')}`;
+    const info=baekjeSearchTable(),empty=visible(query('.no-date',baekjeActiveDocument))?'empty':'';
+    return `${info?'table':'no-table'}|${empty}|${baekjeRows().map(row=>(row.innerText||row.textContent||'').trim()).join('\n')}`;
   }
-  async function waitForBaekjeResults(previousSignature,didMutate=()=>false,timeoutMs=15000) {
+  async function waitForBaekjeResults(previousSignature,order,timeoutMs=12000) {
     const started=Date.now(),deadline=started+timeoutMs;let lastSignature=null,stable=0;
     while(Date.now()<deadline){
-      const signature=baekjeSignature(),rows=baekjeRows(),empty=visible(query('.no-date',baekjeActiveDocument))||(!rows.some(visible)&&(/해당\s*상품이\s*없|검색\s*결과가\s*없|검색된\s*상품이\s*없/i.test(baekjeActiveDocument.body?.innerText||'')));
-      const ready=empty||rows.some(visible);
+      const signature=baekjeSignature(),rows=baekjeRows(),table=baekjeSearchTable(),empty=visible(query('.no-date',baekjeActiveDocument))||(!rows.length&&(/검색된\s*결과가\s*없|검색\s*결과가\s*없|해당\s*상품이\s*없|조회된\s*상품이\s*없/i.test(baekjeActiveDocument.body?.innerText||'')));
+      const matching=rows.some(row=>baekjeRowMatchesOrder(row,order)),ready=!!table&&(empty||rows.some(visible));
       stable=signature===lastSignature?stable+1:0;
-      if(ready&&stable>=2&&(signature!==previousSignature||didMutate())){await sleep(100);return {rows:empty?[]:rows.filter(visible),empty};}
+      if(ready&&stable>=2&&(signature!==previousSignature||matching&&Date.now()-started>=600||empty&&Date.now()-started>=600)){await sleep(100);return {rows:empty?[]:rows.filter(visible),empty};}
       lastSignature=signature;await sleep(150);
     }
+    if(!baekjeSearchTable())throw new Error('백제약품 검색 결과 테이블을 찾지 못했습니다. 보험코드·품목·규격·담기·재고 헤더가 있는 주문 검색 테이블을 확인하세요.');
     throw new Error('백제약품 상품 검색 결과를 기다리는 시간이 초과되었습니다.');
   }
-  async function searchBaekje(queryText) {
+  async function searchBaekje(queryText,order) {
     if(baekjeLoginRequired())throw new Error('백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');
     const controls=findBaekjeSearchControls();
     if(!controls)throw new Error('백제약품 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
     const {input,button,doc}=controls;baekjeActiveDocument=doc;
-    const before=baekjeSignature(),root=query('.orderTable_1a table',doc)?.parentElement||query('.orderTable_1a',doc),observer=observeMutations(root);setField(input,queryText);pressEnter(input);button.click();try{return await waitForBaekjeResults(before,()=>observer.changed);}finally{observer.disconnect();}
+    const before=baekjeSignature();setBaekjeSearchInput(input,queryText);button.click();
+    try{return await waitForBaekjeResults(before,order,4500);}
+    catch(firstError){
+      if(!/시간이 초과|테이블을 찾지 못/.test(firstError.message||''))throw firstError;
+      const retryBefore=baekjeSignature();pressEnter(input);return await waitForBaekjeResults(retryBefore,order,9500);
+    }
   }
   function baekjeStock(row) {
-    const text=textOf(row.querySelector('td.td-inven')).replace(/,/g,'').trim();
+    const text=textOf(baekjeColumnCell(row,'stock','td.td-inven')).replace(/,/g,'').trim();
     if(/^품절$/.test(text)||/(?:재고|stock)\s*[:：]?\s*0(?:\D|$)/i.test(text))return 0;
     const match=text.match(/-?\d+(?:\.\d+)?/);return match?Number(match[0]):null;
   }
   function matchBaekjeRows(rows,order) {
-    const allItems=rows.map(row=>({row,code:normalize(textOf(row.querySelector('td.td-code'))),name:textOf(row.querySelector('td.td-prd .td-prd_name')),pack:textOf(row.querySelector('td.td-unit')),company:textOf(row.querySelector('td.td-comp')),stock:baekjeStock(row)})).filter(item=>visible(item.row));
+    const allItems=rows.map(row=>({row,code:normalize(textOf(baekjeColumnCell(row,'code','td.td-code'))),name:textOf(query('.td-prd_name',row)||baekjeColumnCell(row,'name','td.td-prd')),pack:textOf(baekjeColumnCell(row,'pack','td.td-unit')),company:textOf(query('td.td-comp',row)),stock:baekjeStock(row)})).filter(item=>visible(item.row));
     const code=normalize(order.code),codeRows=code?allItems.filter(item=>item.code===code):[],exact=codeRows.filter(item=>orderPackMatches(item.pack,order));
     if(exact.length===1)return {item:exact[0],method:'보험코드·규격',outOfStock:exact[0].stock===0};
     if(exact.length>1)return {error:'보험코드와 규격이 일치하는 품목이 여러 개입니다. 수동 확인 필요'};
@@ -330,14 +383,17 @@
         if(baekjeLoginRequired()){await report(message,order,'login_required','백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');continue;}
         await report(message,order,'searching','백제약품 상품 검색 중');
         let results;
-        if(String(order.code||'').trim())results=await searchBaekje(String(order.code).trim());
-        if(!results||results.rows.length===0)results=await searchNameFallback(searchBaekje,order.name,result=>result?.rows||[]);
+        if(String(order.code||'').trim())results=await searchBaekje(String(order.code).trim(),order);
+        if(!results||results.rows.length===0)results=await searchNameFallback(term=>searchBaekje(term,order),order.name,result=>result?.rows||[]);
         if(!results||results.empty||results.rows.length===0){await report(message,order,'failed','백제약품 재검색 후에도 검색 결과가 0건입니다. 보험코드와 약품명을 확인하세요.');continue;}
         const matched=matchBaekjeRows(results.rows,order);
         if(!matched.item){await report(message,order,'manual_review',matched.error||'규격과 재고가 일치하는 상품을 찾지 못했습니다.');continue;}
         if(matched.outOfStock){await report(message,order,'failed','백제약품 보험코드·규격 일치 품목 재고 0 · 품절');continue;}
         if(matched.item.stock===null){await report(message,order,'manual_review','백제약품 일치 품목의 재고를 확인하지 못했습니다. 수동 확인 필요');continue;}
-        const quantity=matched.item.row.querySelector('td.td-qty input'),add=matched.item.row.querySelector('td.td-add button');
+        const quantityCell=baekjeColumnCell(matched.item.row,'quantity','td.td-qty');
+        const quantity=(quantityCell?query('input',quantityCell):null)||query('td.td-qty input',matched.item.row);
+        const addCell=baekjeColumnCell(matched.item.row,'add','td.td-add');
+        const add=(addCell?query('button,[role="button"],a,input[type="button"],input[type="submit"]',addCell):null)||addCell;
         if(!quantity||!add||quantity.disabled||add.disabled){await report(message,order,'manual_review','백제약품 장바구니 입력을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
         setField(quantity,order.quantity);add.click();await sleep(450);
         await report(message,order,'carted',`백제약품 장바구니 담기 완료 (${matched.method}).`);
