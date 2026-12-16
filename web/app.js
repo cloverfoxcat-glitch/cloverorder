@@ -330,21 +330,27 @@ function renderQuickOrderProductResults(query) {
   const matches=state.master.filter(product=>canonical([product.name,product.code,...product.aliases].join(' ')).includes(needle)).slice(0,8);
   target.innerHTML=matches.map(product=>`<button type="button" class="quick-order-option" data-quick-product="${escapeHtml(product.id)}"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code||'보험 Code 미등록')} · ${escapeHtml(product.packs.join(', ')||'규격 미등록')}</small></button>`).join('');
   target.hidden=!matches.length;
-  target.querySelectorAll('[data-quick-product]').forEach(button=>button.onclick=()=>{
-    const product=state.master.find(item=>item.id===button.dataset.quickProduct);if(!product)return;
-    $('quick-order-name').value=product.name;$('quick-order-name').dataset.productId=product.id;$('quick-order-code').value=product.code||'';
-    $('quick-order-pack').value='';
-    const supplier=normalizeOrderSupplier(product.supplier),supplierSelect=$('quick-order-supplier');supplierSelect.value=supplier&&[...supplierSelect.options].some(option=>option.value===supplier)?supplier:'';
-    const useCustomSupplier=supplierSelect.value==='__new__';$('quick-order-new-supplier').hidden=!useCustomSupplier;$('quick-order-new-supplier').required=useCustomSupplier;
-    target.hidden=true;renderQuickOrderPackOptions(true);$('quick-order-pack').focus();
-  });
+  target.querySelectorAll('[data-quick-product]').forEach(button=>button.onclick=()=>{const product=state.master.find(item=>item.id===button.dataset.quickProduct);if(!product)return;applyQuickOrderProduct(product);$('quick-order-pack').focus();});
   renderQuickOrderPackOptions();
 }
-function renderQuickOrderPackOptions(fillSingle=false) {
+function exactQuickOrderProduct(query) {
+  const needle=canonical(query);if(!needle)return null;
+  const matches=state.master.filter(product=>[product.name,...product.aliases].some(value=>canonical(value)===needle));
+  return matches.length===1?matches[0]:null;
+}
+function applyQuickOrderProduct(product) {
+  const target=$('quick-order-product-results'),supplierSelect=$('quick-order-supplier');
+  $('quick-order-name').value=product.name;$('quick-order-name').dataset.productId=product.id;$('quick-order-code').value=product.code||'';$('quick-order-pack').value='';
+  const supplier=normalizeOrderSupplier(product.supplier);supplierSelect.value=supplier&&[...supplierSelect.options].some(option=>option.value===supplier)?supplier:'';
+  const useCustomSupplier=supplierSelect.value==='__new__';$('quick-order-new-supplier').hidden=!useCustomSupplier;$('quick-order-new-supplier').required=useCustomSupplier;
+  if(target)target.hidden=true;
+  renderQuickOrderPackOptions();
+}
+function renderQuickOrderPackOptions() {
   const target=$('quick-order-pack-options');if(!target)return;
   const product=state.master.find(item=>item.id===$('quick-order-name').dataset.productId);
   const packs=product?.packs||[];
-  if(packs.length===1){target.innerHTML='';target.hidden=true;if(fillSingle)$('quick-order-pack').value=packs[0];return;}
+  if(packs.length===1){target.innerHTML='';target.hidden=true;if(!$('quick-order-pack').value)$('quick-order-pack').value=packs[0];return;}
   if(packs.length<2){target.innerHTML='';target.hidden=true;return;}
   target.hidden=false;
   target.innerHTML=packs.map(pack=>`<button type="button" class="quick-pack-option" data-quick-pack="${escapeHtml(pack)}">${escapeHtml(pack)}</button>`).join('');
@@ -638,7 +644,7 @@ function linkOrderToProduct(orderId,productId) {
   const order=state.orders.find(item=>item.id===orderId),product=state.master.find(item=>item.id===productId);if(!order||!product)return;
   const original=order.name.trim();const requestedRemember=$(`[data-remember-alias="${CSS.escape(orderId)}"]`)?.checked!==false;const collision=state.master.find(item=>item.id!==product.id&&(canonical(item.name)===canonical(original)||item.aliases.some(alias=>canonical(alias)===canonical(original))));const remember=requestedRemember&&!collision;
   if(remember&&canonical(original)!==canonical(product.name)&&!product.aliases.some(alias=>canonical(alias)===canonical(original)))product.aliases=[...product.aliases,original];
-  order.productId=product.id;order.code=product.code||order.code;order.name=product.name;order.supplier=assignedSupplier(product);order.fixedSupplier=isSupplierFixed(product);if(!order.pack&&product.packs.length===1)order.pack=product.packs[0];order.customPack=order.pack;order.attemptedSuppliers=[];order.retryExhausted=false;
+  order.productId=product.id;order.code=product.code||order.code;order.name=product.name;order.supplier=assignedSupplier(product);order.fixedSupplier=isSupplierFixed(product);if(product.packs.length===1)order.pack=product.packs[0];order.customPack=order.pack;order.attemptedSuppliers=[];order.retryExhausted=false;
   if(orderCanEnterCart(order))order.status='확정';
   if(remember)saveMaster([product.id]);saveOrders([order.id]);refreshOrders(true);if(remember)renderAliases();if(requestedRemember&&collision)toast('다른 약품에서 사용 중인 표기라 약칭 기억은 건너뛰었습니다.');
 }
@@ -1121,7 +1127,7 @@ function bind() {
   document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
   $('add-order-open').onclick=()=>{$('quick-order-form').reset();$('quick-order-name').dataset.productId='';$('quick-order-quantity').value='1';$('quick-order-product-results').innerHTML='';$('quick-order-product-results').hidden=true;$('quick-order-pack-options').innerHTML='';renderQuickOrderSupplierOptions();$('quick-order-dialog').showModal();$('quick-order-name').focus();};
   $('quick-order-form').onsubmit=addQuickOrder;
-  $('quick-order-name').oninput=()=>{$('quick-order-name').dataset.productId='';$('quick-order-code').value='';$('quick-order-pack').value='';renderQuickOrderProductResults($('quick-order-name').value);};
+  $('quick-order-name').oninput=()=>{const input=$('quick-order-name');input.dataset.productId='';$('quick-order-code').value='';$('quick-order-pack').value='';const exact=exactQuickOrderProduct(input.value);if(exact){applyQuickOrderProduct(exact);return;}renderQuickOrderProductResults(input.value);};
   $('quick-order-name').onblur=()=>setTimeout(()=>{if(!$('quick-order-product-results').contains(document.activeElement))$('quick-order-product-results').hidden=true;},120);
   $('quick-order-code').oninput=renderQuickOrderPackOptions;
   $('quick-order-pack').onfocus=()=>renderQuickOrderPackOptions();$('quick-order-pack').onblur=()=>setTimeout(()=>{if(!$('quick-order-pack-options').contains(document.activeElement))$('quick-order-pack-options').hidden=true;},120);
