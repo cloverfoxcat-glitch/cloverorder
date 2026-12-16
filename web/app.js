@@ -13,7 +13,7 @@ const SUPPLIER_PRIORITY_KEY = 'cloverorder.supplier-priority.v1';
 const SUPPLIER_PRIORITY_VERSION_KEY = 'cloverorder.supplier-priority.version.v1';
 const SUPPLIER_PRIORITY_UPDATED_KEY = 'cloverorder.supplier-priority.updated.v1';
 const SUPPLIER_PRIORITY_VERSION = '3';
-const SUPPLIER_SETTINGS_MIGRATED_KEY = 'cloverorder.supplier-settings.metadata-migrated.v1';
+const SUPPLIER_SETTINGS_MIGRATED_KEY = 'cloverorder.supplier-settings.master-migrated.v2';
 const SUPPLIER_SETTINGS_PRODUCT_ID = '00000000-0000-4000-8000-00000000c10e';
 const SUPPLIER_SETTINGS_MARKER = 'cloverorder.supplier-settings.v1';
 const DEFAULT_SUPPLIER_PRIORITY = ['신덕','티제이팜','백제약품','청원양행','지오팜'];
@@ -142,7 +142,7 @@ function normalizeSupplierRules(rules) {
 }
 function normalizeAliasExamples(examples) {
   const normalized=[],seen=new Set();
-  for(const example of Array.isArray(examples)?examples:[]){const alias=String(example?.alias||'').trim(),productId=String(example?.productId||''),product=state?.master?.find(item=>item.id===productId);if(!alias||!product)continue;const key=`${canonical(alias)}:${productId}`;if(seen.has(key))continue;seen.add(key);normalized.push({id:String(example.id||crypto.randomUUID()),alias,productId,pattern:String(example.pattern||'').trim(),updatedAt:String(example.updatedAt||'')});}
+  for(const example of Array.isArray(examples)?examples:[]){const alias=String(example?.alias||'').trim(),productId=String(example?.productId||'');if(!alias||!productId)continue;const key=`${canonical(alias)}:${productId}`;if(seen.has(key))continue;seen.add(key);normalized.push({id:String(example.id||crypto.randomUUID()),alias,productId,pattern:String(example.pattern||'').trim(),updatedAt:String(example.updatedAt||'')});}
   return normalized;
 }
 function loadAliasExamples() { try { const value=JSON.parse(localStorage.getItem(ALIAS_EXAMPLES_KEY)||'[]');return Array.isArray(value)?value:[]; } catch { return []; } }
@@ -300,7 +300,7 @@ function mergeMasterRows(rows) {
   const byId=new Map(state.master.map(p=>[p.id,p]));
   for(const row of rows){if(!row?.id||!row.drug_name||isSupplierSettingsRow(row))continue;byId.set(row.id,remoteMaster(row));}
   const before=[...byId.values()],deduped=deduplicateMasterProducts(before),keepIds=new Set(deduped.map(p=>p.id));
-  state.master=deduped;storeMasterCache();renderMaster();renderAliases();updateCounts();refreshOrders();
+  state.master=deduped;storeMasterCache();renderMaster();renderAliases();renderAliasExamples();updateCounts();refreshOrders();
   deleteSupabaseMasterIds(before.filter(product=>!keepIds.has(product.id)).map(product=>product.id));
 }
 function replaceMasterRows(rows,localChangesAfter=Date.now()) {
@@ -315,7 +315,7 @@ function replaceMasterRows(rows,localChangesAfter=Date.now()) {
   const before=[...byId.values()],deduped=deduplicateMasterProducts(before),keepIds=new Set(deduped.map(product=>product.id));
   const remoteDuplicateIds=rawRows.filter(row=>!keepIds.has(row.id)).map(row=>row.id);
   state.masterSnapshotReady=true;
-  state.master=deduped;storeMasterCache();renderMaster();renderAliases();updateCounts();refreshOrders();
+  state.master=deduped;storeMasterCache();renderMaster();renderAliases();renderAliasExamples();updateCounts();refreshOrders();
   deleteSupabaseMasterIds(remoteDuplicateIds);
 }
 function deleteSupabaseMasterIds(ids) {
