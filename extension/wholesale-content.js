@@ -376,12 +376,12 @@
     const controls=findBaekjeSearchControls();
     if(!controls)throw new Error('백제약품 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
     const {input,button,doc}=controls;baekjeActiveDocument=doc;
-    const before=baekjeSignature();setBaekjeSearchInput(input,queryText);button.click();
-    try{return await waitForBaekjeResults(before,order,4500);}
-    catch(firstError){
-      if(!/시간이 초과|테이블을 찾지 못/.test(firstError.message||''))throw firstError;
-      const retryBefore=baekjeSignature();pressEnter(input);return await waitForBaekjeResults(retryBefore,order,9500);
-    }
+    const before=baekjeSignature();
+    setBaekjeSearchInput(input,'');await sleep(80);
+    setBaekjeSearchInput(input,queryText);await sleep(80);
+    button.click();await sleep(120);pressEnter(input);
+    await sleep(1200);
+    return await waitForBaekjeResults(before,order,11000);
   }
   function baekjeStock(row) {
     const text=textOf(baekjeColumnCell(row,'stock','td.td-inven')).replace(/,/g,'').trim();
@@ -397,6 +397,27 @@
     const named=bestNameMatch(allItems,order);
     if(named.item&&!orderPackMatches(named.item.pack,order))return {error:packMismatchMessage(named.item.pack,order)};
     return named.item?{...named,outOfStock:named.item.stock===0}:named;
+  }
+  function baekjeCartState(order) {
+    const searchTable=baekjeSearchTable()?.table;
+    const tables=[...baekjeActiveDocument.querySelectorAll('table')].filter(table=>visible(table)&&table!==searchTable);
+    const rows=tables.flatMap(table=>[...table.querySelectorAll('tbody tr')].filter(row=>visible(row)&&!row.hidden));
+    const code=normalize(order.code),names=[order.name,...(order.aliases||[])].map(normalize).filter(Boolean);
+    const matching=rows.some(row=>{
+      const text=normalize(row.innerText||row.textContent||'');
+      return !!code&&text.includes(code)||names.some(name=>name.length>=2&&text.includes(name));
+    });
+    const signature=tables.map(table=>(table.querySelector('tbody')?.innerText||table.querySelector('tbody')?.textContent||'').trim()).join('\n---\n');
+    return {matching,signature};
+  }
+  async function waitForBaekjeCart(order,previousSignature,timeoutMs=7000) {
+    const deadline=Date.now()+timeoutMs;
+    while(Date.now()<deadline){
+      const state=baekjeCartState(order);
+      if(state.matching&&state.signature!==previousSignature)return true;
+      await sleep(150);
+    }
+    return false;
   }
   async function runBaekjeQueue(message) {
     if(baekjeLoginRequired()){for(const order of message.orders||[])await report(message,order,'login_required','백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');return;}
@@ -417,7 +438,9 @@
         const addCell=baekjeColumnCell(matched.item.row,'add','td.td-add');
         const add=(addCell?query('button,[role="button"],a,input[type="button"],input[type="submit"]',addCell):null)||addCell;
         if(!quantity||!add||quantity.disabled||add.disabled){await report(message,order,'manual_review','백제약품 장바구니 입력을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
-        setField(quantity,order.quantity);add.click();await sleep(450);
+        const cartBefore=baekjeCartState(order).signature;
+        setField(quantity,order.quantity);add.click();
+        if(!await waitForBaekjeCart(order,cartBefore)){await report(message,order,'manual_review','백제약품 오른쪽 장바구니에 품목이 추가된 것을 확인하지 못했습니다. 화면을 확인하세요.');continue;}
         await report(message,order,'carted',`백제약품 장바구니 담기 완료 (${matched.method}).`);
       }catch(error){const detail=error.message||'백제약품 처리 중 오류';await report(message,order,/로그인 필요|세션/i.test(detail)?'login_required':'manual_review',/로그인 필요|세션/i.test(detail)?detail:`${detail} · 수동 확인 필요`);}
     }
