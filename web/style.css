@@ -274,6 +274,7 @@ input,select,textarea{font-size:16px}
 .order-stage-heading>button{margin-left:auto}
 .cart-stage .bottom-order-actions{display:flex;flex:0 0 auto;width:auto;margin-left:auto}
 .cart-stage #send-cart-orders{width:auto;min-height:36px;padding:8px 12px;font-size:12px;white-space:nowrap}
+body:not([data-device-mode="mobile"]){padding-bottom:0!important}
 body:not([data-device-mode="mobile"]) #bottom-bar{display:none!important}
 .vendor-header-actions{flex-wrap:wrap;justify-content:flex-end}
 .list-heading{justify-content:space-between;margin-bottom:12px}
