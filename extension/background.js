@@ -66,13 +66,17 @@ async function mutateGroup(jobId, groupId, mutate) {
 }
 async function setGroupFailure(jobId, groupId, error) {
   const state=await readState();const job=state.jobs.find(x=>x.id===jobId);const group=job?.groups.find(x=>x.id===groupId);if(!group)return;
-  const ambiguous=/여러 개|후보가 \d+개|임의로 담지|수동 확인 필요|특정하지 못|눌렀지만|확인하지 못했/i.test(error);const retryable=!ambiguous&&/검색\s*결과|찾지 못|재고 0|재고가 없|품절|주문\s*불가|주문불가|비활성|상품을 찾|일치하는 품목|단가 오류|결과가 0건|out of stock|sold out|not found|no results|unavailable|disabled/i.test(error);
+  const retryable=supplierFallbackReason(error);
   group.status='failed';group.message=error;
   for(const order of group.orders){
     if(['waiting','searching'].includes(order.status)){order.status='failed';order.message=error;order.retryable=retryable;}
   }
   await writeState(state);
   for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
+}
+function supplierFallbackReason(detail) {
+  return /(?:재고\s*(?:가\s*)?0(?:\D|$)|품절|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
+    || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''));
 }
 async function reportItemToApp(job,order,supplier) {
   if(!job?.sourceTabId)return;

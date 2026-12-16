@@ -1137,6 +1137,11 @@ function handleMasterSearchInput(event) {
   renderMaster(true);
 }
 
+function supplierFallbackReason(detail) {
+  const message=String(detail||'');
+  return /(?:재고\s*(?:가\s*)?0(?:\D|$)|품절|out\s+of\s+stock|sold\s+out)/i.test(message)
+    || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(message);
+}
 function extensionMessage(event) {
   if(event.source!==window||event.origin!==window.location.origin)return;
   const data=event.data;if(!data||data.source!=='cloverorder-extension')return;
@@ -1155,10 +1160,11 @@ function extensionMessage(event) {
     if(['failed','manual_review','login_required'].includes(data.status)){
       order.attemptedSuppliers=[...new Set([...(order.attemptedSuppliers||[]),current])];
       const priority=enabledSupplierPriority(),tried=new Set(order.attemptedSuppliers),next=priority.find(name=>!tried.has(name));
-      if(data.status!=='login_required'&&data.retryable&&!order.fixedSupplier&&next){order.supplier=next;order.status='확정';order.retryExhausted=false;saveOrders([order.id]);refreshOrders();toast(`${order.name} · ${current} 실패, ${next}로 다시 시도합니다.`);sendCartOrders([order],next);return;}
-      if(data.status!=='login_required'&&data.retryable&&!order.fixedSupplier){order.supplier='';order.status='전 도매처 품절';order.retryExhausted=true;}
+      const retryable=data.status==='failed'&&data.retryable===true&&supplierFallbackReason(order.extensionMessage);
+      if(retryable&&!order.fixedSupplier&&next){order.supplier=next;order.status='확정';order.retryExhausted=false;saveOrders([order.id]);refreshOrders();toast(`${order.name} · ${current} 실패, ${next}로 다시 시도합니다.`);sendCartOrders([order],next);return;}
+      if(retryable&&!order.fixedSupplier){order.supplier='';order.status='전 도매처 품절';order.retryExhausted=true;}
       else order.status='거래처 확인 필요';
-      saveOrders([order.id]);refreshOrders();toast(data.retryable?(order.fixedSupplier?`${order.name} · 고정 거래처에서 처리되지 않았습니다.`:`${order.name} · 전 도매처 품절`):`${order.name} · 거래처 확인 필요`);
+      saveOrders([order.id]);refreshOrders();toast(retryable?(order.fixedSupplier?`${order.name} · 고정 거래처에서 처리되지 않았습니다.`:`${order.name} · 전 도매처 품절`):`${order.name} · 거래처 확인 필요`);
     }
   }
 }
