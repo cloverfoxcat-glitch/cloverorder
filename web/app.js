@@ -740,7 +740,6 @@ function renderOrders(force=false) {
   if(!force&&(state.composing||isEditingRenderedList('orders'))){state.pendingOrderRender=true;scheduleUiFlush();return;}
   const visible=visibleOrders();
   renderMobileCaptureSummary();
-  $('result-count').textContent = `${visible.length}개`;
   const review=reviewOrders(visible);const ready=readyCartOrders(visible);
   $('review-count').textContent=review.length;
   $('cart-order-count').textContent=ready.length;
@@ -876,7 +875,6 @@ function deleteOrdersByIds(orders,label) {
   syncResult?.then(ok=>{if(!ok)toast('이 기기에서는 삭제했지만 Supabase 삭제에 실패했습니다. 동기화 설정과 권한을 확인해주세요.');});
 }
 function clearReviewOrders() { deleteOrdersByIds(reviewOrders(visibleOrders()),'확인 필요 항목'); }
-function clearVisibleOrders() { deleteOrdersByIds(visibleOrders(),'표시된 주문'); }
 function clearVendorOrders(supplier) { deleteOrdersByIds(ordersForSupplier(supplier,readyCartOrders(visibleOrders())),`${supplier} 장바구니 항목`); }
 
 function renderProductNameOptions(query) {
@@ -1337,7 +1335,7 @@ function bind() {
   const changeMasterPage=direction=>{const query=$('master-search').value.toLocaleLowerCase('ko').trim(),entries=state.master.filter(p=>[p.code,p.name,p.manufacturer,...p.aliases,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType)].join(' ').toLocaleLowerCase('ko').includes(query)),lastPage=Math.max(0,Math.ceil(entries.length/10)-1),next=Math.max(0,Math.min(lastPage,state.masterPage+direction));if(next===state.masterPage)return;state.masterPage=next;renderMaster(true);const list=$('master-rows');list.classList.remove('slide-left','slide-right');void list.offsetWidth;list.classList.add(direction>0?'slide-left':'slide-right');};
   $('master-prev').onclick=()=>changeMasterPage(-1);$('master-next').onclick=()=>changeMasterPage(1);document.querySelectorAll('[data-master-prev]').forEach(button=>button.onclick=()=>changeMasterPage(-1));document.querySelectorAll('[data-master-next]').forEach(button=>button.onclick=()=>changeMasterPage(1));
   $('clear-master').onclick=clearMaster;
-  $('clear-review-orders').onclick=clearReviewOrders;$('clear-stage-orders').onclick=clearVisibleOrders;
+  $('clear-review-orders').onclick=clearReviewOrders;
   $('review-open').onclick=()=>{state.reviewPage=0;renderReviewOrders(reviewOrders(visibleOrders()));$('review-orders-dialog').showModal();};
   const changeReviewPage=direction=>{const orders=reviewOrders(visibleOrders()),lastPage=Math.max(0,Math.ceil(orders.length/10)-1),next=Math.max(0,Math.min(lastPage,state.reviewPage+direction));if(next===state.reviewPage)return;state.reviewSlideDirection=direction;state.reviewPage=next;renderReviewOrders(orders);};
   $('review-prev').onclick=()=>changeReviewPage(-1);$('review-next').onclick=()=>changeReviewPage(1);
