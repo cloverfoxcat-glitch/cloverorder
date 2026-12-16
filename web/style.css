@@ -129,8 +129,11 @@ input,select,textarea{font-size:16px}
   .tab{font-size:13px;padding-bottom:13px}
   .step-row{margin-bottom:14px}
   .work-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(260px,.75fr);gap:18px;margin-bottom:19px}
-  .upload-card{padding:20px}
+  .upload-card{padding:10px}
   .photo-actions{display:block}
+  .capture-actions{margin-bottom:0}
+  .crop-area:not(.hidden){margin-top:10px}
+  #analyze-status:empty{display:none}
   .dropzone{min-height:125px}
   .desk-sidebar{display:block;padding:20px;height:fit-content;position:sticky;top:20px}
   .desk-sidebar h3{margin:0 0 9px;font-size:16px}
