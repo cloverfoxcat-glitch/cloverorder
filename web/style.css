@@ -326,3 +326,8 @@ body[data-device-mode="mobile"] .results-section,
 body[data-device-mode="mobile"] #bottom-order-actions{display:none!important}
 body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 @media(max-width:760px){.rules-heading{align-items:flex-start}.rules-heading>button{align-self:flex-start;margin-top:36px}}
+
+/* Supplier fallback order settings */
+#suppliers-view .fallback-settings{margin:0 0 14px}
+#suppliers-view .priority-row{grid-template-columns:minmax(0,1fr) auto 34px 34px}
+#suppliers-view .supplier-priority-settings #supplier-priority-sync-status{margin:8px 0 0;color:#77847a;font-size:10px}
