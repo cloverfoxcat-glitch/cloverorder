@@ -1,6 +1,6 @@
 {
-  "name": "약국 주문작업대",
-  "short_name": "약국주문",
+  "name": "주문",
+  "short_name": "주문",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

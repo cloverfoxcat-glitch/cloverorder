@@ -660,7 +660,10 @@ function updateBottomBar() {
   analyzeButton.classList.toggle('hidden', !showAnalyze);
   actions.classList.toggle('hidden', showAnalyze);
   const setDisabled=(element,disabled)=>{if(element.disabled!==disabled)element.disabled=disabled;};
-  setDisabled(analyzeButton,state.isAnalyzing||!(state.pages.length&&localStorage.getItem(API_KEY)));
+  const hasApiKey=!!localStorage.getItem(API_KEY),analyzeStatus=$('analyze-status'),missingKeyMessage='설정에서 OpenAI API Key를 입력해주세요.';
+  setDisabled(analyzeButton,state.isAnalyzing||!(state.pages.length&&hasApiKey));
+  if(state.pages.length&&!hasApiKey&&!state.isAnalyzing&&!analyzeStatus.textContent)analyzeStatus.textContent=missingKeyMessage;
+  else if(hasApiKey&&analyzeStatus.textContent===missingKeyMessage)analyzeStatus.textContent='';
   setDisabled($('send-cart-orders'),ready===0||!state.extensionConnected);
   document.querySelectorAll('[data-send-vendor]').forEach(button=>{button.disabled=!state.extensionConnected||!ordersForSupplier(button.dataset.sendVendor).some(order=>!order.cartedAt);});
   const extensionStatus=$('extension-status');extensionStatus.textContent=state.extensionStatusMessage;extensionStatus.classList.toggle('hidden',!state.extensionStatusMessage);
@@ -1095,23 +1098,33 @@ function saveUnknownBarcodeProduct(event) {
   saveMaster([product.id]);addScannedProduct(product,code);state.pendingBarcodeCode='';state.selectedBarcodeProductId='';state.lastBarcodeCode=code;clearTimeout(state.barcodeResetTimer);state.barcodeResetTimer=setTimeout(()=>{state.lastBarcodeCode='';},1100);$('barcode-new-form').reset();$('barcode-new-form').classList.add('hidden');startBarcodeScanner();
 }
 function captureCamera() { const video=$('camera-video');if(!video.videoWidth)return toast('Camera 화면이 준비될 때까지 기다려주세요.');const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0);canvas.toBlob(blob=>{if(blob)setImage(blob,`Webcam-${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}-${state.pages.length+1}.jpg`);},'image/jpeg',.92); }
-function croppedBlob(page) { return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const h=Math.max(1,Math.round(img.naturalHeight*state.cropHeight/100));const scale=Math.min(1,1800/img.naturalWidth);const canvas=document.createElement('canvas');canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(h*scale);canvas.getContext('2d').drawImage(img,0,0,img.naturalWidth,h,0,0,canvas.width,canvas.height);canvas.toBlob(b=>b?resolve(b):reject(Error('Image 처리에 실패했습니다.')),'image/jpeg',.9);};img.onerror=()=>reject(Error('Image를 열 수 없습니다.'));img.src=page.url;}); }
+function croppedBlob(page) { return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const h=Math.max(1,Math.round(img.naturalHeight*state.cropHeight/100));const scale=Math.min(1,1600/Math.max(img.naturalWidth,h));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(h*scale));canvas.getContext('2d').drawImage(img,0,0,img.naturalWidth,h,0,0,canvas.width,canvas.height);canvas.toBlob(b=>b?resolve(b):reject(Error('JPEG 이미지 압축에 실패했습니다.')),'image/jpeg',.85);};img.onerror=()=>reject(Error('선택한 주문장 Image를 열 수 없습니다.'));img.src=page.url;}); }
 function blobDataUrl(blob) { return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(blob);}); }
 async function openAiVision(blob,prompt) {
   const key=localStorage.getItem(API_KEY);if(!key)throw Error('설정에서 OpenAI API Key를 입력해주세요.');const blobs=Array.isArray(blob)?blob:[blob];const images=await Promise.all(blobs.map(blobDataUrl));
   const content=[{type:'text',text:`Image ${images.length}장에 보이는 주문 품목과 보험 Code를 모두 추출하세요. Page 간 중복 행도 빠뜨리지 마세요.`},...images.map(url=>({type:'image_url',image_url:{url,detail:'high'}}))];
-  const response=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},body:JSON.stringify({model:'gpt-4o-mini',temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:prompt},{role:'user',content}]})});
-  if(!response.ok){const body=await response.json().catch(()=>({}));throw Error(body.error?.message||`OpenAI 요청 실패 (${response.status})`);}const result=await response.json();return JSON.parse(result.choices?.[0]?.message?.content||'{}');
+  const controller=new AbortController(),timeoutId=setTimeout(()=>controller.abort(),45000);
+  try{
+    let response;
+    try{response=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},body:JSON.stringify({model:'gpt-4o-mini',temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:prompt},{role:'user',content}] }),signal:controller.signal});}
+    catch(error){if(controller.signal.aborted||error.name==='AbortError')throw Error('주문장 판독 요청 시간이 초과되었습니다. (45초)');throw Error(`OpenAI API 연결 실패: ${error.message||'네트워크 오류'}`);}
+    let result;
+    if(!response.ok){const body=await response.json().catch(()=>({}));throw Error(body.error?.message||`OpenAI API 응답 오류 (${response.status})`);}
+    try{result=await response.json();}catch(error){throw Error(`OpenAI API 응답을 읽지 못했습니다: ${error.message||'잘못된 응답'}`);}
+    const answer=result.choices?.[0]?.message?.content;if(typeof answer!=='string'||!answer.trim())throw Error('OpenAI API 응답에 판독 결과가 없습니다.');
+    try{return JSON.parse(answer);}catch{throw Error('OpenAI API 응답 JSON 형식이 올바르지 않습니다.');}
+  }catch(error){if(controller.signal.aborted||error?.name==='AbortError')throw Error('주문장 판독 요청 시간이 초과되었습니다. (45초)');throw error;}
+  finally{clearTimeout(timeoutId);}
 }
 async function analyze() {
-  const key=localStorage.getItem(API_KEY);if(!key)return toast('설정에서 API Key를 입력해주세요.');if(!state.pages.length)return toast('주문장 사진을 촬영하거나 선택해주세요.');
+  const key=localStorage.getItem(API_KEY);if(!key){const message='설정에서 OpenAI API Key를 입력해주세요.';$('analyze-status').textContent=message;return toast(message);}if(!state.pages.length)return toast('주문장 사진을 촬영하거나 선택해주세요.');
   state.isAnalyzing=true;updateBottomBar();$('analyze-status').textContent='주문장 판독 중…';
   try{const images=await Promise.all(state.pages.map(croppedBlob));const data=await openAiVision(images,`약국 주문장 판독기입니다. 전달된 모든 Page를 하나의 주문장으로 보고 각 Page의 모든 품목을 빠짐없이 추출하세요. Catalog에 등록된 약칭과 보험 Code를 먼저 비교해 연결하고, 주문장에 보이는 약품명(약칭 포함)은 원문 그대로 name에 남기세요. 규격은 주문장 표기를 그대로 반환하고 보이지 않으면 빈 문자열로 반환하세요. 보이지 않는 규격은 추측하지 마세요. Catalog의 허용규격이 하나일 때만 App이 보완합니다. JSON만 반환: {"items":[{"code":"보험 Code 또는 빈 문자열","name":"주문장 표기","pack":"주문장 규격 또는 빈 문자열","quantity":1,"confidence":0.0,"needs_review":true}]}. Catalog: ${JSON.stringify(state.master.map(p=>({code:p.code,name:p.name,aliases:p.aliases,packs:p.packs,orderType:p.orderType,supplier:p.supplier,barcodes:p.barcodes})))}`);
     const incoming=(Array.isArray(data.items)?data.items:[]).map(item=>{const p=findProduct(item);const slipPack=String(item.pack||'').trim();const pack=masterAwarePack(slipPack,p);const rule=supplierRuleFor(p||String(item.name||''));const supplier=assignedSupplier(p||String(item.name||''));const qty=Number(item.quantity);const quantity=Number.isInteger(qty)&&qty>0?qty:1;const ready=orderCanEnterCart({pack,supplier,quantity});const customPackActive=!!(pack&&(!p||!p.packs.includes(pack)))||(!p?.packs.length&&!pack);return{id:crypto.randomUUID(),productId:p?.id||'',code:p?.code||String(item.code||'').trim(),name:p?.name||String(item.name||'').trim(),pack,quantity,supplier,customSupplier:'',customSupplierActive:false,customPack:pack,customPackActive,orderType:p?.orderType||'unclassified',fixedSupplier:!!(rule?.fixed&&supplier===rule.supplier),attemptedSuppliers:[],status:ready?'확정':'검토 필요',compareStatus:'',workDate:todayLocal(),sourceDevice:getDeviceId(),updatedAt:new Date().toISOString()};});
     const syncedMasterIds=new Set();for(const order of incoming.filter(orderCanEnterCart))syncedMasterIds.add(rememberCartOrderInMaster(order).id);if(syncedMasterIds.size)saveMaster([...syncedMasterIds]);
     queueIncomingOrders(incoming);
     state.readyToAnalyze=false;refreshOrders();$('analyze-status').textContent=`${incoming.length}개 항목 판독 완료 · 장바구니 대기 ${readyCartOrders().length}개 · 확인 필요 ${reviewOrders().length}개`;if(!incoming.length)toast('주문 항목을 찾지 못했습니다. 사진을 확인해주세요.');
-  }catch(e){state.readyToAnalyze=true;refreshOrders();$('analyze-status').textContent='판독 실패';toast(e.message);}finally{state.isAnalyzing=false;updateBottomBar();}
+  }catch(e){state.readyToAnalyze=true;refreshOrders();const reason=e?.message||'알 수 없는 오류';$('analyze-status').textContent=`판독 실패: ${reason}`;toast(`주문장 판독 실패: ${reason}`);}finally{state.isAnalyzing=false;updateBottomBar();}
 }
 
 function isPersistedTextEditor(target) { return target instanceof HTMLElement&&target.matches('.master-packs,.master-supplier,[data-field="customPack"],[data-field="customSupplier"]'); }
