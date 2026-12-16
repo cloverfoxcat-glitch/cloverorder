@@ -6,6 +6,7 @@ const TJP_URL = 'https://www.tjp.co.kr/Order/';
 const BAIKJE_URL = 'https://ibjp.co.kr/dist/comOrd';
 const CHUNGONE_URL = 'https://p.chungone.co.kr/order/order_list.asp';
 const GEOPHARM_URL = 'https://orderpharm.geo-pharm.com/pharmorder/order.php';
+let jobQueue = Promise.resolve();
 
 async function readState() {
   const data = await chrome.storage.local.get(STORAGE_KEY);
@@ -68,7 +69,7 @@ async function setGroupFailure(jobId, groupId, error) {
   const ambiguous=/여러 개|후보가 \d+개|임의로 담지|수동 확인 필요|특정하지 못|눌렀지만|확인하지 못했/i.test(error);const retryable=!ambiguous&&/검색\s*결과|찾지 못|재고 0|재고가 없|품절|주문\s*불가|주문불가|비활성|상품을 찾|일치하는 품목|단가 오류|결과가 0건|out of stock|sold out|not found|no results|unavailable|disabled/i.test(error);
   group.status='failed';group.message=error;
   for(const order of group.orders){
-    if(order.status==='waiting'){order.status='failed';order.message=error;order.retryable=retryable;}
+    if(['waiting','searching'].includes(order.status)){order.status='failed';order.message=error;order.retryable=retryable;}
   }
   await writeState(state);
   for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
@@ -78,10 +79,11 @@ async function reportItemToApp(job,order,supplier) {
   try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:order.supplier||supplier,status:order.status,message:order.message||'',retryable:!!order.retryable}});}catch{}
 }
 async function setGroupLoginRequired(jobId, groupId, message) {
-  await mutateGroup(jobId, groupId, group => {
-    group.status = 'login_required'; group.message = message;
-    group.orders.forEach(order => { if (order.status === 'waiting') { order.status = 'login_required'; order.message = message; } });
-  });
+  const state=await readState();const job=state.jobs.find(x=>x.id===jobId);const group=job?.groups.find(x=>x.id===groupId);if(!group)return;
+  group.status='login_required';group.message=message;
+  group.orders.forEach(order=>{if(['waiting','searching'].includes(order.status)){order.status='login_required';order.message=message;}});
+  await writeState(state);
+  for(const order of group.orders.filter(item=>item.status==='login_required'))await reportItemToApp(job,order,group.supplier);
 }
 function isUpharmSimpleOrderTab(tab) {
   try { return new URL(tab.url).pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder'); }
@@ -190,7 +192,7 @@ async function queueOrders(orders, sourceTabId) {
   };
   state.jobs = [job, ...state.jobs].slice(0, 15);
   await writeState(state);
-  processJob(job.id).catch(error => console.error('주문 대기열 처리 실패', error));
+  jobQueue=jobQueue.catch(()=>{}).then(()=>processJob(job.id)).catch(error=>console.error('주문 대기열 처리 실패',error));
   return { ok: true, count: normalized.length, jobId: job.id };
 }
 async function updateItemStatus(message, sender) {
