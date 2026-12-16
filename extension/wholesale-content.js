@@ -331,6 +331,13 @@
     }
   }
   function validGeopharmName(name) { const value=String(name||'').trim();return Array.from(value).length>=2&&normalize(value)!=='제약'; }
+  function geopharmSearchTerms(name) {
+    const original=String(name||'').trim(),compact=original.replace(/\s+/g,'');
+    const numberAt=compact.search(/\d/);
+    let core=numberAt>0?compact.slice(0,numberAt):'';
+    core=core.replace(/(?:캡슐제|캡슐|정제|정|산제|산|시럽|액|주사|주|연고|크림|패치)$/,'');
+    return [...new Set([original,compact,core].filter(term=>validGeopharmName(term)))];
+  }
   function geoFrameDocument(frame) { try{return frame?.contentDocument||null;}catch{return null;} }
   function geoDocumentLoaded(doc) { return !!(doc?.documentElement&&doc.readyState!=='loading'); }
   function geoLoadingHidden(doc) {
@@ -341,7 +348,10 @@
     return style.display==='none'||style.visibility==='hidden'||loading.getClientRects().length===0;
   }
   function geoListRows(doc) { return [...(doc?.querySelectorAll('tr[onclick*="item_detail_view"]')||[])]; }
-  function geoListSignature(doc) { return geoListRows(doc).map(row=>(row.innerText||row.textContent||'').trim()).join('\n'); }
+  function geoListSignature(doc) {
+    const rows=geoListRows(doc).map(row=>(row.innerText||row.textContent||'').trim()).join('\n');
+    return `${rows}|${rows?'':'no-data:'+(/no\s*data\.?/i.test(doc?.body?.innerText||'')?'yes':'')}`;
+  }
   async function waitForGeoList(frame,beforeDoc,beforeSignature,timeoutMs=18000) {
     const started=Date.now(),deadline=started+timeoutMs;let lastSignature=null,stable=0;
     while(Date.now()<deadline){
@@ -390,13 +400,20 @@
     throw new Error('지오팜 장바구니 반영 대기 시간이 초과되었습니다. 장바구니를 확인하세요.');
   }
   function matchGeopharmRows(rows,order) {
-    const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')];const link=cells[2]?.querySelector('a');return {row,company:textOf(cells[1]),name:String(link?.getAttribute('title')||textOf(link)||textOf(cells[2])).trim(),pack:textOf(cells[3]),code:normalize(textOf(cells[4])),stock:Number((textOf(cells[5]).replace(/,/g,'').match(/-?\d+(?:\.\d+)?/)||[])[0]||0)};})
-      .filter(item=>geoElementVisible(item.row)&&item.stock>0&&orderPackMatches(item.pack,order));
+    const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')];const link=cells[2]?.querySelector('a');const stockText=textOf(cells[5]).replace(/,/g,'');const stockMatch=stockText.match(/-?\d+(?:\.\d+)?/);return {row,company:textOf(cells[1]),name:String(link?.getAttribute('title')||textOf(link)||textOf(cells[2])).trim(),pack:textOf(cells[3]),code:normalize(textOf(cells[4])),stock:stockMatch?Number(stockMatch[0]):null};})
+      .filter(item=>geoElementVisible(item.row)&&orderPackMatches(item.pack,order));
     const code=normalize(order.code);
     const exact=code?items.filter(item=>item.code===code):[];
-    if(exact.length===1)return {item:exact[0],method:'보험코드·규격'};
+    if(exact.length===1)return {item:exact[0],method:'EDI(보험코드)·규격'};
     if(exact.length>1)return {error:'보험코드와 규격이 일치하는 지오팜 상품이 여러 개입니다. 수동 확인 필요'};
-    return bestNameMatch(items,order);
+    const available=items.filter(item=>item.stock!==null&&item.stock>0);
+    const named=bestNameMatch(available,order);
+    if(named.item)return named;
+    const anyStockKnown=items.filter(item=>item.stock!==null);
+    const noStockMatch=bestNameMatch(anyStockKnown,order);
+    if(noStockMatch.item&&noStockMatch.item.stock===0)return {item:noStockMatch.item,outOfStock:true,method:'상품명·규격'};
+    if(!items.length)return {error:'규격이 일치하는 지오팜 상품을 찾지 못했습니다.'};
+    return named;
   }
   async function runGeopharmQueue(message) {
     const listFrame=query('#item_list_iframe');
@@ -407,13 +424,19 @@
         if(!validGeopharmName(order.name))throw new Error('지오팜 검색은 두 글자 이상 입력해야 하며 “제약” 단독 검색은 지원하지 않습니다.');
         const nameField=query('#item_name'),pharmacyField=query('#pharm_name'),form=query('form[name="f2"]'),submit=query('input.btn_order_small2',form||document);
         if(!nameField||!pharmacyField||!form||!submit||submit.disabled)throw new Error('지오팜 약품명 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
-        setField(pharmacyField,'');setField(nameField,String(order.name).trim());
-        const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);
-        submit.click();
-        const result=await waitForGeoList(listFrame,beforeDoc,beforeSignature);
-        if(!result.rows.length){await report(message,order,'failed','지오팜 검색 결과가 없습니다. 약품명을 확인하세요.');continue;}
+        setField(pharmacyField,'');
+        let result=null,searchTerm='';
+        for(const term of geopharmSearchTerms(order.name)){
+          searchTerm=term;setField(nameField,term);
+          const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);
+          submit.click();result=await waitForGeoList(listFrame,beforeDoc,beforeSignature);
+          if(result.rows.length)break;
+        }
+        if(!result?.rows.length){await report(message,order, 'failed',`지오팜 검색 결과가 0건입니다. 약품명을 확인하세요. (${searchTerm})`);continue;}
         const matched=matchGeopharmRows(result.rows,order);
         if(!matched.item){await report(message,order,'manual_review',matched.error||'보험코드/상품명과 규격이 맞고 재고가 있는 지오팜 상품을 찾지 못했습니다.');continue;}
+        if(matched.outOfStock){await report(message,order,'failed','지오팜 EDI/상품명·규격 일치 품목 재고 0 · 품절');continue;}
+        if(matched.item.stock===null){await report(message,order,'manual_review','지오팜 EDI/상품명 일치 품목의 재고를 확인하지 못했습니다. 수동 확인 필요');continue;}
         const detailFrame=query('#order_item_view_iframe');
         if(!detailFrame)throw new Error('#order_item_view_iframe 상품상세 창을 찾지 못했습니다.');
         const beforeDetail=geoFrameDocument(detailFrame),beforeDetailSignature=geoDetailSignature(beforeDetail);
