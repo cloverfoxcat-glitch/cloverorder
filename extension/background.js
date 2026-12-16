@@ -93,6 +93,19 @@ function isUpharmLoginTab(tab) {
   try { return /login|signin|memberlogin/i.test(new URL(tab.url).pathname); }
   catch { return false; }
 }
+function isBaekjeDomainTab(tab) {
+  try { const url=new URL(tab.url),host=url.hostname.toLocaleLowerCase('en');return url.protocol==='https:'&&(host==='ibjp.co.kr'||host.endsWith('.ibjp.co.kr')); }
+  catch { return false; }
+}
+function isBaekjeOrderTab(tab) {
+  try { return isBaekjeDomainTab(tab)&&new URL(tab.url).pathname.toLocaleLowerCase('en').startsWith('/dist/comord'); }
+  catch { return false; }
+}
+async function getReusableBaekjeTab() {
+  const tabs=await chrome.tabs.query({});
+  const matching=tabs.filter(isBaekjeDomainTab);
+  return matching.find(isBaekjeOrderTab)||matching[0]||null;
+}
 async function waitForUpharmDestination(tabId, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -142,10 +155,14 @@ async function processGroup(jobId, groupId) {
 
   try {
     await mutateGroup(jobId, groupId, g => { g.status = 'searching'; g.message = '도매처 탭 여는 중'; });
-    let tab = vendor.adapter === 'upharm-wos' ? await getReusableUpharmTab() : null;
+    let tab = vendor.adapter === 'upharm-wos' ? await getReusableUpharmTab() : vendor.adapter === 'baikje' ? await getReusableBaekjeTab() : null;
     if (tab) {
       tab = await chrome.tabs.update(tab.id, { active: true });
-      tab = await enterUpharmSimpleOrder(tab.id);
+      if(vendor.adapter==='upharm-wos')tab=await enterUpharmSimpleOrder(tab.id);
+      else if(vendor.adapter==='baikje'&&!isBaekjeOrderTab(tab)){
+        tab=await chrome.tabs.update(tab.id,{url:BAIKJE_URL,active:true});
+        await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+      }
     } else {
       tab = await chrome.tabs.create({ url: vendor.url, active: true });
       await waitForTab(tab.id);

@@ -263,20 +263,20 @@
     }
     return documents;
   }
+  function isBaekjeOrderSearchInput(el) {
+    const placeholder=String(el?.getAttribute('placeholder')||'');
+    return visible(el)&&!/제약회사/.test(placeholder)&&/(?:품목명|보험코)/.test(placeholder);
+  }
+  function baekjeSearchInputVisible(doc) { return [...doc.querySelectorAll('input')].some(isBaekjeOrderSearchInput); }
   function baekjeLoginRequired() {
-    return baekjeDocuments().some(doc=>{
-      const path=String(doc.location?.pathname||'').toLocaleLowerCase('en'),pageText=String(doc.body?.innerText||'');
-      if(/login|signin|memberlogin|session/.test(path)||/로그인이\s*필요|로그인\s*후|세션이?\s*만료|다시\s*로그인|로그인\s*화면/i.test(pageText))return true;
-      const password=[...doc.querySelectorAll('input[type="password"]')].some(visible);
-      return password&&/로그인|아이디|비밀번호/i.test(pageText);
-    });
+    const documents=baekjeDocuments();
+    if(documents.some(doc=>/로그아웃/.test(String(doc.body?.innerText||''))))return false;
+    if(documents.some(baekjeSearchInputVisible))return false;
+    return documents.some(doc=>[...doc.querySelectorAll('input[type="password"]')].some(visible));
   }
   function findBaekjeSearchControls() {
     for(const doc of baekjeDocuments()){
-      const input=[...doc.querySelectorAll('input')].find(el=>{
-        const placeholder=String(el.getAttribute('placeholder')||'');
-        return visible(el)&&!el.disabled&&!/제약회사/.test(placeholder)&&/(?:품목명|보험코)/.test(placeholder);
-      });
+      const input=[...doc.querySelectorAll('input')].find(el=>isBaekjeOrderSearchInput(el)&&!el.disabled);
       const button=[...doc.querySelectorAll('button,[role="button"],a,input[type="button"]')].find(el=>visible(el)&&!el.disabled&&/검색/.test(textOf(el)||el.getAttribute('aria-label')||el.title||el.value||''));
       if(input&&button&&visible(input)&&visible(button)&&!input.disabled&&!button.disabled)return {input,button,doc};
     }
