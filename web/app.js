@@ -28,7 +28,7 @@ function loadPendingOrderDeletes(roomKey) { try { const ids=JSON.parse(localStor
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
 const initialSyncConfig=loadSyncConfig();
 const initialOrderTombstones=loadOrderTombstones(initialSyncConfig.roomKey);
-const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionStatusMessage: '', extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', editingMobileOrderId: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, aliasSelectedProductId: '', supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionStatusMessage: '', extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 
 function applyDeviceMode(mode=state.deviceMode) {
   state.deviceMode=mode==='mobile'?'mobile':'desktop';document.body.dataset.deviceMode=state.deviceMode;
@@ -42,9 +42,18 @@ function renderMobileCaptureSummary() {
   const orders=mobileCaptureOrders();$('mobile-capture-count').textContent=orders.length;
   const message=$('mobile-sync-message');
   message.textContent=state.mobileSendStatus||(state.syncReady?'동기화 연결됨 · PC에서 확인할 수 있습니다.':state.syncConfig.anonKey?'PC 동기화 연결을 확인하는 중입니다.':'PC 전송을 위해 설정에서 Supabase 동기화를 연결하세요.');
-  $('mobile-send-to-pc').disabled=!orders.length;
-  target.innerHTML=orders.length?orders.slice(0,12).map(order=>`<article class="mobile-capture-item"><div><strong>${escapeHtml(order.name)}</strong><small>${escapeHtml(order.code||'보험 Code 미등록')} · ${escapeHtml(order.pack||'규격 확인 필요')} · ${escapeHtml(order.quantity)}개</small></div><span class="mobile-item-status ${orderCanEnterCart(order)?'is-ready':''}">${orderCanEnterCart(order)?'PC 주문 대기':'PC에서 확인'}</span></article>`).join(''):'<p class="mobile-capture-empty">아직 오늘 입력한 항목이 없습니다. 주문장을 촬영하거나 Barcode/QR을 Scan하세요.</p>';
+  $('mobile-send-to-pc').disabled=!orders.length;$('mobile-clear-orders').disabled=!orders.length;
+  target.innerHTML=orders.length?orders.slice(0,12).map(order=>`<article class="mobile-capture-item" data-mobile-order="${escapeHtml(order.id)}"><button type="button" class="mobile-item-edit" data-mobile-edit="${escapeHtml(order.id)}" aria-label="${escapeHtml(order.name)} 약품명과 규격 수정"><strong>${escapeHtml(order.name)}</strong><small>${escapeHtml(order.code||'보험 Code 미등록')} · ${escapeHtml(order.pack||'규격 확인 필요')}</small></button><button type="button" class="mobile-item-delete" data-mobile-delete="${escapeHtml(order.id)}" aria-label="${escapeHtml(order.name)} 삭제">×</button><div class="mobile-item-tools"><span class="mobile-item-status ${orderCanEnterCart(order)?'is-ready':''}">${orderCanEnterCart(order)?'PC 주문 대기':'PC에서 확인'}</span><div class="mobile-quantity-stepper" aria-label="${escapeHtml(order.name)} 수량"><button type="button" data-mobile-quantity="-1" data-order="${escapeHtml(order.id)}" aria-label="수량 감소" ${Number(order.quantity)<=1?'disabled':''}>−</button><output>${escapeHtml(order.quantity)}개</output><button type="button" data-mobile-quantity="1" data-order="${escapeHtml(order.id)}" aria-label="수량 증가" ${Number(order.quantity)>=999?'disabled':''}>＋</button></div></div></article>`).join(''):'<p class="mobile-capture-empty">아직 오늘 입력한 항목이 없습니다. 주문장을 촬영하거나 Barcode/QR을 Scan하세요.</p>';
   if(orders.length>12)target.insertAdjacentHTML('beforeend',`<p class="small mobile-capture-more">오늘 입력한 ${orders.length}개 중 12개 표시</p>`);
+  target.querySelectorAll('[data-mobile-edit]').forEach(button=>button.onclick=()=>openMobileOrderEditor(button.dataset.mobileEdit));
+  target.querySelectorAll('[data-mobile-delete]').forEach(button=>button.onclick=()=>deleteOrdersByIds(orders.filter(order=>order.id===button.dataset.mobileDelete),'주문 항목'));
+  target.querySelectorAll('[data-mobile-quantity]').forEach(button=>button.onclick=()=>adjustMobileOrderQuantity(button.dataset.order,Number(button.dataset.mobileQuantity)));
+}
+function adjustMobileOrderQuantity(id,delta) {
+  const order=state.orders.find(item=>item.id===id);if(!order)return;
+  const quantity=Math.max(1,Math.min(999,Number(order.quantity||1)+delta));if(quantity===Number(order.quantity))return;
+  order.quantity=quantity;order.status='검토 필요';if(order.cartedAt){order.cartedAt='';order.attemptedSuppliers=[];delete order.retryQuantity;delete order.pendingDuplicateMerge;}
+  saveOrders([id]);refreshOrders();flushPendingOrderSync();
 }
 async function sendMobileOrdersToPc() {
   const orders=mobileCaptureOrders();if(!orders.length)return toast('PC로 보낼 입력 항목이 없습니다.');
@@ -404,8 +413,24 @@ function renderQuickOrderSupplierOptions() {
   select.value=suppliers.includes(selected)?selected:'';
   $('quick-order-new-supplier').hidden=select.value!=='__new__';$('quick-order-new-supplier').required=select.value==='__new__';
 }
+function openMobileOrderEditor(id) {
+  const order=state.orders.find(item=>item.id===id);if(!order)return;
+  const linkedProduct=state.master.find(item=>item.id===order.productId)||findProduct({code:order.code,name:order.name});
+  state.editingMobileOrderId=id;$('quick-order-form').reset();$('quick-order-dialog').querySelector('h2').textContent='약품명·규격 수정';$('quick-order-form').querySelector('[type="submit"]').textContent='변경 저장';
+  $('quick-order-name').value=order.name;$('quick-order-name').dataset.productId=linkedProduct?.id||'';$('quick-order-code').value=order.code||linkedProduct?.code||'';$('quick-order-pack').value=order.pack||(linkedProduct?.packs.length===1?linkedProduct.packs[0]:'');$('quick-order-quantity').value=String(order.quantity||1);
+  $('quick-order-product-results').innerHTML='';$('quick-order-product-results').hidden=true;$('quick-order-pack-options').innerHTML='';
+  renderQuickOrderSupplierOptions();
+  if([...$('quick-order-supplier').options].some(option=>option.value===order.supplier))$('quick-order-supplier').value=order.supplier;
+  else if(order.supplier){$('quick-order-supplier').value='__new__';$('quick-order-new-supplier').value=order.supplier;$('quick-order-new-supplier').hidden=false;$('quick-order-new-supplier').required=true;}
+  renderQuickOrderPackOptions();$('quick-order-dialog').showModal();$('quick-order-name').focus();
+}
+function resetQuickOrderDialog() {
+  state.editingMobileOrderId='';$('quick-order-form').reset();$('quick-order-dialog').querySelector('h2').textContent='주문 품목 직접 추가';$('quick-order-form').querySelector('[type="submit"]').textContent='주문에 추가';
+  $('quick-order-name').dataset.productId='';$('quick-order-product-results').innerHTML='';$('quick-order-product-results').hidden=true;$('quick-order-pack-options').innerHTML='';$('quick-order-quantity').value='1';renderQuickOrderSupplierOptions();
+}
 function addQuickOrder(event) {
   event.preventDefault();
+  const editingId=state.editingMobileOrderId,editingOrder=editingId&&state.orders.find(order=>order.id===editingId);
   const name=$('quick-order-name').value.trim();
   const code=$('quick-order-code').value.trim();
   let pack=$('quick-order-pack').value.trim();
@@ -415,6 +440,16 @@ function addQuickOrder(event) {
   const product=state.master.find(item=>item.id===$('quick-order-name').dataset.productId)||findProduct({code,name});
   pack=masterAwarePack(pack,product);
   if(!name||!pack||!Number.isInteger(quantity)||quantity<1||quantity>999){toast('약품명, 규격과 1~999 사이의 정수 수량을 확인해주세요.');return;}
+  if(editingId){
+    if(!editingOrder)return;
+    const rule=supplierRuleFor(product||name),resolvedSupplier=assignedSupplier(product||name,supplier||editingOrder.supplier),knownSupplier=state.master.some(item=>item.supplier===resolvedSupplier)||ORDER_SUPPLIERS.includes(resolvedSupplier);
+    const nextProductId=product?.id||'',nextCode=code||product?.code||'',nextName=product?.name||name,nextSupplier=resolvedSupplier;
+    const changed=editingOrder.productId!==nextProductId||editingOrder.code!==nextCode||editingOrder.name!==nextName||editingOrder.pack!==pack||Number(editingOrder.quantity)!==quantity||normalizeOrderSupplier(editingOrder.supplier)!==normalizeOrderSupplier(nextSupplier);
+    editingOrder.productId=nextProductId;editingOrder.code=nextCode;editingOrder.name=nextName;editingOrder.pack=pack;editingOrder.quantity=quantity;editingOrder.supplier=nextSupplier;editingOrder.customSupplier=nextSupplier;editingOrder.customSupplierActive=!!nextSupplier&&!knownSupplier;editingOrder.customPack=pack;editingOrder.customPackActive=!product?.packs.includes(pack);editingOrder.orderType=product?.orderType||editingOrder.orderType||'unclassified';editingOrder.fixedSupplier=!!(rule?.fixed&&nextSupplier===rule.supplier);
+    if(changed){editingOrder.attemptedSuppliers=[];editingOrder.retryExhausted=false;editingOrder.cartedAt='';editingOrder.cartedSupplier='';delete editingOrder.retryQuantity;delete editingOrder.pendingDuplicateMerge;editingOrder.status=orderCanEnterCart(editingOrder)?'확정':'검토 필요';}
+    if(orderCanEnterCart(editingOrder)){const saved=rememberCartOrderInMaster(editingOrder);saveMaster([saved.id]);}
+    saveOrders([editingId]);refreshOrders();flushPendingOrderSync();$('quick-order-dialog').close();resetQuickOrderDialog();toast('주문 항목을 수정했습니다.');return;
+  }
   const rule=supplierRuleFor(product||name);const resolvedSupplier=assignedSupplier(product||name,supplier||'');
   const knownSupplier=state.master.some(item=>item.supplier===resolvedSupplier)||ORDER_SUPPLIERS.includes(resolvedSupplier);
   const order={id:crypto.randomUUID(),productId:product?.id||'',code:code||product?.code||'',name:product?.name||name,pack,quantity,supplier:resolvedSupplier,customSupplier:resolvedSupplier,customSupplierActive:!!resolvedSupplier&&!knownSupplier,customPack:pack,customPackActive:!product?.packs.includes(pack),orderType:product?.orderType||'unclassified',fixedSupplier:!!(rule?.fixed&&resolvedSupplier===rule.supplier),attemptedSuppliers:[],status:'검토 필요',compareStatus:'',workDate:todayLocal(),sourceDevice:getDeviceId(),updatedAt:new Date().toISOString()};
@@ -422,8 +457,7 @@ function addQuickOrder(event) {
   queueIncomingOrders([order]);
   refreshOrders();
   $('quick-order-dialog').close();
-  $('quick-order-form').reset();
-  $('quick-order-quantity').value='1';
+  resetQuickOrderDialog();
   toast('주문 목록에 품목을 추가했습니다.');
 }
 function applyMasterEvent(payload) {
@@ -1201,7 +1235,8 @@ function bind() {
   applyDeviceMode();
   $('settings-open').onclick=()=>{$('api-key').value=localStorage.getItem(API_KEY)||'';$('supabase-url').value=state.syncConfig.url;$('supabase-key').value=state.syncConfig.anonKey;$('supabase-room').value=state.syncConfig.roomKey;$('settings-dialog').showModal();};
   document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
-  $('add-order-open').onclick=()=>{$('quick-order-form').reset();$('quick-order-name').dataset.productId='';$('quick-order-quantity').value='1';$('quick-order-product-results').innerHTML='';$('quick-order-product-results').hidden=true;$('quick-order-pack-options').innerHTML='';renderQuickOrderSupplierOptions();$('quick-order-dialog').showModal();$('quick-order-name').focus();};
+  $('add-order-open').onclick=()=>{resetQuickOrderDialog();$('quick-order-dialog').showModal();$('quick-order-name').focus();};
+  $('quick-order-dialog').addEventListener('close',()=>{if(state.editingMobileOrderId)resetQuickOrderDialog();});
   $('quick-order-form').onsubmit=addQuickOrder;
   $('quick-order-name').oninput=()=>{const input=$('quick-order-name');input.dataset.productId='';$('quick-order-code').value='';$('quick-order-pack').value='';renderQuickOrderProductResults(input.value);};
   $('quick-order-name').onkeydown=event=>{if(event.key!=='Enter')return;const target=$('quick-order-product-results'),option=target.querySelector('[data-quick-product]');if(target.hidden||!option)return;event.preventDefault();const product=exactQuickOrderProduct($('quick-order-name').value)||state.master.find(item=>item.id===option.dataset.quickProduct);if(product){applyQuickOrderProduct(product);$('quick-order-pack').focus();}};
@@ -1224,6 +1259,7 @@ function bind() {
   $('review-prev').onclick=()=>changeReviewPage(-1);$('review-next').onclick=()=>changeReviewPage(1);
   document.querySelectorAll('[data-review-prev]').forEach(button=>button.onclick=()=>changeReviewPage(-1));document.querySelectorAll('[data-review-next]').forEach(button=>button.onclick=()=>changeReviewPage(1));
   $('clear-aliases').onclick=clearAliases;$('clear-supplier-rules').onclick=clearSupplierRules;
+  $('mobile-clear-orders').onclick=()=>deleteOrdersByIds(mobileCaptureOrders(),'오늘 입력 항목');
   $('product-form').onsubmit=e=>{e.preventDefault();const id=$('product-id').value||crypto.randomUUID(),previous=state.master.find(x=>x.id===id),supplier=$('product-supplier').value.trim();const product=normalizeProduct({id,code:$('product-code').value,name:$('product-name').value,manufacturer:$('product-manufacturer').value,aliases:$('product-aliases').value,barcodes:$('product-barcodes').value,packs:$('product-packs').value,orderType:$('product-type').value,supplier,supplierSource:previous&&previous.supplier===supplier?previous.supplierSource:(supplier?'manual':''),updatedAt:new Date().toISOString()});const i=state.master.findIndex(x=>x.id===id);if(i<0)state.master.push(product);else{product.fixedSupplier=!!state.master[i].fixedSupplier;state.master[i]=product;}const rule=supplierRuleFor(product);if(!product.supplier&&rule){product.supplier=rule.supplier;product.supplierSource='rule';product.fixedSupplier=!!rule.fixed;product.supplierRuleKeyword=rule.keyword;}else if(product.supplier&&product.supplierSource!=='rule')product.fixedSupplier=false;saveMaster([id]);$('product-dialog').close();toast('전체 약품 목록에 저장했습니다.');};
   $('master-search').oninput=handleMasterSearchInput;$('export-master-csv').onclick=exportMasterCsv;
   $('supplier-rule-save').onclick=saveSupplierRule;$('supplier-rules-apply').onclick=applySupplierRulesToMaster;
