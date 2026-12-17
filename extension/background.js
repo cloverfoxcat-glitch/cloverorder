@@ -27,7 +27,7 @@ function safeOrder(order) {
   if (!name || !pack || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) return null;
   const aliases = Array.isArray(order.aliases) ? order.aliases.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
   const packs = Array.isArray(order.packs) ? order.packs.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
-  return { id: String(order.id||crypto.randomUUID()), code: String(order.code || '').trim(), name, aliases, pack, packs, quantity, supplier: String(order.supplier || '').trim(), fixedSupplier: !!order.fixedSupplier, attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).slice(0,5):[], status: 'waiting', message: '' };
+  return { id: String(order.id||crypto.randomUUID()), code: String(order.code || '').trim(), name, aliases, pack, packs, quantity, supplier: String(order.supplier || '').trim(), fixedSupplier: !!order.fixedSupplier, attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).slice(0,5):[], lowestPriceCompare:!!order.lowestPriceCompare, status: 'waiting', message: '' };
 }
 function vendorFor(vendors, name) {
   const normalized = String(name || '').trim().toLocaleLowerCase('ko');
@@ -72,7 +72,7 @@ async function setGroupFailure(jobId, groupId, error) {
     if(['waiting','searching'].includes(order.status)){order.status='failed';order.message=error;order.retryable=retryable;}
   }
   await writeState(state);
-  for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
+  if(!group.quoteOnly)for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
 }
 function supplierFallbackReason(detail) {
   return /(?:재고\s*(?:가\s*)?0(?:\D|$)|품절|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
@@ -80,14 +80,14 @@ function supplierFallbackReason(detail) {
 }
 async function reportItemToApp(job,order,supplier) {
   if(!job?.sourceTabId)return;
-  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:order.supplier||supplier,status:order.status,message:order.message||'',retryable:!!order.retryable}});}catch{}
+  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:order.supplier||supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,priceComparison:order.priceComparison||null}});}catch{}
 }
 async function setGroupLoginRequired(jobId, groupId, message) {
   const state=await readState();const job=state.jobs.find(x=>x.id===jobId);const group=job?.groups.find(x=>x.id===groupId);if(!group)return;
   group.status='login_required';group.message=message;
   group.orders.forEach(order=>{if(['waiting','searching'].includes(order.status)){order.status='login_required';order.message=message;}});
   await writeState(state);
-  for(const order of group.orders.filter(item=>item.status==='login_required'))await reportItemToApp(job,order,group.supplier);
+  if(!group.quoteOnly)for(const order of group.orders.filter(item=>item.status==='login_required'))await reportItemToApp(job,order,group.supplier);
 }
 function isUpharmSimpleOrderTab(tab) {
   try { return new URL(tab.url).pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder'); }
@@ -215,8 +215,9 @@ async function processGroup(jobId, groupId) {
     await waitForTab(tab.id);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['wholesale-content.js'] });
     await mutateGroup(jobId, groupId, g => { g.tabId = tab.id; g.message = '상품 검색 시작'; });
-    const result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, selectors: vendor.selectors || {} });
+    const result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, quoteOnly:!!group.quoteOnly, selectors: vendor.selectors || {} });
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
+    if(group.quoteOnly)return result.quotes||[];
   } catch (error) {
     const message = error.message || '도매몰 탭 처리 실패';
     if (/유팜몰 로그인 필요/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
@@ -227,13 +228,30 @@ async function processJob(jobId) {
   const state = await readState(); const job = state.jobs.find(x => x.id === jobId);
   if (!job) return;
   for (const group of job.groups) await processGroup(job.id, group.id);
+  for (const order of job.compareOrders||[]) {
+    const priority=order.supplierPriority.length?order.supplierPriority:['신덕','티제이팜','백제약품','청원양행','지오팜'];
+    const suppliers=['신덕','티제이팜','백제약품','청원양행','지오팜'].sort((a,b)=>priority.indexOf(a)-priority.indexOf(b));
+    const quotes=[];
+    for(const supplier of suppliers){
+      const group={id:crypto.randomUUID(),supplier,vendorKey:supplier,orders:[order],status:'waiting',message:'가격·재고 조회 중',quoteOnly:true};
+      job.groups.push(group);await writeState(state);
+      const result=await processGroup(job.id,group.id);quotes.push(...(result||[]).filter(quote=>quote&&Number(quote.price)>0).map(quote=>({...quote,supplier})))
+    }
+    if(!quotes.length){order.supplier=priority[0]||'신덕';order.status='manual_review';order.message='5개 도매처의 코드·규격 일치 재고 또는 단가를 확인하지 못했습니다.';await writeState(state);await reportItemToApp(job,order,order.supplier);continue;}
+    const rank=new Map(suppliers.map((name,index)=>[name,index]));quotes.sort((a,b)=>a.price-b.price||(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0));
+    const winner=quotes[0];order.supplier=winner.supplier;order.priceComparison={winner:winner.supplier,price:winner.price,offers:quotes.map(quote=>({supplier:quote.supplier,price:quote.price})),summary:quotes.filter(quote=>quote.supplier!==winner.supplier).map(quote=>`${quote.supplier} ${Number(quote.price).toLocaleString('ko-KR')}원`).join(' · ')};
+    const group={id:crypto.randomUUID(),supplier:winner.supplier,vendorKey:winner.supplier,orders:[order],status:'waiting',message:'최저가 거래처에 담는 중'};job.groups.push(group);await writeState(state);await processGroup(job.id,group.id);
+  }
 }
+
 async function queueOrders(orders, sourceTabId) {
   const state = await readState();
   const normalized = orders.map(safeOrder).filter(Boolean);
   if (!normalized.length) throw new Error('유효한 승인 항목이 없습니다.');
+  const compareOrders=normalized.filter(order=>order.lowestPriceCompare);
+  const regularOrders=normalized.filter(order=>!order.lowestPriceCompare);
   const groupsBySupplier = new Map();
-  for (const order of normalized) {
+  for (const order of regularOrders) {
     const supplier = order.supplier || '도매처 미지정';
     const vendor = vendorFor(state.vendors, supplier);
     const groupKey = vendor?.adapter || vendor?.name || supplier;
@@ -242,7 +260,7 @@ async function queueOrders(orders, sourceTabId) {
   }
   const job = {
     id: crypto.randomUUID(), createdAt: new Date().toISOString(), sourceTabId,
-    groups: [...groupsBySupplier.values()].map(group => ({ id: crypto.randomUUID(), ...group, status: 'waiting', message: '대기 중', tabId: null }))
+    groups: [...groupsBySupplier.values()].map(group => ({ id: crypto.randomUUID(), ...group, status: 'waiting', message: '대기 중', tabId: null })), compareOrders
   };
   state.jobs = [job, ...state.jobs].slice(0, 15);
   await writeState(state);
