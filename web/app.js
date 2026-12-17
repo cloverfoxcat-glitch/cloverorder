@@ -1022,8 +1022,14 @@ function renderProductNameOptions(query) {
   target.querySelectorAll('[data-product-suggestion]').forEach(button=>{button.onmousedown=event=>event.preventDefault();button.onclick=()=>{const product=state.master.find(item=>item.id===button.dataset.productSuggestion);if(!product)return;$('product-id').value=product.id;$('product-code').value=product.code;$('product-name').value=product.name;$('product-manufacturer').value=product.manufacturer||'';$('product-aliases').value=product.aliases.join(', ');$('product-barcodes').value=product.barcodes.join(', ');$('product-packs').value=product.packs.join(', ');$('product-type').value=product.orderType;$('product-supplier').value=product.supplier;$('product-dialog-title').textContent='약품 정보 수정';target.hidden=true;};});
 }
 
+function renderProductSupplierOptions() {
+  const target=$('product-supplier-options');if(!target)return;
+  const suppliers=[...new Set([...ORDER_SUPPLIERS,...state.master.map(product=>normalizeOrderSupplier(product.supplier)).filter(Boolean)])].sort((a,b)=>a.localeCompare(b,'ko'));
+  target.innerHTML=suppliers.map(supplier=>`<option value="${escapeHtml(supplier)}"></option>`).join('');
+}
+
 function openProduct(id='') {
-  const p=state.master.find(x=>x.id===id);$('product-form').reset();$('product-lowest-price-compare').checked=!!p?.lowestPriceCompare;$('product-id').value=p?.id||'';$('product-dialog-title').textContent=p?'약품 정보 수정':'약품 추가';
+  const p=state.master.find(x=>x.id===id);$('product-form').reset();renderProductSupplierOptions();$('product-lowest-price-compare').checked=!!p?.lowestPriceCompare;$('product-id').value=p?.id||'';$('product-dialog-title').textContent=p?'약품 정보 수정':'약품 추가';
   if(p){$('product-code').value=p.code;$('product-name').value=p.name;$('product-manufacturer').value=p.manufacturer||'';$('product-aliases').value=p.aliases.join(', ');$('product-barcodes').value=p.barcodes.join(', ');$('product-packs').value=p.packs.join(', ');$('product-type').value=p.orderType;$('product-lowest-price-compare').checked=p.lowestPriceCompare;$('product-supplier').value=p.supplier;}
   $('product-name-options').hidden=true;$('product-name-options').innerHTML='';
   $('product-dialog').showModal();
@@ -1167,7 +1173,7 @@ function rememberScannedBarcode(product,scanCode) {
 }
 function packForScannedBarcode(product,scanCode) {
   const variants=scanCodeVariants(scanCode);
-  for(const [barcode,pack] of Object.entries(normalizeBarcodePackMap(state.barcodePacks))){const keys=new Set([...scanCodeVariants(barcode),normalizeBarcodeKey(barcode)]);if(([...variants].some(value=>keys.has(value))||keys.has(normalizeBarcodeKey(scanCode)))&&product.packs.includes(pack))return pack;}
+  for(const [barcode,pack] of Object.entries(normalizeBarcodePackMap(state.barcodePacks))){const keys=new Set([...scanCodeVariants(barcode),normalizeBarcodeKey(barcode)]);if([...variants].some(value=>keys.has(value))||keys.has(normalizeBarcodeKey(scanCode)))return pack;}
   return product.packs.length===1?product.packs[0]:'';
 }
 function addScannedProduct(product,scanCode) {
