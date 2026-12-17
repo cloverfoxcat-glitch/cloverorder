@@ -267,17 +267,21 @@ input,select,textarea{font-size:16px}
 .bulk-delete{white-space:nowrap;padding:7px 10px;font-size:10px}
 .vendor-header-actions,.list-heading,.rules-heading{display:flex;align-items:center;gap:8px}
 .order-stage-heading>button{margin-left:auto}
+.cart-stage .order-stage-heading{gap:12px}
+.cart-stage-heading-main{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
+.cart-stage-heading-main h3{flex:0 0 auto}
 .cart-stage .bottom-order-actions{display:flex;flex:0 0 auto;width:auto;margin-left:auto}
 .cart-stage #send-cart-orders{width:auto;min-height:36px;padding:8px 12px;font-size:12px;white-space:nowrap}
 body:not([data-device-mode="mobile"]){padding-bottom:0!important}
 body:not([data-device-mode="mobile"]) #bottom-bar{display:none!important}
 body:not([data-device-mode="mobile"]) #photo-actions,body:not([data-device-mode="mobile"]) .crop-area,body:not([data-device-mode="mobile"]) #analyze-card-button,body:not([data-device-mode="mobile"]) #analyze-status{display:none!important}
 .desktop-barcode-entry{display:none}
-body:not([data-device-mode="mobile"]) .desktop-barcode-entry{display:grid;grid-template-columns:minmax(220px,1fr) auto;gap:10px;align-items:end}
-.desktop-barcode-entry input{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid #dfe5df;border-radius:9px;background:#fff;color:#26342b;font:inherit;font-size:14px}
+body:not([data-device-mode="mobile"]) .work-grid{display:none}
+body:not([data-device-mode="mobile"]) .desktop-barcode-entry{position:relative;display:flex;flex:0 1 auto;gap:8px;align-items:center}
+.desktop-barcode-entry input{width:170px;min-width:0;min-height:36px;padding:8px 10px;border:1px solid #dfe5df;border-radius:9px;background:#fff;color:#26342b;font:inherit;font-size:12px}
 .desktop-barcode-entry input:focus{outline:2px solid #176849;outline-offset:1px}
-.desktop-barcode-entry .button{min-height:44px;white-space:nowrap}
-.desktop-barcode-entry #desktop-barcode-status{grid-column:1/-1;min-height:16px;margin:0;color:#176849;font-size:12px;font-weight:700}
+.desktop-barcode-entry .button{min-height:36px;padding:8px 10px;white-space:nowrap}
+.desktop-barcode-entry #desktop-barcode-status{position:absolute;top:100%;left:0;min-height:0;margin:2px 0 0;color:#176849;font-size:11px;font-weight:700}
 .barcode-link-mode #barcode-camera-preview,.barcode-link-mode #barcode-camera-controls,.barcode-link-mode #barcode-hint{display:none!important}
 .vendor-header-actions{flex-wrap:wrap;justify-content:flex-end}
 .list-heading{justify-content:space-between;margin-bottom:12px}
