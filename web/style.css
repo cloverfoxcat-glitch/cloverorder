@@ -116,7 +116,7 @@ input,select,textarea{font-size:16px}
 @media(min-width:761px){
   body{padding-bottom:110px}
   .topbar,main,.bottom-bar{width:min(100%,1100px)}
-  .topbar{height:76px;padding:0 34px;position:relative}
+  .topbar{height:54px;padding:0 34px;position:relative}
   main{padding:12px 34px 22px}
   .intro{display:flex;margin-bottom:24px}
   .intro h1{font-size:29px}
@@ -278,8 +278,9 @@ body:not([data-device-mode="mobile"]) #photo-actions,body:not([data-device-mode=
 .desktop-barcode-entry{display:none}
 body:not([data-device-mode="mobile"]) .work-grid{display:none}
 body:not([data-device-mode="mobile"]) .desktop-barcode-entry{position:relative;display:flex;flex:0 1 auto;gap:8px;align-items:center}
-.desktop-barcode-entry input{width:170px;min-width:0;min-height:36px;padding:8px 10px;border:1px solid #dfe5df;border-radius:9px;background:#fff;color:#26342b;font:inherit;font-size:12px}
-.desktop-barcode-entry input:focus{outline:2px solid #176849;outline-offset:1px}
+.desktop-barcode-entry input{width:140px;min-width:0;min-height:36px;padding:8px 10px;border:1px solid var(--green);border-radius:9px;background:var(--green);color:#fff;caret-color:#fff;font:inherit;font-size:12px}
+.desktop-barcode-entry input::placeholder{color:#fff;opacity:.9}
+.desktop-barcode-entry input:focus{outline:2px solid #83bea2;outline-offset:1px}
 .desktop-barcode-entry .button{min-height:36px;padding:8px 10px;white-space:nowrap}
 .desktop-barcode-entry #desktop-barcode-status{position:absolute;top:100%;left:0;min-height:0;margin:2px 0 0;color:#176849;font-size:11px;font-weight:700}
 .barcode-link-mode #barcode-camera-preview,.barcode-link-mode #barcode-camera-controls,.barcode-link-mode #barcode-hint{display:none!important}
