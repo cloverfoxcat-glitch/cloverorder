@@ -282,7 +282,11 @@ body:not([data-device-mode="mobile"]) .desktop-barcode-entry{position:relative;d
 .desktop-barcode-entry input::placeholder{color:#fff;opacity:.9}
 .desktop-barcode-entry input:focus{outline:2px solid #83bea2;outline-offset:1px}
 .desktop-barcode-entry .button{min-height:36px;padding:8px 10px;white-space:nowrap}
-.desktop-barcode-entry #desktop-barcode-status{position:absolute;top:100%;left:0;min-height:0;margin:2px 0 0;color:#176849;font-size:11px;font-weight:700}
+.desktop-barcode-entry input{transition:width .18s ease}
+.desktop-barcode-entry.has-scan-status input{width:min(330px,calc(100vw - 260px))}
+.desktop-barcode-entry #desktop-barcode-status{display:none;position:absolute;z-index:2;top:0;left:0;box-sizing:border-box;width:min(330px,calc(100vw - 260px));height:36px;align-items:center;overflow:hidden;margin:0;padding:0 10px;border:1px solid #176849;border-radius:9px;background:var(--green);color:#fff;font-size:11px;font-weight:700;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+.desktop-barcode-entry.has-scan-status #desktop-barcode-status{display:flex}
+.desktop-barcode-entry #desktop-barcode-status[data-state="error"]{border-color:#b85a43;background:#fff4ef;color:#9e442d}
 .barcode-link-mode #barcode-camera-preview,.barcode-link-mode #barcode-camera-controls,.barcode-link-mode #barcode-hint{display:none!important}
 .vendor-header-actions{flex-wrap:wrap;justify-content:flex-end}
 .list-heading{justify-content:space-between;margin-bottom:12px}
@@ -378,8 +382,11 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 /* Vendor cart: one supplier row followed by a five-column, fifty-item page. */
 .vendor-cart-groups{display:flex;flex-direction:column;gap:8px;align-items:stretch}
 .vendor-cart-supplier-list{display:flex;gap:6px;padding:0;border:0;background:transparent;overflow-x:auto;scrollbar-width:thin}
-.vendor-supplier-option{flex:1 0 0;justify-content:center;min-width:max-content;min-height:36px;padding:6px 10px;gap:8px;text-align:center}
+.vendor-supplier-option{flex:1 1 0;justify-content:center;min-width:0;min-height:36px;padding:6px 8px;gap:8px;text-align:center}
 .vendor-supplier-option.active{box-shadow:inset 0 -2px #176849}
+.cart-sort-options{display:inline-flex;flex:0 0 auto;gap:2px;padding:3px;border:1px solid #dfe7df;border-radius:9px;background:#f4f7f3}
+.cart-sort-option{min-height:30px;padding:5px 9px;border:0;border-radius:7px;background:transparent;color:#617066;font:inherit;font-size:10px;font-weight:700;white-space:nowrap;cursor:pointer}
+.cart-sort-option.active{background:#176849;color:#fff;box-shadow:0 1px 3px #153f2b33}
 .vendor-cart-detail{width:100%}
 .vendor-cart-list{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;padding:8px;align-items:stretch}
 .cart-order-row{display:flex;flex-direction:column;align-items:stretch;gap:5px;min-width:0;padding:8px;border:1px solid #e4eae4;border-radius:9px;background:#fff}
@@ -388,6 +395,9 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .cart-edit-supplier select.review-control{min-height:29px;padding:3px 6px;font-size:10px!important}
 .cart-order-pack,.cart-order-quantity{text-align:left;font-size:10px}
 .cart-order-row .delete-row{align-self:flex-end;min-height:26px;min-width:26px}
+@keyframes barcode-scan-highlight{0%,100%{background:#fff;border-color:#e4eae4;box-shadow:0 0 0 0 #2eab6a00}18%,52%,84%{background:#dff4e7;border-color:#27a060;box-shadow:0 0 0 4px #2eab6a33}35%,69%{background:#fff;border-color:#68bb8b;box-shadow:0 0 0 1px #2eab6a22}}
+.barcode-scan-highlight{animation:barcode-scan-highlight .55s ease-in-out 3;border-color:#27a060!important}
+@media(prefers-reduced-motion:reduce){.barcode-scan-highlight{animation:none;background:#dff4e7!important;border-color:#27a060!important;box-shadow:0 0 0 3px #2eab6a33!important}}
 .vendor-cart-pagination{display:flex;align-items:center;justify-content:center;gap:10px;padding:0 10px 10px;font-size:11px;color:#68766c}
 .vendor-cart-pagination .button{min-height:30px;padding:5px 9px;font-size:10px}
 @media(max-width:760px){.vendor-cart-list{grid-template-columns:repeat(5,minmax(138px,1fr));overflow-x:auto}.vendor-cart-supplier-list{justify-content:flex-start}.vendor-supplier-option{flex:0 0 auto}}
