@@ -773,7 +773,7 @@ function ensureSupplierRuleFromProduct(product) { if(product?.supplierSource!=='
 function assignedSupplier(productOrName,explicit='') {
   if(explicit)return normalizeOrderSupplier(explicit);
   const rule=supplierRuleFor(productOrName);
-  return normalizeOrderSupplier(rule?.supplier||productOrName?.supplier||'');
+  return normalizeOrderSupplier(rule?.supplier||productOrName?.supplier||'신덕');
 }
 function isSupplierFixed(productOrName) { const rule=supplierRuleFor(productOrName);return !!(rule?.fixed&&(!productOrName?.supplier||normalizeOrderSupplier(productOrName.supplier)===rule.supplier)); }
 function orderCanEnterCart(order) { return !!(!order.matchNeedsReview&&String(order.pack||'').trim()&&(order.lowestPriceCompare||ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier)))&&Number.isInteger(Number(order.quantity))&&Number(order.quantity)>0); }
