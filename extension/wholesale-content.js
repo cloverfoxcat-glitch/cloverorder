@@ -584,7 +584,7 @@
   function geopharmSearchTerms(name) {
     const original=String(name||'').trim(),compact=original.replace(/\s+/g,'');
     const numberAt=compact.search(/\d/);
-    let core=numberAt>0?compact.slice(0,numberAt):'';
+    let core=numberAt>0?compact.slice(0,numberAt):compact;
     core=core.replace(/(?:캡슐제|캡슐|정제|정|산제|산|시럽|액|주사|주|연고|크림|패치)$/,'');
     return [...new Set([original,compact,core].filter(term=>validGeopharmName(term)))];
   }
