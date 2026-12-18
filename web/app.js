@@ -916,7 +916,7 @@ function renderOrders(force=false) {
 
 function updateBottomBar() {
   const visible=visibleOrders();
-  const ready=readyCartOrders().filter(order=>!order.cartedAt).length;
+  const cartOrders=readyCartOrders(),ready=cartOrders.filter(order=>!order.cartedAt).length;
   const isMobile=state.deviceMode==='mobile';
   const showAnalyze = isMobile ? (visible.length === 0 || Boolean(state.readyToAnalyze)) : state.pages.length>0&&Boolean(state.readyToAnalyze);
   const analyzeButton=$('analyze-button'),cardAnalyzeButton=$('analyze-card-button');
@@ -928,6 +928,7 @@ function updateBottomBar() {
   setDisabled(analyzeButton,analyzeDisabled);setDisabled(cardAnalyzeButton,analyzeDisabled);
   if(state.pages.length&&!hasApiKey&&!state.isAnalyzing&&!analyzeStatus.textContent)analyzeStatus.textContent=missingKeyMessage;
   else if(hasApiKey&&analyzeStatus.textContent===missingKeyMessage)analyzeStatus.textContent='';
+  setDisabled($('clear-all-cart-orders'),cartOrders.length===0);
   setDisabled($('send-cart-orders'),ready===0||!state.extensionConnected);
   document.querySelectorAll('[data-send-vendor]').forEach(button=>{button.disabled=!state.extensionConnected||!ordersForSupplier(button.dataset.sendVendor).some(order=>!order.cartedAt);});
 }
@@ -1063,6 +1064,7 @@ function deleteOrdersByIds(orders,label) {
 }
 function clearReviewOrders() { deleteOrdersByIds(reviewOrders(visibleOrders()),'확인 필요 항목'); }
 function clearVendorOrders(supplier) { deleteOrdersByIds(ordersForSupplier(supplier,readyCartOrders(visibleOrders())),`${supplier} 장바구니 항목`); }
+function clearAllVendorOrders() { deleteOrdersByIds(readyCartOrders(visibleOrders()),'전체 거래처 장바구니 항목'); }
 
 function renderProductNameOptions(query) {
   const target=$('product-name-options');if(!target)return;
@@ -1679,6 +1681,7 @@ function bind() {
   $('crop-height').oninput=e=>{state.cropHeight=Number(e.target.value);$('photo-preview').style.clipPath=`inset(0 0 ${100-state.cropHeight}% 0)`;$('photo-preview').style.height=`${350*state.cropHeight/100}px`;};$('reset-crop').onclick=()=>{$('crop-height').value=100;state.cropHeight=100;$('photo-preview').style.clipPath='';$('photo-preview').style.height='';};
   $('analyze-button').onclick=analyze;$('analyze-card-button').onclick=analyze;
   $('send-cart-orders').onclick=()=>sendCartOrders(readyCartOrders());
+  $('clear-all-cart-orders').onclick=clearAllVendorOrders;
   $('mobile-send-to-pc').onclick=sendMobileOrdersToPc;
   window.addEventListener('focus',()=>{if(state.syncClient)syncNow();});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&state.syncClient)syncNow();});

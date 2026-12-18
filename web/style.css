@@ -271,6 +271,7 @@ input,select,textarea{font-size:16px}
 .cart-stage-heading-main{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
 .cart-stage-heading-main h3{flex:0 0 auto}
 .cart-stage .bottom-order-actions{display:flex;flex:0 0 auto;width:auto;margin-left:auto}
+.cart-stage #clear-all-cart-orders{width:auto;min-height:36px;padding:7px 10px;font-size:11px;white-space:nowrap}
 .cart-stage #send-cart-orders{width:auto;min-height:36px;padding:8px 12px;font-size:12px;white-space:nowrap}
 body:not([data-device-mode="mobile"]){padding-bottom:0!important}
 body:not([data-device-mode="mobile"]) #bottom-bar{display:none!important}
