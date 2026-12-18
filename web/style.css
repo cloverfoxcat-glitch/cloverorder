@@ -283,6 +283,14 @@ body:not([data-device-mode="mobile"]) .desktop-barcode-entry{position:relative;d
 .desktop-barcode-entry input::placeholder{color:#fff;opacity:.9}
 .desktop-barcode-entry input:focus{outline:2px solid #83bea2;outline-offset:1px}
 .desktop-barcode-entry .button{min-height:36px;padding:8px 10px;white-space:nowrap}
+.desktop-barcode-entry{flex-wrap:wrap}
+.serial-scanner-controls{display:flex;align-items:center;gap:6px;min-width:0}
+.serial-scanner-controls select{width:104px;min-width:0;height:36px;padding:0 7px;border:1px solid #dce5dd;border-radius:9px;background:#fff;color:#234333;font:inherit;font-size:10px}
+.serial-scanner-controls .button{min-height:36px;padding:7px 9px;font-size:10px}
+#serial-status{max-width:150px;overflow:hidden;color:#607568;font-size:10px;text-overflow:ellipsis;white-space:nowrap}
+#serial-status[data-state="connected"]{color:#176849;font-weight:700}
+#serial-status[data-state="error"],#serial-status[data-state="unsupported"]{color:#a64c37}
+#serial-baud-rate:disabled{opacity:.65}
 .desktop-barcode-entry input{transition:width .18s ease}
 .desktop-barcode-entry.has-scan-status input{width:min(330px,calc(100vw - 260px))}
 .desktop-barcode-entry #desktop-barcode-status{display:none;position:absolute;z-index:2;top:0;left:0;box-sizing:border-box;width:min(330px,calc(100vw - 260px));height:36px;align-items:center;overflow:hidden;margin:0;padding:0 10px;border:1px solid #176849;border-radius:9px;background:var(--green);color:#fff;font-size:11px;font-weight:700;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}

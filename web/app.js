@@ -36,7 +36,7 @@ function loadPendingOrderDeletes(roomKey) { try { const ids=JSON.parse(localStor
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
 const initialSyncConfig=loadSyncConfig();
 const initialOrderTombstones=loadOrderTombstones(initialSyncConfig.roomKey);
-const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', editingMobileOrderId: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeAudioContext: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeFullCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, desktopBarcodeBuffer: '', desktopBarcodeLastKeyAt: 0, lastDesktopBarcodeCode: '', lastDesktopBarcodeAt: 0, aliasSelectedProductId: '', selectedAliasExampleProductId: '', aliasExamples: loadAliasExamples(), barcodePacks: loadBarcodePacks(), barcodePackVerified: loadBarcodePackVerified(), productManufacturers: loadProductManufacturers(), supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), masterPage: 0, deviceMode: localStorage.getItem(DEVICE_MODE_KEY)||((window.matchMedia?.('(max-width: 760px)').matches)?'mobile':'desktop'), mobileSendStatus: '', editingMobileOrderId: '', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeAudioContext: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeFullCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, desktopBarcodeBuffer: '', desktopBarcodeLastKeyAt: 0, lastDesktopBarcodeCode: '', lastDesktopBarcodeAt: 0, serialPort: null, serialReader: null, serialBuffer: '', serialFrameTimer: null, serialDisconnectHandler: null, aliasSelectedProductId: '', selectedAliasExampleProductId: '', aliasExamples: loadAliasExamples(), barcodePacks: loadBarcodePacks(), barcodePackVerified: loadBarcodePackVerified(), productManufacturers: loadProductManufacturers(), supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 let selectedCartSupplier='';
 let selectedCartPage=0;
 let cartOrderSort=localStorage.getItem('cloverorder.cart-order-sort.v1')==='name'?'name':'entry';
@@ -1238,6 +1238,49 @@ function addScannedProduct(product,scanCode) {
 function setDesktopBarcodeStatus(message) {
   const target=$('desktop-barcode-status'),entry=$('desktop-barcode-input')?.closest('.desktop-barcode-entry');if(!target||!entry)return;target.textContent=message;target.dataset.state=String(message).startsWith('✅')?'success':'error';entry.classList.add('has-scan-status');clearTimeout(state.desktopBarcodeStatusTimer);state.desktopBarcodeStatusTimer=setTimeout(()=>{target.textContent='';target.removeAttribute('data-state');entry.classList.remove('has-scan-status');},3200);
 }
+function setSerialStatus(message,stateName='disconnected') {
+  const status=$('serial-status'),button=$('serial-connect-button'),baud=$('serial-baud-rate');if(!status||!button)return;
+  status.textContent=message;status.dataset.state=stateName;
+  const connected=stateName==='connected';button.textContent=connected?'COM 연결 해제':'COM 포트 연결';button.classList.toggle('primary',connected);button.classList.toggle('secondary',!connected);baud.disabled=connected;
+}
+function consumeSerialBarcodeText(text) {
+  for(const character of text){
+    if(character==='\r'||character==='\n'){
+      clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;
+      const frame=state.serialBuffer.trim();state.serialBuffer='';if(frame)processDesktopBarcodeScan(frame);
+      continue;
+    }
+    if(character==='\0')continue;
+    state.serialBuffer=(state.serialBuffer+character).slice(-256);
+    clearTimeout(state.serialFrameTimer);
+    state.serialFrameTimer=setTimeout(()=>{const frame=state.serialBuffer.trim();state.serialBuffer='';state.serialFrameTimer=null;if(frame)processDesktopBarcodeScan(frame);},220);
+  }
+}
+async function readSerialBarcode(port) {
+  const reader=port.readable.getReader();state.serialReader=reader;const decoder=new TextDecoder();
+  try{
+    while(state.serialPort===port){const {value,done}=await reader.read();if(done)break;if(value)consumeSerialBarcodeText(decoder.decode(value,{stream:true}));}
+    const remaining=decoder.decode();if(remaining)consumeSerialBarcodeText(remaining);
+  }catch(error){if(state.serialPort===port){state.serialPort=null;setSerialStatus(`COM 연결이 끊겼습니다: ${error.message||'포트 읽기 오류'}`,'error');}}
+  finally{try{reader.releaseLock();}catch{}if(state.serialReader===reader)state.serialReader=null;}
+}
+async function connectSerialBarcode() {
+  if(state.serialPort){const port=state.serialPort;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';try{await state.serialReader?.cancel();}catch{}try{await port.close();}catch{}setSerialStatus('USB CDC 스캐너 연결 해제됨');return;}
+  if(!('serial' in navigator)){setSerialStatus('이 Browser는 Web Serial을 지원하지 않습니다. 최신 Chrome/Edge를 사용하세요.','error');return;}
+  if(!window.isSecureContext){setSerialStatus('HTTPS 보안 연결에서만 COM 포트를 사용할 수 있습니다.','error');return;}
+  const button=$('serial-connect-button');button.disabled=true;setSerialStatus('COM 포트 선택 대기 중…','connecting');
+  try{
+    const port=await navigator.serial.requestPort();await port.open({baudRate:Number($('serial-baud-rate').value)||9600,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});
+    state.serialPort=port;setSerialStatus(`USB CDC 스캐너 연결됨 · ${$('serial-baud-rate').value} baud`,'connected');void readSerialBarcode(port);
+  }catch(error){setSerialStatus(error.name==='NotFoundError'?'COM 포트 선택이 취소되었습니다.':`COM 연결 실패: ${error.message||'설정을 확인하세요.'}`,'error');}
+  finally{button.disabled=false;}
+}
+function bindSerialBarcode() {
+  $('serial-connect-button').onclick=connectSerialBarcode;
+  if(!('serial' in navigator))setSerialStatus('Web Serial 미지원 · Chrome/Edge 최신 버전 필요','unsupported');
+  if('serial' in navigator){state.serialDisconnectHandler=event=>{if(state.serialPort!==event.target)return;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';setSerialStatus('USB CDC 스캐너가 분리되었습니다.','error');};navigator.serial.addEventListener('disconnect',state.serialDisconnectHandler);}
+  window.addEventListener('pagehide',()=>{if(!state.serialPort)return;const port=state.serialPort;state.serialPort=null;void state.serialReader?.cancel().catch(()=>{});void port.close().catch(()=>{});});
+}
 function revealScannedOrder(order) {
   if(!order)return;
   const supplier=normalizeOrderSupplier(order.supplier);
@@ -1625,6 +1668,7 @@ function pingExtension(){window.postMessage({source:'cloverorder-web',type:'CLOV
 
 function bind() {
   bindCompositionGuards();
+  bindSerialBarcode();
   document.addEventListener('keydown',handleDesktopBarcodeKeydown);
   window.addEventListener('storage',event=>{if(event.key!==`${ORDER_TOMBSTONE_PREFIX}${state.syncConfig.roomKey}`||!event.newValue)return;try{const ids=JSON.parse(event.newValue);if(Array.isArray(ids))receiveOrderTombstones(ids.map(String));}catch{}});
   $('device-mode-toggle').onclick=()=>{state.deviceMode=state.deviceMode==='mobile'?'desktop':'mobile';localStorage.setItem(DEVICE_MODE_KEY,state.deviceMode);applyDeviceMode();};
