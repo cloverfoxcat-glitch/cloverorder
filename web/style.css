@@ -390,12 +390,15 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .cart-sort-option.active{background:#176849;color:#fff;box-shadow:0 1px 3px #153f2b33}
 .vendor-cart-detail{width:100%}
 .vendor-cart-list{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;padding:8px;align-items:stretch}
-.cart-order-row{display:flex;flex-direction:column;align-items:stretch;gap:5px;min-width:0;padding:8px;border:1px solid #e4eae4;border-radius:9px;background:#fff}
-.cart-order-name strong{white-space:normal;overflow-wrap:anywhere;font-size:11px;line-height:1.35}
-.cart-order-name small{display:block;overflow-wrap:anywhere;font-size:9px}
-.cart-edit-supplier select.review-control{min-height:29px;padding:3px 6px;font-size:10px!important}
-.cart-order-pack,.cart-order-quantity{text-align:left;font-size:10px}
-.cart-order-row .delete-row{align-self:flex-end;min-height:26px;min-width:26px}
+.cart-order-row{display:grid;grid-template-columns:minmax(42px,1fr) minmax(0,45px) auto 22px;grid-template-areas:"name name name name" "supplier pack quantity delete";gap:3px 4px;align-items:center;min-width:0;padding:5px;border:1px solid #e4eae4;border-radius:8px;background:#fff}
+.cart-order-name{grid-area:name;display:grid;grid-template-rows:auto auto;gap:2px;min-width:0}
+.cart-order-name strong{overflow:hidden;font-size:10px;line-height:1.2;text-overflow:ellipsis;white-space:nowrap}
+.cart-order-name small{display:block;height:11px;overflow:hidden;font-size:8px;line-height:11px;text-overflow:ellipsis;white-space:nowrap}
+.cart-edit-supplier{grid-area:supplier;display:block;min-width:0}
+.cart-edit-supplier select.review-control{width:100%;min-width:0;min-height:23px!important;height:23px;padding:1px 3px;font-size:9px!important}
+.cart-order-pack{grid-area:pack;max-width:45px;overflow:hidden;text-align:left;font-size:9px;line-height:1.1;text-overflow:ellipsis;white-space:nowrap}
+.cart-order-quantity{grid-area:quantity;min-width:14px;text-align:center;font-size:9px;line-height:1.1;white-space:nowrap}
+.cart-order-row .delete-row{grid-area:delete;align-self:center;justify-self:end;width:22px;height:22px;min-height:22px;min-width:22px;flex:0 0 22px;border-radius:6px;font-size:16px}
 @keyframes barcode-scan-highlight{0%,100%{background:#fff;border-color:#e4eae4;box-shadow:0 0 0 0 #2eab6a00}18%,52%,84%{background:#dff4e7;border-color:#27a060;box-shadow:0 0 0 4px #2eab6a33}35%,69%{background:#fff;border-color:#68bb8b;box-shadow:0 0 0 1px #2eab6a22}}
 .barcode-scan-highlight{animation:barcode-scan-highlight .55s ease-in-out 3;border-color:#27a060!important}
 @media(prefers-reduced-motion:reduce){.barcode-scan-highlight{animation:none;background:#dff4e7!important;border-color:#27a060!important;box-shadow:0 0 0 3px #2eab6a33!important}}
