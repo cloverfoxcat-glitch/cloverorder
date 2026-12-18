@@ -7,6 +7,7 @@ const ORDER_CACHE_PREFIX = 'cloverorder.orders.cache.v1:';
 const ORDER_TOMBSTONE_PREFIX = 'cloverorder.orders.deleted.v1:';
 const ORDER_DELETE_PENDING_PREFIX = 'cloverorder.orders.delete-pending.v1:';
 const DEVICE_KEY = 'cloverorder.device.id.v1';
+const SERIAL_PORT_INFO_KEY = 'cloverorder.serial-port-info.v1';
 const SUPPLIER_RULES_KEY = 'cloverorder.supplier-rules.v1';
 const ALIAS_EXAMPLES_KEY = 'cloverorder.alias-examples.v1';
 const SUPPLIER_PRIORITY_KEY = 'cloverorder.supplier-priority.v1';
@@ -1264,21 +1265,47 @@ async function readSerialBarcode(port) {
   }catch(error){if(state.serialPort===port){state.serialPort=null;setSerialStatus(`COM 연결이 끊겼습니다: ${error.message||'포트 읽기 오류'}`,'error');}}
   finally{try{reader.releaseLock();}catch{}if(state.serialReader===reader)state.serialReader=null;}
 }
+async function disconnectSerialBarcode() {
+  const port=state.serialPort;if(!port)return;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';try{await state.serialReader?.cancel();}catch{}try{await port.close();}catch{}setSerialStatus('USB CDC 스캐너 연결 해제됨');
+}
+function rememberedSerialPortInfo() { try { return JSON.parse(localStorage.getItem(SERIAL_PORT_INFO_KEY)||'null'); } catch { return null; } }
+function serialPortMatchesInfo(port,info) {
+  const actual=port.getInfo?.()||{};if(!info)return false;
+  return (info.usbVendorId==null||actual.usbVendorId===info.usbVendorId)&&(info.usbProductId==null||actual.usbProductId===info.usbProductId);
+}
+async function openSerialBarcodePort(port,{remember=false,automatic=false}={}) {
+  if(state.serialPort===port)return true;if(state.serialPort)return false;
+  const baudRate=Number($('serial-baud-rate').value)||9600;
+  try{
+    await port.open({baudRate,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});state.serialPort=port;
+    const info=port.getInfo?.()||{};if(remember)localStorage.setItem(SERIAL_PORT_INFO_KEY,JSON.stringify({usbVendorId:info.usbVendorId??null,usbProductId:info.usbProductId??null}));
+    setSerialStatus(`USB CDC 스캐너 연결됨 · ${baudRate} baud${automatic?' · 자동 연결':''}`,'connected');void readSerialBarcode(port);return true;
+  }catch(error){setSerialStatus(`COM 연결 실패: ${error.message||'포트를 확인하세요.'}`,'error');return false;}
+}
+async function reconnectRememberedSerialBarcode() {
+  if(state.serialPort||!('serial' in navigator))return;
+  const remembered=rememberedSerialPortInfo();if(!remembered){setSerialStatus('첫 연결은 COM 포트 권한 허용이 필요합니다.','disconnected');return;}
+  try{
+    const ports=await navigator.serial.getPorts();
+    const matching=ports.filter(port=>serialPortMatchesInfo(port,remembered));
+    const port=matching.length===1?matching[0]:null;
+    if(port)await openSerialBarcodePort(port,{automatic:true});else setSerialStatus('리더기를 찾지 못했습니다. 연결 후 COM 포트 연결을 눌러 주세요.','disconnected');
+  }catch(error){setSerialStatus(`자동 COM 연결 실패: ${error.message||'COM 포트 연결을 눌러 주세요.'}`,'error');}
+}
 async function connectSerialBarcode() {
-  if(state.serialPort){const port=state.serialPort;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';try{await state.serialReader?.cancel();}catch{}try{await port.close();}catch{}setSerialStatus('USB CDC 스캐너 연결 해제됨');return;}
+  if(state.serialPort){await disconnectSerialBarcode();return;}
   if(!('serial' in navigator)){setSerialStatus('이 Browser는 Web Serial을 지원하지 않습니다. 최신 Chrome/Edge를 사용하세요.','error');return;}
   if(!window.isSecureContext){setSerialStatus('HTTPS 보안 연결에서만 COM 포트를 사용할 수 있습니다.','error');return;}
   const button=$('serial-connect-button');button.disabled=true;setSerialStatus('COM 포트 선택 대기 중…','connecting');
   try{
-    const port=await navigator.serial.requestPort();await port.open({baudRate:Number($('serial-baud-rate').value)||9600,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});
-    state.serialPort=port;setSerialStatus(`USB CDC 스캐너 연결됨 · ${$('serial-baud-rate').value} baud`,'connected');void readSerialBarcode(port);
+    const port=await navigator.serial.requestPort();await openSerialBarcodePort(port,{remember:true});
   }catch(error){setSerialStatus(error.name==='NotFoundError'?'COM 포트 선택이 취소되었습니다.':`COM 연결 실패: ${error.message||'설정을 확인하세요.'}`,'error');}
   finally{button.disabled=false;}
 }
 function bindSerialBarcode() {
   $('serial-connect-button').onclick=connectSerialBarcode;
   if(!('serial' in navigator))setSerialStatus('Web Serial 미지원 · Chrome/Edge 최신 버전 필요','unsupported');
-  if('serial' in navigator){state.serialDisconnectHandler=event=>{if(state.serialPort!==event.target)return;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';setSerialStatus('USB CDC 스캐너가 분리되었습니다.','error');};navigator.serial.addEventListener('disconnect',state.serialDisconnectHandler);}
+  if('serial' in navigator){state.serialDisconnectHandler=event=>{if(state.serialPort===event.target){state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';setSerialStatus('USB CDC 스캐너가 분리되었습니다.','error');return;}const remembered=rememberedSerialPortInfo();if(remembered&&serialPortMatchesInfo(event.target,remembered)&&!state.serialPort)void openSerialBarcodePort(event.target,{automatic:true});};navigator.serial.addEventListener('disconnect',state.serialDisconnectHandler);navigator.serial.addEventListener('connect',event=>{const remembered=rememberedSerialPortInfo();if(remembered&&serialPortMatchesInfo(event.target,remembered)&&!state.serialPort)void openSerialBarcodePort(event.target,{automatic:true});});void reconnectRememberedSerialBarcode();}
   window.addEventListener('pagehide',()=>{if(!state.serialPort)return;const port=state.serialPort;state.serialPort=null;void state.serialReader?.cancel().catch(()=>{});void port.close().catch(()=>{});});
 }
 function revealScannedOrder(order) {
