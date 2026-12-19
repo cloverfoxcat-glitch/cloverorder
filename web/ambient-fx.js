@@ -44,6 +44,7 @@
   ];
   const smallAnimalNames = new Set(ANIMALS.filter(animal => animal.small).map(animal => animal.id));
   const predatorNames = new Set(ANIMALS.filter(animal => animal.predator).map(animal => animal.id));
+  const ACCESSORIES = ['flower', 'leaf', 'maple', 'scarf'];
   const bubbles = [
     ['꼬마', '정선님, 저 여기 있어요~'], ['꼬마', '정선님 주문장 확인 중!'],
     ['아기 젖소', '아니~'], ['아기 젖소', '여기좀 봐봐요~~'], ['아기 젖소', '소현님, 저 왔어요!'],
@@ -52,12 +53,11 @@
     ['알파카', '머리 모양 어때요?'], ['수달', '물결처럼 살금살금']
   ];
 
-  let width = 0, height = 0, ratio = 1, frame = 0, lastTime = 0, lastMouse = null;
+  let width = 0, height = 0, ratio = 1, frame = 0, lastTime = 0, logicalNow = 0, lastMouse = null;
   let mutedUntil = 0, returningAt = 0, isMuted = false;
   let animalQueue = [], birdQueue = [], nextAnimalAt = 0, nextBirdAt = 0;
   let lastAnimalType = '', lastBirdType = '';
-  let nextBubbleAt = 0;
-  let bursts = [], bubblesOnStage = [], animals = [], birds = [];
+  let bursts = [], bubblesOnStage = [], animals = [], birds = [], mouseTraces = [], droppedClovers = [];
   let particles = [];
 
   const rand = (min, max) => min + Math.random() * (max - min);
@@ -72,7 +72,8 @@
   };
   const freshQueue = (list, last) => {
     const next = shuffle(list);
-    if (next.length > 1 && next[0] === last) [next[0], next[1]] = [next[1], next[0]];
+    const firstId = value => typeof value === 'string' ? value : value.id;
+    if (next.length > 1 && firstId(next[0]) === last) [next[0], next[1]] = [next[1], next[0]];
     return next;
   };
   const takeAnimal = () => {
@@ -168,9 +169,20 @@
     ctx.restore();
   }
 
+  function giraffeNeckFactor(animal, time) {
+    if (animal.info.kind !== 'giraffe' || animal.action !== 'peek') return 1;
+    const age = time - animal.stretchAt;
+    if (age < 650) return 1 + 1.35 * clamp(age / 650, 0, 1);
+    if (age < 1300) return 2.35;
+    return 2.35 - 1.35 * clamp((age - 1300) / 800, 0, 1);
+  }
+
   function drawAnimal(animal, time) {
     const info = animal.info, kind = info.kind, step = Math.sin(time * .006 + animal.phase);
     const body = info.body, dark = info.dark, face = '#302e2b';
+    const neckFactor = giraffeNeckFactor(animal, time);
+    const giraffeTop = -48 - (neckFactor - 1) * 42;
+    const giraffeNeckHeight = 34 + (neckFactor - 1) * 42;
     ctx.save(); ctx.translate(animal.x, animal.y + Math.sin(time * .003 + animal.phase) * .55);
     ctx.scale(animal.direction * animal.scale, animal.scale);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -194,12 +206,16 @@
       ctx.beginPath(); ctx.moveTo(x, -15); ctx.lineTo(x + swing, -3); ctx.lineTo(x + swing + 1, 0); ctx.stroke();
       if (kind === 'zebra' || kind === 'tiger') line(x - 2, -10, x + 2, -8, body, 1.2);
     });
+    if (kind === 'cat' && animal.action === 'tap') {
+      ctx.strokeStyle = body; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(16, -19); ctx.quadraticCurveTo(24, -22, 27, -28); ctx.stroke();
+      ellipse(27, -28, 3, 2, body);
+    }
 
     if (kind === 'giraffe') {
-      roundedBox(9, -48, 12, 34, 5); ctx.fillStyle = body; ctx.fill();
-      ellipse(15, -48 + Math.sin(time * .002 + animal.phase) * 1.5, 8, 7, body);
-      line(10, -50, 8, -56, dark, 1.6); line(18, -51, 20, -57, dark, 1.6); ellipse(8, -57, 1.8, 2.4, dark); ellipse(20, -58, 1.8, 2.4, dark);
-      for (let i = 0; i < 5; i++) { ellipse(12 + (i % 2) * 5, -21 - i * 5, 2.2, 2.7, dark); }
+      roundedBox(9, giraffeTop, 12, giraffeNeckHeight, 5); ctx.fillStyle = body; ctx.fill();
+      ellipse(15, giraffeTop + Math.sin(time * .002 + animal.phase) * 1.5, 8, 7, body);
+      line(10, giraffeTop - 2, 8, giraffeTop - 8, dark, 1.6); line(18, giraffeTop - 3, 20, giraffeTop - 9, dark, 1.6); ellipse(8, giraffeTop - 9, 1.8, 2.4, dark); ellipse(20, giraffeTop - 10, 1.8, 2.4, dark);
+      for (let i = 0; i < 6; i++) ellipse(12 + (i % 2) * 5, -18 - i * (giraffeNeckHeight - 7) / 6, 2.2, 2.7, dark);
       ellipse(0, -17, 23, 12, body);
     } else if (kind === 'elephant') {
       ellipse(8, -30, 20, 19, body); ellipse(12, -28, 11, 12, dark); ellipse(14, -29, 7, 9, '#b7c1c0');
@@ -247,7 +263,7 @@
     if (kind === 'zebra') { line(10, -39, 13, -24, dark, 2); line(18, -40, 20, -25, dark, 2); }
     if (kind === 'cheetah') { ellipse(13, -35, 2, 6, dark); ellipse(21, -35, 2, 6, dark); }
     if (kind === 'elephant') { ellipse(11, -33, 2.6, 2.6, '#252e2e'); ellipse(24, -33, 2.6, 2.6, '#252e2e'); }
-    if (kind === 'giraffe') { ellipse(17, -49, 1.7, 1.7, '#2d3028'); ellipse(21, -49, 1.7, 1.7, '#2d3028'); }
+    if (kind === 'giraffe') { ellipse(17, giraffeTop - 1, 1.7, 1.7, '#2d3028'); ellipse(21, giraffeTop - 1, 1.7, 1.7, '#2d3028'); }
     if (kind === 'crocodile') { ellipse(20, -24, 2, 2, '#252e2b'); }
     if (kind === 'otter') { ellipse(21, -30, 3, 2, '#342a25'); }
     if (kind === 'raccoon') { ellipse(12, -33, 2, 2, '#262726'); ellipse(22, -33, 2, 2, '#262726'); }
@@ -285,8 +301,60 @@
     if (kind === 'alpaca' && animal.action === 'spit') {
       for (let i = 0; i < 3; i++) ellipse(29 + i * 6, -27 + i * 2, 1.5, 1.5, '#a9bd83');
     }
-    if (kind === 'cow' && animal.ribbon) { /* the ribbon is already drawn above */ }
+    if (animal.accessory) drawAccessory(animal, ellipse, line, giraffeTop);
     ctx.restore();
+  }
+
+  function drawAccessory(animal, ellipse, line, giraffeTop) {
+    const kind = animal.info.kind;
+    const headX = kind === 'crocodile' ? 30 : kind === 'giraffe' ? 15 : kind === 'elephant' ? 18 : 18;
+    const headY = kind === 'giraffe' ? giraffeTop - 7 : kind === 'elephant' ? -43 : -43;
+    if (animal.accessory === 'scarf') {
+      ctx.fillStyle = '#cf9b83'; roundedBox(-9, -22, 21, 5, 2); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(9, -20); ctx.lineTo(12, -12); ctx.lineTo(8, -14); ctx.closePath(); ctx.fill();
+      return;
+    }
+    if (animal.accessory === 'leaf') {
+      ctx.save(); ctx.translate(headX, headY); ctx.rotate(-.45); ctx.fillStyle = '#7eaa75';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(-8, -12, 3, -16); ctx.quadraticCurveTo(9, -7, 0, 0); ctx.fill();
+      ctx.strokeStyle = '#5d8757'; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(2, -12); ctx.stroke(); ctx.restore();
+      return;
+    }
+    if (animal.accessory === 'maple') {
+      ctx.save(); ctx.translate(headX, headY); ctx.rotate(.25); ctx.fillStyle = '#c77d4d'; ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(-4, -5); ctx.lineTo(-8, -4); ctx.lineTo(-6, -9); ctx.lineTo(-9, -12); ctx.lineTo(-3, -12); ctx.lineTo(0, -17); ctx.lineTo(3, -12); ctx.lineTo(9, -12); ctx.lineTo(6, -8); ctx.lineTo(8, -4); ctx.lineTo(3, -5); ctx.closePath(); ctx.fill(); ctx.restore();
+      return;
+    }
+    ctx.save(); ctx.translate(headX, headY); ctx.fillStyle = '#efb3bc';
+    for (let i = 0; i < 5; i++) { ctx.save(); ctx.rotate(i * TAU / 5); ctx.beginPath(); ctx.ellipse(0, -4, 2.1, 4, 0, 0, TAU); ctx.fill(); ctx.restore(); }
+    ctx.beginPath(); ctx.arc(0, 0, 1.7, 0, TAU); ctx.fillStyle = '#d8a553'; ctx.fill(); ctx.restore();
+  }
+
+  function drawPaw(x, y, scale, alpha) {
+    ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = '#819287';
+    ctx.beginPath(); ctx.ellipse(x, y, 2.3 * scale, 1.8 * scale, 0, 0, TAU); ctx.fill();
+    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(x - 2.2 * scale + i * 2.2 * scale, y - 2.2 * scale, .85 * scale, 0, TAU); ctx.fill(); }
+    ctx.restore();
+  }
+
+  function drawMouseTraces(now) {
+    mouseTraces = mouseTraces.filter(trace => now - trace.start < trace.duration);
+    for (const trace of mouseTraces) {
+      const age = now - trace.start, progress = clamp(age / trace.duration, 0, 1), alpha = (1 - progress) * .6;
+      if (trace.kind === 'cow') {
+        ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = '#8f756a'; ctx.font = '600 11px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('아니~', trace.x, trace.y - progress * 12); ctx.restore();
+      } else {
+        const count = trace.steps;
+        for (let i = 0; i < count; i++) drawPaw(trace.x + trace.direction * i * 6, trace.y - i * 5, .65, alpha);
+      }
+    }
+  }
+
+  function drawCloverToken(x, y, alpha, scale = 1) {
+    ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y); ctx.scale(scale, scale); ctx.fillStyle = '#77a66c';
+    for (let i = 0; i < 4; i++) { ctx.save(); ctx.rotate(i * Math.PI / 2); ctx.beginPath(); ctx.ellipse(0, -3.2, 2.1, 3, 0, 0, TAU); ctx.fill(); ctx.restore(); }
+    ctx.strokeStyle = '#668d5e'; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(1.8, 5); ctx.stroke(); ctx.restore();
   }
 
   function drawBird(bird, time) {
@@ -324,13 +392,14 @@
       if (info.falcon) { ctx.strokeStyle = '#48545a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(14, -12); ctx.lineTo(18, -5); ctx.stroke(); }
     }
     ctx.fillStyle = info.orange ? '#e8982f' : '#d6a34d'; ctx.beginPath(); ctx.moveTo(19, -6); ctx.lineTo(28, -3); ctx.lineTo(19, -1); ctx.closePath(); ctx.fill();
+    if (bird.hasClover && !bird.cloverDropped) drawCloverToken(29, -5, 1, .7);
     ctx.strokeStyle = '#675a43'; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(-1, 13); ctx.moveTo(8, 8); ctx.lineTo(7, 13); ctx.stroke();
     ctx.restore();
   }
 
   function puffAt(x, y, strength = 1) {
     const color = ['#eab4c1', '#d8e7e9', '#d9c3a0', '#9ab99b'][Math.floor(Math.random() * 4)];
-    bursts.push({ x, y, start: performance.now(), life: 360, color, dots: Array.from({ length: 5 }, () => ({ angle: rand(0, TAU), speed: rand(.025, .09) * strength, size: rand(1.2, 2.7) })) });
+    bursts.push({ x, y, start: logicalNow, life: 360, color, dots: Array.from({ length: 5 }, () => ({ angle: rand(0, TAU), speed: rand(.025, .09) * strength, size: rand(1.2, 2.7) })) });
   }
 
   function hideForMouse(event) {
@@ -344,15 +413,20 @@
     }
     if (!isMuted) {
       particles.forEach(p => puffAt(p.x, p.y, .5));
-      animals.forEach(a => puffAt(a.x, a.y - 24, 1.1));
+      animals.forEach(a => {
+        puffAt(a.x, a.y - 24, 1.1);
+        if (a.info.id === '아기 젖소') mouseTraces.push({ kind: 'cow', x: a.x, y: a.y - 48 * a.scale, start: logicalNow, duration: 500 });
+        else mouseTraces.push({ kind: 'paw', x: a.x, y: a.y - 2, start: logicalNow, duration: 1000, steps: Math.floor(rand(2, 4)), direction: a.direction });
+      });
       birds.forEach(b => puffAt(b.x, b.y, .8));
+      droppedClovers.forEach(clover => puffAt(clover.x, clover.y, .45));
       isMuted = true;
       mutedUntil = now + DAY;
     } else {
       mutedUntil = now + DAY;
     }
     returningAt = Math.max(now + 360, mutedUntil);
-    animals = []; birds = []; bubblesOnStage = [];
+    animals = []; birds = []; bubblesOnStage = []; droppedClovers = [];
   }
 
   function addAnimal(now) {
@@ -361,8 +435,10 @@
     const scale = rand(.78, 1.06);
     const minY = height * .67, maxY = Math.max(minY, height - 24);
     const y = rand(minY, maxY);
+    const accessory = Math.random() < .07 ? ACCESSORIES[Math.floor(Math.random() * ACCESSORIES.length)] : '';
     const animal = { info, x: fromLeft ? -72 : width + 72, y, scale, direction: fromLeft ? 1 : -1,
-      speed: rand(.014, .026), phase: rand(0, TAU), born: now, action: '', actionAt: now + rand(4200, 9500), fleeUntil: 0, eventAt: 0 };
+      speed: rand(.014, .026), phase: rand(0, TAU), born: now, action: '', accessory,
+      actionAt: now + (info.kind === 'giraffe' ? rand(18000, 35000) : rand(4200, 9500)), fleeUntil: 0, eventAt: 0 };
     animals.push(animal);
     if (Math.random() < .52) sayForAnimal(animal, now, rand(1200, 3500));
   }
@@ -372,7 +448,8 @@
     const startY = rand(-20, height * .22), endY = rand(height * .56, height * .88);
     birds.push({ info, x: fromLeft ? -50 : width + 50, y: startY, startX: fromLeft ? -50 : width + 50,
       endX: fromLeft ? width + 50 : -50, startY, endY, direction: fromLeft ? 1 : -1,
-      duration: rand(16000, 26000), born: now, phase: rand(0, TAU), perched: false, perchUntil: 0, targetAnimal: null, pecked: false });
+      duration: rand(16000, 26000), born: now, phase: rand(0, TAU), perched: false, perchUntil: 0, targetAnimal: null, pecked: false,
+      hasClover: info.id === '까치' && Math.random() < .3, cloverDropped: false });
   }
 
   function sayForAnimal(animal, now, delay = 0) {
@@ -385,7 +462,17 @@
     // Predators gently startle small neighbors; friendly pairs share a brief heart.
     for (let i = 0; i < animals.length; i++) for (let j = i + 1; j < animals.length; j++) {
       const a = animals[i], b = animals[j], gap = Math.abs(a.x - b.x);
-      if (gap > 62 || now - Math.max(a.eventAt, b.eventAt) < 5000) continue;
+      if (gap > 62 || Math.abs(a.y - b.y) > 22 || now - Math.max(a.eventAt, b.eventAt) < 5000) continue;
+      const cat = a.info.id === '꼬마' ? a : b.info.id === '꼬마' ? b : null;
+      const cow = a.info.id === '아기 젖소' ? a : b.info.id === '아기 젖소' ? b : null;
+      if (cat && cow) {
+        cat.direction = cow.x > cat.x ? 1 : -1;
+        cat.action = 'tap'; cow.action = 'startled'; cat.eventAt = cow.eventAt = now;
+        cat.actionAt = cow.actionAt = now + rand(9000, 16000);
+        const text = Math.random() < .5 ? '아니~ 왜 때려~' : '여기좀 봐봐요~~';
+        bubblesOnStage.push({ text, animal: cow, start: now, duration: 3000, born: now, pop: 0 });
+        continue;
+      }
       const predator = predatorNames.has(a.info.id) ? a : predatorNames.has(b.info.id) ? b : null;
       const prey = predator === a ? b : predator === b ? a : null;
       if (predator && prey && smallAnimalNames.has(prey.info.id)) {
@@ -398,13 +485,20 @@
     }
     for (const animal of animals) {
       if (!animal.action && now >= animal.actionAt) {
-        if (animal.info.kind === 'dog') animal.action = 'pee';
+        if (animal.info.kind === 'giraffe') {
+          if (animal.x < 90 || animal.x > width - 90) { animal.actionAt = now + rand(3500, 6500); continue; }
+          animal.action = 'peek'; animal.stretchAt = now;
+          const text = Math.random() < .5 ? '어... 금액이?' : '기린도 깜짝!';
+          bubblesOnStage.push({ text, animal, start: now + 220, duration: 2600, born: now + 220, pop: 0 });
+          animal.actionAt = now + rand(26000, 42000);
+        } else if (animal.info.kind === 'dog') animal.action = 'pee';
         else if (animal.info.kind === 'elephant') animal.action = 'spray';
         else if (animal.info.kind === 'alpaca') animal.action = 'spit';
         else animal.action = 'watch';
         animal.eventAt = now;
         if (animal.action === 'watch') bubblesOnStage.push({ text: '주문장도 많네!', animal, start: now, duration: 3000, born: now, pop: 0 });
-        else if (Math.random() < .65) sayForAnimal(animal, now, 250);
+        else if (!['giraffe', 'peek'].includes(animal.action) && Math.random() < .65) sayForAnimal(animal, now, 250);
+        if (animal.info.kind !== 'giraffe') animal.actionAt = now + rand(10000, 19000);
       }
       if (animal.action && now - animal.eventAt > 2300 && animal.action !== 'nuzzle') animal.action = '';
       if (animal.action === 'nuzzle' && now - animal.eventAt > 1200) animal.action = '';
@@ -447,6 +541,11 @@
       const c1y = bird.startY + height * .12, c2y = bird.endY - height * .1;
       bird.x = inv * inv * inv * bird.startX + 3 * inv * inv * t * c1x + 3 * inv * t * t * c2x + t * t * t * bird.endX;
       bird.y = inv * inv * inv * bird.startY + 3 * inv * inv * t * c1y + 3 * inv * t * t * c2y + t * t * t * bird.endY;
+      if (bird.hasClover && !bird.cloverDropped && t > .72) {
+        bird.cloverDropped = true;
+        const targetY = height - 20;
+        droppedClovers.push({ x: bird.x, y: bird.y, startY: Math.min(bird.y, targetY), targetY, start: now, duration: 7200, fallDuration: 900 });
+      }
       if (!bird.pecked) {
         const croc = animals.find(a => a.info.kind === 'crocodile' && Math.abs(a.x - bird.x) < 28 && Math.abs(a.y - bird.y) < 65);
         if (croc) { bird.pecked = true; bubblesOnStage.push({ text: '콕!', animal: croc, start: now, duration: 900, born: now, pop: 0 }); }
@@ -460,13 +559,24 @@
     if (birds.length < 2 && now >= nextBirdAt) { addBird(now); nextBirdAt = now + rand(15000, 26000); }
   }
 
+  function updateAndDrawClovers(now) {
+    droppedClovers = droppedClovers.filter(clover => now - clover.start < clover.duration);
+    for (const clover of droppedClovers) {
+      const fall = clamp((now - clover.start) / clover.fallDuration, 0, 1);
+      const y = clover.startY + (clover.targetY - clover.startY) * (1 - Math.pow(1 - fall, 3));
+      const fade = clamp((clover.duration - (now - clover.start)) / 1200, 0, 1);
+      drawCloverToken(clover.x, y, fade * .88, 1.15);
+    }
+  }
+
   function drawBubble(item, now) {
     if (now < item.start) return;
     const age = now - item.start;
     const alpha = clamp(1 - Math.max(0, age - item.duration * .58) / (item.duration * .42), 0, 1);
     if (!alpha) return;
     const pop = Math.min(1, age / 180), scale = .72 + .28 * (1 - Math.pow(1 - pop, 3));
-    const x = item.animal.x + item.animal.direction * 14, y = item.animal.y - 57 * item.animal.scale - Math.sin(Math.min(age, 900) / 900 * Math.PI) * 7;
+    const headY = item.animal.info.kind === 'giraffe' ? -60 - 42 * (giraffeNeckFactor(item.animal, now) - 1) : -57;
+    const x = item.animal.x + item.animal.direction * 14, y = item.animal.y + headY * item.animal.scale - Math.sin(Math.min(age, 900) / 900 * Math.PI) * 7;
     ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y); ctx.scale(scale, scale);
     if (item.heart) {
       ctx.fillStyle = '#d88194'; ctx.beginPath(); ctx.moveTo(0, 8); ctx.bezierCurveTo(-15, -1, -10, -14, 0, -7); ctx.bezierCurveTo(10, -14, 15, -1, 0, 8); ctx.fill();
@@ -476,7 +586,7 @@
     const w = Math.min(170, ctx.measureText(item.text).width + 20), h = 28;
     roundedBox(-w / 2, -h / 2, w, h, 10); ctx.fillStyle = 'rgba(255,255,250,.95)'; ctx.fill(); ctx.strokeStyle = '#dce7dc'; ctx.lineWidth = 1; ctx.stroke();
     ctx.beginPath(); ctx.moveTo(-3, h / 2 - 1); ctx.lineTo(2, h / 2 - 1); ctx.lineTo(-1, h / 2 + 5); ctx.closePath(); ctx.fillStyle = 'rgba(255,255,250,.95)'; ctx.fill();
-    ctx.fillStyle = item.heart ? '#d26f86' : '#40564a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(item.text, 0, 0, w - 12);
+    ctx.fillStyle = '#40564a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(item.text, 0, 0, w - 12);
     ctx.restore();
   }
 
@@ -488,12 +598,13 @@
     ctx.restore();
   }
 
-  function draw(now, dt) {
+  function draw(now, dt, wallNow) {
     ctx.clearRect(0, 0, width, height);
     if (isMuted) {
+      if (wallNow >= returningAt) { isMuted = false; bursts = []; mouseTraces = []; nextAnimalAt = now + 700; nextBirdAt = now + 2500; return; }
       bursts = bursts.filter(b => now - b.start < b.life);
       bursts.forEach(b => drawBurst(b, now));
-      if (now >= returningAt) { isMuted = false; bursts = []; nextAnimalAt = now + 700; nextBirdAt = now + 2500; }
+      drawMouseTraces(now);
       return;
     }
     updateParticles(dt, now); updateAnimals(dt, now); updateBirds(now);
@@ -503,18 +614,19 @@
       if (bird.perched && bird.targetAnimal) { bird.x = bird.targetAnimal.x - bird.targetAnimal.direction * 8; bird.y = bird.targetAnimal.y - 45 * bird.targetAnimal.scale; }
       drawBird(bird, now);
     });
+    updateAndDrawClovers(now);
     bubblesOnStage = bubblesOnStage.filter(item => now < item.start + item.duration);
     bubblesOnStage.forEach(item => drawBubble(item, now));
   }
 
   function tick(time) {
     if (document.hidden) { lastTime = 0; frame = requestAnimationFrame(tick); return; }
-    const now = time || performance.now();
-    const dt = lastTime ? Math.min(40, now - lastTime) : 16;
-    lastTime = now;
-    if (!isMuted && !animals.length && !nextAnimalAt) nextAnimalAt = now + 1200;
-    if (!isMuted && !birds.length && !nextBirdAt) nextBirdAt = now + 5200;
-    draw(now, dt);
+    const stamp = time || performance.now();
+    const dt = lastTime ? Math.min(40, stamp - lastTime) : 16;
+    lastTime = stamp; logicalNow += dt;
+    if (!isMuted && !animals.length && !nextAnimalAt) nextAnimalAt = logicalNow + 1200;
+    if (!isMuted && !birds.length && !nextBirdAt) nextBirdAt = logicalNow + 5200;
+    draw(logicalNow, dt, performance.now());
     frame = requestAnimationFrame(tick);
   }
 
