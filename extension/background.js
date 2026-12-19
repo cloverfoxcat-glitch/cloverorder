@@ -79,7 +79,7 @@ function supplierFallbackReason(detail) {
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''));
 }
 async function setMainWorldDialogInterception(tabId,active) {
-  await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[active],func(enabled)=>{
+  await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[active],func:(enabled)=>{
     const key='__cloverOrderDialogInterceptionV1';let bridge=window[key];
     if(!bridge){
       bridge={active:false,alert:window.alert.bind(window),confirm:window.confirm.bind(window)};
