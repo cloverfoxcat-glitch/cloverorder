@@ -496,3 +496,63 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .supplier-rule-form input:not([type=checkbox]),.supplier-rule-form select,.history-toolbar input,.history-toolbar select,.quick-order-fields input:not([type=checkbox]),.quick-order-fields select,.barcode-new-form input:not([type=checkbox]),.barcode-new-form select,.sync-settings input,.master-toolbar .search,.key-row input{min-height:44px;border-radius:var(--control-radius);padding-left:12px;padding-right:12px}
 .supplier-rule-form input:focus-visible,.supplier-rule-form select:focus-visible,.history-toolbar input:focus-visible,.history-toolbar select:focus-visible,.quick-order-fields input:focus-visible,.quick-order-fields select:focus-visible,.barcode-new-form input:focus-visible,.barcode-new-form select:focus-visible,.sync-settings input:focus-visible,.master-toolbar .search:focus-within,.key-row input:focus-visible{outline:3px solid #d8eade;border-color:#78a888}
 .supplier-rule-form>.button,.history-toolbar-actions .button,.supplier-match-actions .button{min-height:42px}
+
+/* Cart amounts and supplier states */
+.cart-stage,.cart-stage .count,.supplier-tab-label,.cart-order-quantity,.cart-quantity-stepper,.cart-order-estimate{font-variant-numeric:tabular-nums}
+.cart-estimate-summary strong,.vendor-estimate-amount,.supplier-tab-label .supplier-estimate,.vendor-supplier-option.active .supplier-estimate,.vendor-cart-summary-line .amount{color:#26382f}
+.cart-estimate-summary strong.is-zero,.supplier-tab-label .supplier-estimate.is-zero,.vendor-cart-summary-line .amount.is-zero{color:#a2aaa3}
+.supplier-tab-label{display:grid;grid-template-columns:1fr;grid-template-rows:auto auto auto;justify-items:center;gap:3px;white-space:normal;line-height:1.2}
+.supplier-tab-label .supplier-name{display:inline-flex;align-items:center;gap:6px}
+.supplier-tab-label .supplier-name:before{content:'';width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#58a174}
+.vendor-supplier-option.has-pending .supplier-name:before{background:#d99a3f}
+.vendor-supplier-option.is-empty .supplier-name:before{background:#c6cec7}
+.vendor-supplier-option.is-empty{opacity:.62;background:#f5f7f5;color:#78837a}
+.vendor-supplier-option.is-empty.active{border-color:#d3dbd4;background:#f0f3f0;color:#69766d;box-shadow:inset 0 -2px #bfcac1}
+.vendor-supplier-option.is-empty .supplier-estimate{color:#a2aaa3}
+.vendor-supplier-option.is-complete .supplier-name:before{background:#25865b}
+.vendor-supplier-option.has-pending .supplier-name:before{background:#dc9632}
+.supplier-progress{font-variant-numeric:tabular-nums}
+.vendor-cart-summary-line .amount,.cart-estimate-summary strong{font-variant-numeric:tabular-nums;color:#26382f}
+.vendor-cart-summary-line .amount.is-zero{color:#a2aaa3}
+.vendor-cart-summary-line.cart-view-toggle{transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s}
+.vendor-cart-summary-line.cart-view-toggle.active{border-color:#82ae90;background:#e7f2e9;color:#155e43;font-weight:800;box-shadow:inset 0 0 0 1px #a9cbb2}
+.vendor-cart-summary-line.cart-view-toggle.active .amount{color:#26382f}
+.vendor-cart-summary-line.cart-view-toggle.active .amount.is-zero{color:#a2aaa3}
+
+/* Compact product cards with inline price edit and quantity stepper */
+.cart-order-row{grid-template-columns:minmax(0,1fr) 76px 24px;grid-template-areas:"name name name" "supplier supplier supplier" ". quantity delete";gap:5px 6px}
+.cart-order-heading{align-items:flex-start;overflow:visible}
+.cart-order-heading strong{display:-webkit-box;flex:1 1 0;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-overflow:ellipsis;white-space:normal}
+.cart-order-pack{max-width:72px;line-height:1.25}
+.cart-order-price-editor{height:20px;gap:5px;font-size:9px}
+.cart-price-label{color:#849087}
+.cart-unit-price-display{max-width:100%;overflow:hidden;padding:0;border:0;background:transparent;color:#344d3d;font:inherit;font-size:10px;font-weight:700;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.cart-unit-price-display:hover:not(:disabled){color:#176849;text-decoration:underline}
+.cart-unit-price-display:disabled{color:#a2aaa3;cursor:not-allowed}
+.cart-unit-price-display:focus-visible{outline:2px solid #a9cfb5;outline-offset:2px;border-radius:3px}
+.cart-order-price-editor.is-editing{gap:4px}
+.cart-order-price-editor .cart-unit-price-input{height:24px;width:78px;padding:2px 5px;border-radius:6px;font-size:11px}
+.cart-unit-price-display.is-zero,.cart-order-estimate.is-zero{color:#a2aaa3}
+.cart-quantity-stepper{grid-area:quantity;display:grid;grid-template-columns:20px minmax(24px,1fr) 20px;align-items:center;width:100%;height:25px;overflow:hidden;border:1px solid #dce5dd;border-radius:7px;background:#fff}
+.cart-quantity-stepper button{display:grid;place-items:center;width:20px;height:23px;padding:0;border:0;background:#f1f6f1;color:#176849;font:inherit;font-size:14px;font-weight:700;line-height:1;cursor:pointer}
+.cart-quantity-stepper button:disabled{opacity:.4;cursor:not-allowed}
+.cart-quantity-stepper button:hover{background:#e2efe5}
+.cart-order-quantity{width:100%;min-width:0;height:23px;padding:1px;border:0;border-radius:0;background:transparent;text-align:center;font-size:10px;font-weight:700}
+.cart-order-quantity:focus{outline:2px solid #82ae90;outline-offset:-1px}
+.cart-order-row .delete-row{width:24px;height:24px;min-width:24px;min-height:24px;border-radius:7px;color:#9b4c40}
+.vendor-completed-empty{display:flex;min-height:88px;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:18px}
+.vendor-completed-empty strong{color:#294233;font-size:13px}
+.vendor-completed-empty .button{min-height:36px;padding:7px 12px;font-size:11px;text-decoration:none}
+
+/* Thin progress indicator for cart queue activity */
+.cart-progress{margin:0 0 10px;padding:2px 0 5px}
+.cart-progress[hidden]{display:none}
+.cart-progress-track{height:3px;overflow:hidden;border-radius:9px;background:#e4ebe5}
+.cart-progress-track span{display:block;width:0;height:100%;border-radius:inherit;background:#25865b;transition:width .2s ease}
+.cart-progress p{max-width:100%;overflow:hidden;margin:5px 0 0;color:#52675a;font-size:10px;line-height:1.3;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* Keep the top scan, add-item, and COM controls unchanged. */
+.tabs .button:focus-visible{outline:none}
+.tabs .button.primary,.tabs .button.primary:hover:not(:disabled){box-shadow:none}
+.tabs .button.secondary:hover:not(:disabled){background:#fff;border-color:var(--line);color:#59665e}
+.tabs .button:active:not(:disabled){transform:none}
