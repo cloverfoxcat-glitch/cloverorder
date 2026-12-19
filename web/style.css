@@ -443,3 +443,8 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .tabs .nav-desktop-barcode-entry #desktop-barcode-status{width:68px;padding:0 4px;justify-content:center}
 .tabs .date-tools{margin-left:0;flex:0 0 auto}
 @media(max-width:760px){.tabs .nav-top-actions .local-badge{display:inline;font-size:9px}.tabs .nav-top-actions{gap:5px}.tabs .nav-top-actions .icon-button{width:32px;height:32px}.tabs .nav-desktop-barcode-entry{margin-left:auto}}
+
+.master-tab #master-count{display:inline;padding:0;margin:0;border-radius:0;background:none;color:inherit;font:inherit}
+.vendor-cart-title{display:flex;align-items:center;gap:8px;min-width:0}
+.vendor-cart-title .vendor-estimate-summary{margin:0}
+@media(max-width:760px){.vendor-cart-title{flex-wrap:wrap;gap:2px 8px}.vendor-cart-title .vendor-estimate-summary{white-space:normal}}
