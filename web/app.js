@@ -936,6 +936,7 @@ function renderVendorCartGroups(orders) {
   const selected=groups.find(group=>group.supplier===selectedCartSupplier)||groups[0],supplier=selected.supplier,group=[...selected.orders];
   const selectedEstimate=summarizeOrderPrices(group);
   if(cartOrderSort==='name')group.sort((a,b)=>a.name.localeCompare(b.name,'ko',{sensitivity:'base'})||String(a.code||'').localeCompare(String(b.code||''),'ko')||String(a.pack||'').localeCompare(String(b.pack||''),'ko'));
+  else group.sort((a,b)=>(Date.parse(b.updatedAt||'')||0)-(Date.parse(a.updatedAt||'')||0));
   const pageSize=50,pageCount=Math.max(1,Math.ceil(group.length/pageSize));
   selectedCartPage=Math.min(selectedCartPage,pageCount-1);
   const visibleOrders=group.slice(selectedCartPage*pageSize,(selectedCartPage+1)*pageSize);
@@ -1279,6 +1280,7 @@ function revealScannedOrder(order) {
     selectedCartSupplier=supplier;
     const group=ordersForSupplier(supplier,readyCartOrders());
     if(cartOrderSort==='name')group.sort((a,b)=>a.name.localeCompare(b.name,'ko',{sensitivity:'base'})||String(a.code||'').localeCompare(String(b.code||''),'ko')||String(a.pack||'').localeCompare(String(b.pack||''),'ko'));
+    else group.sort((a,b)=>(Date.parse(b.updatedAt||'')||0)-(Date.parse(a.updatedAt||'')||0));
     const index=group.findIndex(item=>item.id===order.id);if(index>=0)selectedCartPage=Math.floor(index/50);
   }
   refreshOrders();
