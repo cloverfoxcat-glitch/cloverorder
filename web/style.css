@@ -501,7 +501,7 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .cart-stage,.cart-stage .count,.supplier-tab-label,.cart-order-quantity,.cart-quantity-stepper,.cart-order-estimate{font-variant-numeric:tabular-nums}
 .cart-estimate-summary strong,.vendor-estimate-amount,.supplier-tab-label .supplier-estimate,.vendor-supplier-option.active .supplier-estimate,.vendor-cart-summary-line .amount{color:#26382f}
 .cart-estimate-summary strong.is-zero,.supplier-tab-label .supplier-estimate.is-zero,.vendor-cart-summary-line .amount.is-zero{color:#a2aaa3}
-.supplier-tab-label{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;grid-template-areas:"name estimate" "name progress";align-items:center;justify-items:start;column-gap:8px;row-gap:2px;text-align:left;white-space:normal;line-height:1.2}
+.supplier-tab-label{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;grid-template-areas:"name estimate" "name progress";align-items:center;justify-items:start;column-gap:8px;row-gap:6px;text-align:left;white-space:normal;line-height:1.2}
 .supplier-tab-label .supplier-name{grid-area:name;display:inline-flex;align-items:center;justify-self:start;gap:6px}
 .supplier-tab-label .supplier-estimate{grid-area:estimate;justify-self:end}
 .supplier-tab-label .supplier-progress{grid-area:progress;justify-self:end}
