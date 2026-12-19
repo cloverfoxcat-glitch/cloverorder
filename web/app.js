@@ -941,7 +941,7 @@ function renderVendorCartGroups(orders) {
   if(!target)return;
   const groups=enabledSupplierPriority().map(supplier=>({supplier,orders:ordersForSupplier(supplier,orders)}));
   const overall=summarizeOrderPrices(orders),overallSummary=$('cart-estimate-total');
-  if(overallSummary)overallSummary.textContent=`전체 예상 합계 ${formatWon(overall.total)}${overall.unknown?` · 단가 미확인 ${overall.unknown}건`:''}`;
+  if(overallSummary)overallSummary.innerHTML=`<span>전체 예상 합계</span> <strong>₩${Number(overall.total||0).toLocaleString('ko-KR')}</strong>${overall.unknown?` <small>· 단가 미확인 ${overall.unknown}건</small>`:''}`;
   if(!ORDER_SUPPLIERS.includes(selectedCartSupplier))selectedCartSupplier=groups.find(group=>group.orders.length)?.supplier||ORDER_SUPPLIERS[0];
   const selected=groups.find(group=>group.supplier===selectedCartSupplier)||groups[0],supplier=selected.supplier,group=[...selected.orders];
   const selectedEstimate=summarizeOrderPrices(group);
@@ -1215,9 +1215,8 @@ function setDesktopBarcodeStatus(message) {
   const target=$('desktop-barcode-status'),entry=$('desktop-barcode-input')?.closest('.desktop-barcode-entry');if(!target||!entry)return;target.textContent=message;target.dataset.state=String(message).startsWith('✅')?'success':'error';entry.classList.add('has-scan-status');clearTimeout(state.desktopBarcodeStatusTimer);state.desktopBarcodeStatusTimer=setTimeout(()=>{target.textContent='';target.removeAttribute('data-state');entry.classList.remove('has-scan-status');},3200);
 }
 function setSerialStatus(message,stateName='disconnected') {
-  const status=$('serial-status'),button=$('serial-connect-button');if(!status||!button)return;
-  status.textContent=message;status.dataset.state=stateName;
-  const connected=stateName==='connected';button.textContent=connected?'COM 연결 해제':'COM 포트 연결';button.classList.toggle('primary',connected);button.classList.toggle('secondary',!connected);
+  const button=$('serial-connect-button');if(!button)return;
+  const connected=stateName==='connected';button.textContent=connected?'COM 연결 해제':'COM 포트 연결';button.title=message;button.setAttribute('aria-label',`${button.textContent}: ${message}`);button.dataset.state=stateName;button.classList.toggle('primary',connected);button.classList.toggle('secondary',!connected);
 }
 function consumeSerialBarcodeText(text) {
   for(const character of text){
