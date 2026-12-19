@@ -229,7 +229,7 @@ async function processJob(jobId) {
   if (!job) return;
   for (const group of job.groups) await processGroup(job.id, group.id);
   for (const order of job.compareOrders||[]) {
-    const priority=order.supplierPriority.length?order.supplierPriority:['신덕','티제이팜','백제약품','청원양행','지오팜'];
+    const priority=order.supplierPriority.length?order.supplierPriority:['신덕','지오팜','티제이팜','백제약품','청원양행'];
     const suppliers=['신덕','티제이팜','백제약품','청원양행','지오팜'].sort((a,b)=>priority.indexOf(a)-priority.indexOf(b));
     const quotes=[];
     for(const supplier of suppliers){

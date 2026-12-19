@@ -20,7 +20,8 @@ const SUPPLIER_PRIORITY_VERSION = '3';
 const SUPPLIER_SETTINGS_MIGRATED_KEY = 'cloverorder.supplier-settings.master-migrated.v2';
 const SUPPLIER_SETTINGS_PRODUCT_ID = '00000000-0000-4000-8000-00000000c10e';
 const SUPPLIER_SETTINGS_MARKER = 'cloverorder.supplier-settings.v1';
-const DEFAULT_SUPPLIER_PRIORITY = ['신덕','티제이팜','백제약품','청원양행','지오팜'];
+const DEFAULT_SUPPLIER_PRIORITY = ['신덕','지오팜','티제이팜','백제약품','청원양행'];
+const LEGACY_DEFAULT_SUPPLIER_PRIORITY = ['신덕','티제이팜','백제약품','청원양행','지오팜'];
 const EXCLUSIVE_SUPPLIER = '청원양행';
 const PENDING_IMAGE_METADATA_MARKER = 'cloverorder.pending-image.v1';
 const DEVICE_MODE_KEY = 'cloverorder.device.mode.v1';
@@ -118,9 +119,14 @@ function list(value) { return Array.isArray(value) ? value.map(String).map(x => 
 function loadSupplierRules() { try { const value=JSON.parse(localStorage.getItem(SUPPLIER_RULES_KEY)||'[]');return Array.isArray(value)?value.filter(rule=>rule?.keyword&&ORDER_SUPPLIERS.includes(rule.supplier)).map(rule=>({...rule,fixed:false})):[]; } catch { return []; } }
 function normalizeSupplierPriority(value) {
   const entries=Array.isArray(value)?value.map(item=>typeof item==='string'?item:item?.supplier):[];
-  const priority=[...new Set(entries.filter(supplier=>ORDER_SUPPLIERS.includes(supplier)))];
+  let priority=[...new Set(entries.filter(supplier=>ORDER_SUPPLIERS.includes(supplier)))];
+  if(priority.length===LEGACY_DEFAULT_SUPPLIER_PRIORITY.length&&priority.every((supplier,index)=>supplier===LEGACY_DEFAULT_SUPPLIER_PRIORITY[index]))priority=[...DEFAULT_SUPPLIER_PRIORITY];
   for(const supplier of DEFAULT_SUPPLIER_PRIORITY)if(!priority.includes(supplier))priority.push(supplier);
   return priority;
+}
+function hasLegacyDefaultSupplierPriority(value) {
+  const entries=Array.isArray(value)?value.map(item=>typeof item==='string'?item:item?.supplier):[];
+  return entries.length===LEGACY_DEFAULT_SUPPLIER_PRIORITY.length&&entries.every((supplier,index)=>supplier===LEGACY_DEFAULT_SUPPLIER_PRIORITY[index]);
 }
 function defaultSupplierPriority() { return [...DEFAULT_SUPPLIER_PRIORITY]; }
 function loadSupplierPriority() {
@@ -227,6 +233,7 @@ async function reconcileSupplierSettingsRow(row) {
     return;
   }
   const remote=decodeSupplierSettingsRow(row)||{};
+  const migrateRemotePriority=hasLegacyDefaultSupplierPriority(remote.supplierPriority);
   if(!migrated&&hasLocalSettings){
     const remoteTime=Date.parse(row.updated_at||'')||0,localWins=localTime>=remoteTime;
     state.supplierPriority=localWins?normalizeSupplierPriority(state.supplierPriority):normalizeSupplierPriority(remote.supplierPriority);
@@ -242,7 +249,7 @@ async function reconcileSupplierSettingsRow(row) {
     renderSupplierPriority();renderSupplierRules();renderAliasExamples();renderVendorCartGroups(readyCartOrders());await syncSupplierSettingsToSupabase();return;
   }
   const remoteTime=Date.parse(row.updated_at||'')||0;
-  if(!migrated||remoteTime>localTime){applySupplierSettingsPayload(remote,row.updated_at);setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');return;}
+  if(!migrated||remoteTime>localTime){applySupplierSettingsPayload(remote,row.updated_at);if(migrateRemotePriority){const updatedAt=new Date(Math.max(Date.now(),remoteTime+1)).toISOString();persistSupplierSettingsLocally(updatedAt);await syncSupplierSettingsToSupabase();}else setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');return;}
   if(localTime>remoteTime)await syncSupplierSettingsToSupabase();
   else setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');
 }
