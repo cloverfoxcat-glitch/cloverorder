@@ -62,6 +62,12 @@
 
   const rand = (min, max) => min + Math.random() * (max - min);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  function dateBadgeFromTarget(target) {
+    if (!(target instanceof Element)) return null;
+    const badge = target.closest('.date-pill#today');
+    if (!badge || !/^\d{4}\.\d{1,2}\.\d{1,2}(?:\s+[가-힣]{1,3})?$/.test((badge.textContent || '').trim())) return null;
+    return badge;
+  }
   const shuffle = list => {
     const result = list.slice();
     for (let i = result.length - 1; i > 0; i--) {
@@ -396,16 +402,31 @@
     returningAt = 0;
     bursts = [];
     mouseTraces = [];
-    if (!animals.length) nextAnimalAt = logicalNow;
-    if (!birds.length) nextBirdAt = logicalNow;
+    if (!animals.length) {
+      const count = Math.random() < .35 ? 2 : 1;
+      for (let i = 0; i < count; i++) addAnimal(logicalNow);
+      nextAnimalAt = logicalNow + rand(9000, 16500);
+    }
+    if (!birds.length) {
+      addBird(logicalNow);
+      nextBirdAt = logicalNow + rand(15000, 26000);
+    }
     startAnimationLoop();
   }
 
   function showFromDate(event) {
     const now = performance.now();
+    event.preventDefault();
     lastMouse = { x: event.clientX, y: event.clientY };
-    mouseGraceUntil = now + 1000;
+    mouseGraceUntil = now + 1500;
     revealAnimations();
+  }
+
+  function handleDateBadgeCapture(event) {
+    if (!dateBadgeFromTarget(event.target)) return;
+    if (event.type === 'mousedown') event.preventDefault();
+    if ('clientX' in event && 'clientY' in event) lastMouse = { x: event.clientX, y: event.clientY };
+    if (event.type === 'click') showFromDate(event);
   }
 
   function drawBird(bird, time) {
@@ -455,7 +476,7 @@
 
   function hideForMouse(event) {
     const now = performance.now();
-    if ((event.type === 'mousedown' || event.type === 'click') && event.target instanceof Element && event.target.closest('#today')) return;
+    if (['mousedown', 'pointerdown', 'click', 'mousemove'].includes(event.type) && dateBadgeFromTarget(event.target)) return;
     if (event.type === 'mousemove') {
       const x = event.clientX, y = event.clientY;
       if (now < mouseGraceUntil) { lastMouse = { x, y }; return; }
@@ -691,8 +712,13 @@
   }
 
   window.addEventListener('resize', () => { resize(); }, { passive: true });
+  document.addEventListener('click', handleDateBadgeCapture, true);
+  document.addEventListener('mousedown', handleDateBadgeCapture, true);
+  document.addEventListener('pointerdown', handleDateBadgeCapture, true);
+  document.addEventListener('mousemove', handleDateBadgeCapture, true);
   window.addEventListener('mousemove', hideForMouse, { passive: true });
   window.addEventListener('mousedown', hideForMouse, { passive: true });
+  window.addEventListener('pointerdown', hideForMouse, { passive: true });
   window.addEventListener('click', hideForMouse, { passive: true });
   window.addEventListener('wheel', hideForMouse, { passive: true });
   window.addEventListener('keydown', hideForMouse, { passive: true });
@@ -702,7 +728,6 @@
     else if (isMuted) { if (bursts.length || mouseTraces.length) startAnimationLoop(); scheduleReturn(); }
     else startAnimationLoop();
   });
-  document.getElementById('today')?.addEventListener('click', showFromDate);
   resize();
   animalQueue = freshQueue(ANIMALS, ''); birdQueue = freshQueue(BIRDS, '');
   startAnimationLoop();
