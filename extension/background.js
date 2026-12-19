@@ -93,6 +93,14 @@ function isUpharmSimpleOrderTab(tab) {
   try { return new URL(tab.url).pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder'); }
   catch { return false; }
 }
+function isTjpDomainTab(tab) {
+  try { const url=new URL(tab.url);return url.protocol==='https:'&&(url.hostname==='tjp.co.kr'||url.hostname.endsWith('.tjp.co.kr')); }
+  catch { return false; }
+}
+function isTjpOrderTab(tab) {
+  try { return isTjpDomainTab(tab)&&new URL(tab.url).pathname.toLocaleLowerCase('en').startsWith('/order/'); }
+  catch { return false; }
+}
 function isUpharmLoginTab(tab) {
   try { return /login|signin|memberlogin/i.test(new URL(tab.url).pathname); }
   catch { return false; }
@@ -169,6 +177,9 @@ async function getReusableUpharmTab() {
   if (simpleOrder) return simpleOrder;
   return tabs[0] || null;
 }
+async function getReusableTjpTab() {
+  return getReusableSupplierTab(isTjpDomainTab,isTjpOrderTab);
+}
 async function processGroup(jobId, groupId) {
   const state = await readState(); const job = state.jobs.find(x => x.id === jobId); const group = job?.groups.find(x => x.id === groupId);
   if (!group) return;
@@ -181,6 +192,7 @@ async function processGroup(jobId, groupId) {
   try {
     await mutateGroup(jobId, groupId, g => { g.status = 'searching'; g.message = '도매처 탭 여는 중'; });
     let tab = vendor.adapter === 'upharm-wos' ? await getReusableUpharmTab()
+      : vendor.adapter === 'tjp-darami' ? await getReusableTjpTab()
       : vendor.adapter === 'baikje' ? await getReusableBaekjeTab()
       : vendor.adapter === 'chungone' ? await getReusableSupplierTab(isChungoneDomainTab,isChungoneOrderTab)
       : vendor.adapter === 'geopharm' ? await getReusableSupplierTab(isGeopharmDomainTab,isGeopharmOrderTab)
@@ -188,6 +200,10 @@ async function processGroup(jobId, groupId) {
     if (tab) {
       tab = await chrome.tabs.update(tab.id, { active: true });
       if(vendor.adapter==='upharm-wos')tab=await enterUpharmSimpleOrder(tab.id);
+      else if(vendor.adapter==='tjp-darami'&&!isTjpOrderTab(tab)){
+        tab=await chrome.tabs.update(tab.id,{url:TJP_URL,active:true});
+        await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+      }
       else if(vendor.adapter==='baikje'&&!isBaekjeOrderTab(tab)){
         tab=await chrome.tabs.update(tab.id,{url:BAIKJE_URL,active:true});
         await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
