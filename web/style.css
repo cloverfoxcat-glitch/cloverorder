@@ -568,3 +568,8 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .supplier-metric.total{background:#eef1ee;color:#5a675e}
 .supplier-metric.pending{background:#fff2dd;color:#9b671e}
 .supplier-metric.complete{background:#e7f3e9;color:#176849}
+.supplier-tab-label{grid-template-columns:max-content minmax(0,1fr);column-gap:5px}
+.supplier-tab-label .supplier-name{white-space:nowrap}
+.supplier-tab-label .supplier-estimate{font-size:14px;font-weight:800}
+.vendor-supplier-option{min-height:76px;padding:8px}
+.supplier-progress>.supplier-metric{min-height:19px;padding:3px 4px;font-size:11px}
