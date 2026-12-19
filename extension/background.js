@@ -78,6 +78,7 @@ async function setGroupFailure(jobId, groupId, error) {
 }
 function supplierFallbackReason(detail) {
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
+    || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(String(detail||''))
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''));
 }
 async function setMainWorldDialogInterception(tabId,active) {
@@ -94,7 +95,7 @@ async function setMainWorldDialogInterception(tabId,active) {
 }
 async function reportItemToApp(job,order,supplier) {
   if(!job?.sourceTabId)return;
-  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:order.supplier||supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,priceComparison:order.priceComparison||null}});}catch{}
+  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:order.supplier||supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null}});}catch{}
 }
 async function setGroupLoginRequired(jobId, groupId, message) {
   const state=await readState();const job=state.jobs.find(x=>x.id===jobId);const group=job?.groups.find(x=>x.id===groupId);if(!group)return;
@@ -386,6 +387,7 @@ async function updateItemStatus(message, sender) {
   if (!item || !['searching', 'carted', 'failed', 'login_required', 'manual_review'].includes(message.status)) return;
   item.status = message.status; item.message = String(message.message || '').slice(0, 240);
   item.retryable = !!message.retryable;
+  if(Number.isFinite(Number(message.stockAvailable))&&message.stockAvailable!==null)item.stockAvailable=Math.max(0,Number(message.stockAvailable));
   item.matchCandidates=Array.isArray(message.candidates)?message.candidates.slice(0,12).map(candidate=>({vendorCode:String(candidate.vendorCode||''),vendorName:String(candidate.vendorName||'').slice(0,160),vendorPack:String(candidate.vendorPack||'').slice(0,80),insuranceCode:String(candidate.insuranceCode||''),stock:candidate.stock===null?null:Number(candidate.stock),price:candidate.price===null?null:Number(candidate.price)})).filter(candidate=>candidate.vendorName):[];
   group.status = group.orders.some(x => x.status === 'login_required') ? 'login_required'
     : group.orders.some(x => x.status === 'manual_review') ? 'manual_review'
