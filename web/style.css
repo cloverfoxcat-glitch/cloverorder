@@ -559,3 +559,10 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .tabs .button.secondary:hover:not(:disabled){background:#fff;border-color:var(--line);color:#59665e}
 .tabs .button:active:not(:disabled){transform:none}
 .supplier-tab-label .supplier-name{font-size:1.2em}
+.vendor-supplier-option{min-height:56px}
+.supplier-progress{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.supplier-progress>.supplier-metric{display:inline-flex;align-items:center;gap:2px;min-height:15px;padding:2px 4px;border-radius:5px;font-size:8px;font-weight:700;line-height:1.1}
+.supplier-metric small,.supplier-metric strong{color:inherit;font:inherit}
+.supplier-metric.total{background:#eef1ee;color:#5a675e}
+.supplier-metric.pending{background:#fff2dd;color:#9b671e}
+.supplier-metric.complete{background:#e7f3e9;color:#176849}
