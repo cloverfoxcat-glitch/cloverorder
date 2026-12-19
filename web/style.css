@@ -561,11 +561,9 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .supplier-tab-label .supplier-name{font-size:1.2em}
 .supplier-tab-label{font-size:12.5px}
 .vendor-supplier-option{min-height:66px}
-.supplier-progress{display:grid;grid-template-columns:auto auto;justify-content:end;align-items:center;gap:3px;white-space:nowrap}
+.supplier-progress{display:flex;align-items:center;justify-content:flex-end;gap:4px;white-space:nowrap}
 .supplier-progress>.supplier-metric{display:inline-flex;align-items:center;gap:2px;min-height:17px;padding:2px 4px;border-radius:5px;font-size:9.5px;font-weight:700;line-height:1.1}
-.supplier-progress>.supplier-metric.complete{grid-column:2;justify-self:end}
 .supplier-metric small,.supplier-metric strong{color:inherit;font:inherit}
-.supplier-metric.total{background:#eef1ee;color:#5a675e}
 .supplier-metric.pending{background:#fff2dd;color:#9b671e}
 .supplier-metric.complete{background:#e7f3e9;color:#176849}
 .supplier-tab-label{grid-template-columns:max-content minmax(0,1fr);column-gap:5px}
