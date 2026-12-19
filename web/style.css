@@ -239,6 +239,9 @@ input,select,textarea{font-size:16px}
 .work-grid{grid-template-columns:minmax(0,1fr)}
 .order-stage{margin:0 0 16px;padding:14px;background:#fff;border:1px solid var(--line);border-radius:14px}
 .review-stage{margin-bottom:10px;padding:7px 10px}
+.settings-review-stage{margin:0 0 14px}
+.review-tab-count{background:#fff0e5;color:#b4472c;font-weight:700}
+.review-tab-count[hidden]{display:none}
 .order-stage-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .review-stage .order-stage-heading{margin-bottom:0}
 .order-stage-heading h3{font-size:14px;margin:0 0 3px}

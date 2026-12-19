@@ -859,6 +859,7 @@ function renderOrders(force=false) {
   const visible=visibleOrders();
   const review=reviewOrders(visible);const ready=readyCartOrders(visible);
   $('review-count').textContent=review.length;
+  const reviewTabCount=$('review-tab-count');reviewTabCount.textContent=review.length;reviewTabCount.hidden=review.length===0;
   $('cart-order-count').textContent=ready.length;
   renderReviewOrders(review);
   renderVendorCartGroups(ready);
