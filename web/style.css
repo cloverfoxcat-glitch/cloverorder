@@ -449,6 +449,8 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .tabs .nav-desktop-barcode-entry.has-scan-status input{width:68px}
 .tabs .nav-desktop-barcode-entry #desktop-barcode-status{width:68px;padding:0 4px;justify-content:center}
 .tabs .date-tools{margin-left:0;flex:0 0 auto}
+.tabs .date-tools .serial-scanner-controls{flex:0 0 auto}
+.tabs .date-tools #serial-connect-button{min-height:36px;white-space:nowrap}
 @media(max-width:760px){.tabs .nav-top-actions .local-badge{display:inline;font-size:9px}.tabs .nav-top-actions{gap:5px}.tabs .nav-top-actions .icon-button{width:32px;height:32px}.tabs .nav-desktop-barcode-entry{margin-left:auto}}
 
 .master-tab #master-count{display:inline;padding:0;margin:0;border-radius:0;background:none;color:inherit;font:inherit}
