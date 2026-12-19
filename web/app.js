@@ -1205,9 +1205,9 @@ function setDesktopBarcodeStatus(message) {
   const target=$('desktop-barcode-status'),entry=$('desktop-barcode-input')?.closest('.desktop-barcode-entry');if(!target||!entry)return;target.textContent=message;target.dataset.state=String(message).startsWith('✅')?'success':'error';entry.classList.add('has-scan-status');clearTimeout(state.desktopBarcodeStatusTimer);state.desktopBarcodeStatusTimer=setTimeout(()=>{target.textContent='';target.removeAttribute('data-state');entry.classList.remove('has-scan-status');},3200);
 }
 function setSerialStatus(message,stateName='disconnected') {
-  const status=$('serial-status'),button=$('serial-connect-button'),baud=$('serial-baud-rate');if(!status||!button)return;
+  const status=$('serial-status'),button=$('serial-connect-button');if(!status||!button)return;
   status.textContent=message;status.dataset.state=stateName;
-  const connected=stateName==='connected';button.textContent=connected?'COM 연결 해제':'COM 포트 연결';button.classList.toggle('primary',connected);button.classList.toggle('secondary',!connected);baud.disabled=connected;
+  const connected=stateName==='connected';button.textContent=connected?'COM 연결 해제':'COM 포트 연결';button.classList.toggle('primary',connected);button.classList.toggle('secondary',!connected);
 }
 function consumeSerialBarcodeText(text) {
   for(const character of text){
@@ -1242,7 +1242,7 @@ function serialPortMatchesInfo(port,info) {
 async function openSerialBarcodePort(port,{automatic=false}={}) {
   if(state.serialPort===port)return true;if(state.serialPort||state.serialConnectionPending)return false;
   state.serialConnectionPending=true;
-  const baudRate=Number($('serial-baud-rate').value)||9600;
+  const savedBaudRate=Number(localStorage.getItem(SERIAL_BAUD_RATE_KEY)),baudRate=[9600,115200,57600,38400,19200].includes(savedBaudRate)?savedBaudRate:9600;
   try{
     await port.open({baudRate,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});state.serialPort=port;
     const info=port.getInfo?.()||{};localStorage.setItem(SERIAL_PORT_INFO_KEY,JSON.stringify({usbVendorId:info.usbVendorId??null,usbProductId:info.usbProductId??null}));localStorage.setItem(SERIAL_BAUD_RATE_KEY,String(baudRate));
@@ -1273,7 +1273,6 @@ async function connectSerialBarcode() {
 }
 function bindSerialBarcode() {
   $('serial-connect-button').onclick=connectSerialBarcode;
-  const baudSelect=$('serial-baud-rate'),savedBaud=Number(localStorage.getItem(SERIAL_BAUD_RATE_KEY));if([9600,115200,57600,38400,19200].includes(savedBaud))baudSelect.value=String(savedBaud);baudSelect.onchange=()=>localStorage.setItem(SERIAL_BAUD_RATE_KEY,baudSelect.value);
   if(!('serial' in navigator))setSerialStatus('Web Serial 미지원 · Chrome/Edge 최신 버전 필요','unsupported');
   if('serial' in navigator){state.serialDisconnectHandler=event=>{if(state.serialPort===event.target){state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';setSerialStatus('USB CDC 스캐너가 분리되었습니다.','error');return;}if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);};navigator.serial.addEventListener('disconnect',state.serialDisconnectHandler);navigator.serial.addEventListener('connect',event=>{if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);});void reconnectRememberedSerialBarcode();}
   window.addEventListener('pagehide',()=>{if(!state.serialPort)return;const port=state.serialPort;state.serialPort=null;void state.serialReader?.cancel().catch(()=>{});void port.close().catch(()=>{});});
