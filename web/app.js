@@ -30,6 +30,7 @@ const ORDER_TYPES = { unclassified: '미분류', auto: '자동(3초ERP)', manual
 const ORDER_SUPPLIERS = ['신덕','티제이팜','백제약품','청원양행','지오팜'];
 function loadSyncConfig() { try { return { url: DEFAULT_SUPABASE_URL, anonKey: '', roomKey: 'clover', ...JSON.parse(localStorage.getItem(SYNC_CONFIG_KEY) || '{}') }; } catch { return { url: DEFAULT_SUPABASE_URL, anonKey: '', roomKey: 'clover' }; } }
 function todayLocal() { const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const get=t=>parts.find(x=>x.type===t)?.value;return `${get('year')}-${get('month')}-${get('day')}`; }
+function displayTodayDate() { const dateParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'numeric',day:'numeric'}).formatToParts(new Date()),get=type=>Number(dateParts.find(part=>part.type===type)?.value);const weekday=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',weekday:'short'}).format(new Date());return `${get('year')}.${get('month')}.${get('day')} ${weekday}`; }
 function isTodayOrderDate(date) { return typeof date==='string'&&date===todayLocal(); }
 function loadCachedOrders(roomKey) { try { const rows=JSON.parse(localStorage.getItem(`${ORDER_CACHE_PREFIX}${roomKey}`)||'[]');return Array.isArray(rows)?rows.filter(o=>isTodayOrderDate(o.workDate)):[]; } catch { return []; } }
 function loadOrderTombstones(roomKey) { try { const ids=JSON.parse(localStorage.getItem(`${ORDER_TOMBSTONE_PREFIX}${roomKey}`)||'[]');return new Set(Array.isArray(ids)?ids.map(String):[]); } catch { return new Set(); } }
@@ -123,17 +124,35 @@ function normalizeBarcodePackVerified(value,mappings=state.barcodePacks) { const
 function loadBarcodePackVerified() { try{return normalizeBarcodePackVerified(JSON.parse(localStorage.getItem(BARCODE_PACK_VERIFIED_KEY)||'{}'),loadBarcodePacks());}catch{return{};} }
 function normalizeProductManufacturers(value) { const result={};for(const [key,manufacturer] of Object.entries(value&&typeof value==='object'?value:{})){const cleanKey=String(key||'').trim(),name=String(manufacturer||'').trim();if(cleanKey&&name)result[cleanKey]=name;}return result; }
 function loadProductManufacturers() { try{return normalizeProductManufacturers(JSON.parse(localStorage.getItem(PRODUCT_MANUFACTURERS_KEY)||'{}'));}catch{return{};} }
-function normalizeUnitPriceKey(code,pack) { const insuranceCode=String(code||'').trim(),unit=String(pack||'').toUpperCase().replace(/\s+/g,'');return insuranceCode&&unit?`${insuranceCode}|${unit}`:''; }
+function normalizeUnitPriceKey(code,pack) {
+  let insuranceCode=String(code||'').normalize('NFKC').replace(/\s+/g,'');
+  if(/^\d+$/.test(insuranceCode))insuranceCode=insuranceCode.replace(/^0+(?=\d)/,'');
+  const unit=String(pack||'').normalize('NFKC').trim().toUpperCase().replace(/\s+/g,'');
+  return insuranceCode&&unit?`${insuranceCode}|${unit}`:'';
+}
 function normalizeUnitPrices(value) {
+  let entries=value;
+  if(typeof entries==='string'){try{entries=JSON.parse(entries);}catch{return{};}}
   const result={};
-  for(const [raw,entry] of Object.entries(value&&typeof value==='object'?value:{})){
-    const [code,...packParts]=String(raw||'').split('|'),key=normalizeUnitPriceKey(code,packParts.join('|')),price=Number(entry?.price),date=String(entry?.date||''),source=String(entry?.source||'');
-    if(!key||!Number.isFinite(price)||price<0||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!(source==='수동'||ORDER_SUPPLIERS.includes(normalizeOrderSupplier(source))))continue;
-    result[key]={price,date,source:source==='수동'?'수동':normalizeOrderSupplier(source)};
+  for(const [raw,entry] of Object.entries(entries&&typeof entries==='object'&&!Array.isArray(entries)?entries:{})){
+    const [code,...packParts]=String(raw||'').split('|'),key=normalizeUnitPriceKey(code,packParts.join('|'));
+    const price=Number(entry?.price),date=String(entry?.date||'').trim(),rawSource=String(entry?.source||'').trim();
+    const source=rawSource==='수동'?'수동':normalizeOrderSupplier(rawSource);
+    if(!key||!Number.isFinite(price)||price<0||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)||!(source==='수동'||ORDER_SUPPLIERS.includes(source)))continue;
+    const previous=result[key];
+    if(previous&&(previous.date>date||(previous.date===date&&previous.source==='수동'&&source!=='수동')))continue;
+    result[key]={price,date,source};
   }
   return result;
 }
-function mergeUnitPrices(existing,incoming) { return {...normalizeUnitPrices(existing),...normalizeUnitPrices(incoming)}; }
+function mergeUnitPrices(existing,incoming) {
+  const merged=normalizeUnitPrices(existing);
+  for(const [key,entry] of Object.entries(normalizeUnitPrices(incoming))){
+    const previous=merged[key];
+    if(!previous||entry.date>previous.date||(entry.date===previous.date&&entry.source==='수동')||entry.date===previous.date&&previous.source!=='수동')merged[key]=entry;
+  }
+  return merged;
+}
 function loadUnitPrices() { try{return normalizeUnitPrices(JSON.parse(localStorage.getItem(UNIT_PRICES_KEY)||'{}'));}catch{return{};} }
 function unitPriceFor(code,pack) { const key=normalizeUnitPriceKey(code,pack);return key?state.unitPrices[key]||null:null; }
 function orderPrice(order) {
@@ -242,6 +261,9 @@ async function reconcileSupplierSettingsRow(row) {
   }
   const remoteTime=Date.parse(row.updated_at||'')||0;
   if(!migrated||remoteTime>localTime){applySupplierSettingsPayload(remote,row.updated_at);if(migrateRemotePriority){const updatedAt=new Date(Math.max(Date.now(),remoteTime+1)).toISOString();persistSupplierSettingsLocally(updatedAt);await syncSupplierSettingsToSupabase();}else setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');return;}
+  const mergedUnitPrices=mergeUnitPrices(remote.unitPrices,state.unitPrices);
+  const pricesChanged=JSON.stringify(mergedUnitPrices)!==JSON.stringify(state.unitPrices);
+  if(pricesChanged){state.unitPrices=mergedUnitPrices;const updatedAt=new Date(Math.max(Date.now(),remoteTime,localTime+1)).toISOString();persistSupplierSettingsLocally(updatedAt);renderVendorCartGroups(readyCartOrders());await syncSupplierSettingsToSupabase();return;}
   if(localTime>remoteTime)await syncSupplierSettingsToSupabase();
   else setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');
 }
@@ -1620,7 +1642,7 @@ function bind() {
   window.addEventListener('storage',event=>{if(event.key!==`${ORDER_TOMBSTONE_PREFIX}${state.syncConfig.roomKey}`||!event.newValue)return;try{const ids=JSON.parse(event.newValue);if(Array.isArray(ids))receiveOrderTombstones(ids.map(String));}catch{}});
   updateMetadataSyncHint();
   renderSupplierRules();renderSupplierPriority();
-  $('today').textContent=new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'}).format(new Date());
+  $('today').textContent=displayTodayDate();
   window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>25000){state.extensionConnected=false;updateBottomBar();}pingExtension();},10000);
   document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`${b.dataset.view}-view`));});
   applyDeviceMode();
