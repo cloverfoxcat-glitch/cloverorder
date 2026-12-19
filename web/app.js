@@ -952,7 +952,8 @@ function renderVendorCartGroups(orders) {
   target.querySelectorAll('[data-send-vendor]').forEach(button=>button.onclick=()=>sendCartOrders(ordersForSupplier(button.dataset.sendVendor).filter(order=>!order.cartedAt),button.dataset.sendVendor));
   target.querySelectorAll('[data-delete-vendor]').forEach(button=>button.onclick=()=>clearVendorOrders(button.dataset.deleteVendor));
   target.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>handleOrderAction(button.dataset.action,button.dataset.order));
-  target.querySelectorAll('[data-field="supplier"]').forEach(select=>select.onchange=()=>updateOrderField(select.dataset.order,'supplier',select.value));
+  target.querySelectorAll('.cart-edit-supplier [data-field="supplier"]').forEach(select=>select.onchange=()=>{selectedCartSupplier=normalizeOrderSupplier(select.value);selectedCartPage=0;updateOrderField(select.dataset.order,'supplier',select.value);});
+  target.querySelectorAll('.review-supplier [data-field="supplier"]').forEach(select=>select.onchange=()=>updateOrderField(select.dataset.order,'supplier',select.value));
   target.querySelectorAll('[data-field="quantity"]').forEach(input=>input.onchange=()=>updateOrderField(input.dataset.order,'quantity',input.value));
   target.querySelectorAll('[data-unit-price-order]').forEach(input=>input.onchange=()=>saveOrderUnitPrice(input.dataset.unitPriceOrder,input.value));
 }
