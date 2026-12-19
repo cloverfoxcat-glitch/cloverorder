@@ -797,7 +797,11 @@ function reviewOrders(orders=visibleOrders()) { return orders.filter(order=>!ord
 function ordersForSupplier(supplier,orders=readyCartOrders()) { return orders.filter(order=>normalizeOrderSupplier(order.supplier)===supplier); }
 function displayOrderDate(order) { return order.workDate&&order.workDate!==todayLocal()?`<span class="order-date-badge">${escapeHtml(order.workDate.slice(5).replace('-','/'))}</span>`:''; }
 function extensionFailureMarkup(order) {
-  if(order.extensionMessage&&!order.cartedAt)return `<em class="retry-error">${escapeHtml(order.extensionMessage)}</em>`;
+  if(order.extensionMessage&&!order.cartedAt){
+    const detail=String(order.extensionMessage),supplier=ORDER_SUPPLIERS.find(name=>detail.includes(name))||normalizeOrderSupplier(order.supplier),shortage=detail.match(/재고\s*부족\s*(\d+)\s*<\s*(\d+)/);
+    const reason=shortage?`${supplier} 재고 부족 ${shortage[1]}<${shortage[2]}`:/검색.{0,30}0\s*건|0\s*건.{0,30}검색/i.test(detail)?`${supplier} 검색 0건`:/규격\s*불일치/.test(detail)?`${supplier} 규격 불일치`:detail.length>84?`${detail.slice(0,81)}…`:detail;
+    return `<em class="retry-error">${escapeHtml(reason)}</em>`;
+  }
   if(order.status==='전 도매처 품절')return '<em class="retry-error">전 도매처 품절</em>';
   if(order.status==='거래처 확인 필요')return '<em class="retry-error">거래처 확인 필요</em>';
   return '';
