@@ -54,7 +54,7 @@
   ];
 
   let width = 0, height = 0, ratio = 1, frame = 0, lastTime = 0, logicalNow = 0, lastMouse = null;
-  let mutedUntil = 0, returningAt = 0, isMuted = false, mouseGraceUntil = 0, wakeTimer = 0, loopRunning = false;
+  let mutedUntil = 0, returningAt = 0, isMuted = false, mouseGraceUntil = 0, wakeTimer = 0, loopRunning = false, lastDateActivationAt = -Infinity;
   let animalQueue = [], birdQueue = [], nextAnimalAt = 0, nextBirdAt = 0;
   let lastAnimalType = '', lastBirdType = '';
   let bursts = [], bubblesOnStage = [], animals = [], birds = [], mouseTraces = [], droppedClovers = [];
@@ -404,11 +404,11 @@
     mouseTraces = [];
     if (!animals.length) {
       const count = Math.random() < .35 ? 2 : 1;
-      for (let i = 0; i < count; i++) addAnimal(logicalNow);
+      for (let i = 0; i < count; i++) addAnimal(logicalNow, true);
       nextAnimalAt = logicalNow + rand(9000, 16500);
     }
     if (!birds.length) {
-      addBird(logicalNow);
+      addBird(logicalNow, true);
       nextBirdAt = logicalNow + rand(15000, 26000);
     }
     startAnimationLoop();
@@ -416,7 +416,8 @@
 
   function showFromDate(event) {
     const now = performance.now();
-    event.preventDefault();
+    if (event.type === 'click') event.preventDefault();
+    lastDateActivationAt = now;
     lastMouse = { x: event.clientX, y: event.clientY };
     mouseGraceUntil = now + 1500;
     revealAnimations();
@@ -426,7 +427,11 @@
     if (!dateBadgeFromTarget(event.target)) return;
     if (event.type === 'mousedown') event.preventDefault();
     if ('clientX' in event && 'clientY' in event) lastMouse = { x: event.clientX, y: event.clientY };
-    if (event.type === 'click') showFromDate(event);
+    if (event.type === 'pointerdown') showFromDate(event);
+    if (event.type === 'click') {
+      event.preventDefault();
+      if (performance.now() - lastDateActivationAt > 500) showFromDate(event);
+    }
   }
 
   function drawBird(bird, time) {
@@ -506,24 +511,25 @@
     scheduleReturn();
   }
 
-  function addAnimal(now) {
+  function addAnimal(now, spawnVisible = false) {
     if (animals.length >= 2) return;
     const info = takeAnimal(), fromLeft = Math.random() < .5;
     const scale = rand(.78, 1.06);
     const minY = height * .67, maxY = Math.max(minY, height - 24);
     const y = rand(minY, maxY);
     const accessory = Math.random() < .07 ? ACCESSORIES[Math.floor(Math.random() * ACCESSORIES.length)] : '';
-    const animal = { info, x: fromLeft ? -72 : width + 72, y, scale, direction: fromLeft ? 1 : -1,
+    const animal = { info, x: spawnVisible ? rand(width * .12, width * .88) : fromLeft ? -72 : width + 72, y, scale, direction: fromLeft ? 1 : -1,
       speed: rand(.014, .026), phase: rand(0, TAU), born: now, action: '', accessory,
       actionAt: now + (info.kind === 'giraffe' ? rand(18000, 35000) : rand(4200, 9500)), fleeUntil: 0, eventAt: 0 };
     animals.push(animal);
     if (Math.random() < .52) sayForAnimal(animal, now, rand(1200, 3500));
   }
 
-  function addBird(now) {
+  function addBird(now, spawnVisible = false) {
     const info = takeBird(), fromLeft = Math.random() < .5;
-    const startY = rand(-20, height * .22), endY = rand(height * .56, height * .88);
-    birds.push({ info, x: fromLeft ? -50 : width + 50, y: startY, startX: fromLeft ? -50 : width + 50,
+    const startY = spawnVisible ? rand(8, Math.max(12, height * .22)) : rand(-20, height * .22), endY = rand(height * .56, height * .88);
+    const startX = spawnVisible ? rand(width * .12, width * .88) : fromLeft ? -50 : width + 50;
+    birds.push({ info, x: startX, y: startY, startX,
       endX: fromLeft ? width + 50 : -50, startY, endY, direction: fromLeft ? 1 : -1,
       duration: rand(16000, 26000), born: now, phase: rand(0, TAU), perched: false, perchUntil: 0, targetAnimal: null, pecked: false,
       hasClover: info.id === '까치' && Math.random() < .3, cloverDropped: false });
