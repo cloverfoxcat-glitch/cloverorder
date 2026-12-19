@@ -14,6 +14,9 @@
     if (message?.type === 'APP_ITEM_STATUS') {
       sendPageMessage({ type: 'CLOVERORDER_ITEM_STATUS', ...message.payload }, location.origin);
     }
+    if (message?.type === 'APP_MATCH_REVIEW_READY') {
+      sendPageMessage({ type: 'CLOVERORDER_MATCH_REVIEW_READY', ...message.payload }, location.origin);
+    }
   });
 
   window.addEventListener('message', async event => {

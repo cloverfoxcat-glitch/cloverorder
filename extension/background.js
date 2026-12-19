@@ -27,7 +27,8 @@ function safeOrder(order) {
   if (!name || !pack || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) return null;
   const aliases = Array.isArray(order.aliases) ? order.aliases.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
   const packs = Array.isArray(order.packs) ? order.packs.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
-  return { id: String(order.id||crypto.randomUUID()), code: String(order.code || '').trim(), name, aliases, pack, packs, quantity, supplier: String(order.supplier || '').trim(), fixedSupplier: !!order.fixedSupplier, attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).slice(0,5):[], lowestPriceCompare:!!order.lowestPriceCompare, status: 'waiting', message: '' };
+  const manualMapping=order.manualMapping&&typeof order.manualMapping==='object'?{vendorCode:String(order.manualMapping.vendorCode||''),vendorName:String(order.manualMapping.vendorName||''),vendorPack:String(order.manualMapping.vendorPack||'')}:null;
+  return { id: String(order.id||crypto.randomUUID()), code: String(order.code || '').trim(), name, aliases, pack, packs, quantity, supplier: String(order.supplier || '').trim(), fixedSupplier: !!order.fixedSupplier, attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).slice(0,5):[], manualMapping, lowestPriceCompare:!!order.lowestPriceCompare, status: 'waiting', message: '' };
 }
 function vendorFor(vendors, name) {
   const normalized = String(name || '').trim().toLocaleLowerCase('ko');
@@ -245,7 +246,7 @@ async function processGroup(jobId, groupId) {
     await mutateGroup(jobId, groupId, g => { g.tabId = tab.id; g.message = '상품 검색 시작'; });
     await setMainWorldDialogInterception(tab.id,true);
     let result;
-    try { result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, quoteOnly:!!group.quoteOnly, selectors: vendor.selectors || {} }); }
+  try { result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, quoteOnly:!!group.quoteOnly, selectors: vendor.selectors || {} }); }
     finally { await setMainWorldDialogInterception(tab.id,false).catch(()=>{}); }
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
     if(group.quoteOnly)return result.quotes||[];
@@ -273,6 +274,9 @@ async function processJob(jobId) {
     const winner=quotes[0];order.supplier=winner.supplier;order.priceComparison={winner:winner.supplier,price:winner.price,offers:quotes.map(quote=>({supplier:quote.supplier,price:quote.price})),summary:quotes.filter(quote=>quote.supplier!==winner.supplier).map(quote=>`${quote.supplier} ${Number(quote.price).toLocaleString('ko-KR')}원`).join(' · ')};
     const group={id:crypto.randomUUID(),supplier:winner.supplier,vendorKey:winner.supplier,orders:[order],status:'waiting',message:'최저가 거래처에 담는 중'};job.groups.push(group);await writeState(state);await processGroup(job.id,group.id);
   }
+  const latest=await readState(),finished=latest.jobs.find(item=>item.id===jobId);
+  const reviews=(finished?.groups||[]).flatMap(group=>(group.orders||[]).filter(order=>order.status==='manual_review'&&Array.isArray(order.matchCandidates)&&order.matchCandidates.length).map(order=>({jobId,groupId:group.id,supplier:group.supplier,order:{id:order.id,name:order.name,code:order.code,pack:order.pack,quantity:order.quantity},reason:order.message,candidates:order.matchCandidates})));
+  if(reviews.length&&finished?.sourceTabId)try{await chrome.tabs.sendMessage(finished.sourceTabId,{type:'APP_MATCH_REVIEW_READY',payload:{jobId,items:reviews}});}catch{}
 }
 
 async function queueOrders(orders, sourceTabId) {
@@ -307,6 +311,7 @@ async function updateItemStatus(message, sender) {
   if (!item || !['searching', 'carted', 'failed', 'login_required', 'manual_review'].includes(message.status)) return;
   item.status = message.status; item.message = String(message.message || '').slice(0, 240);
   item.retryable = !!message.retryable;
+  item.matchCandidates=Array.isArray(message.candidates)?message.candidates.slice(0,12).map(candidate=>({vendorCode:String(candidate.vendorCode||''),vendorName:String(candidate.vendorName||'').slice(0,160),vendorPack:String(candidate.vendorPack||'').slice(0,80),insuranceCode:String(candidate.insuranceCode||''),stock:candidate.stock===null?null:Number(candidate.stock),price:candidate.price===null?null:Number(candidate.price)})).filter(candidate=>candidate.vendorName):[];
   group.status = group.orders.some(x => x.status === 'login_required') ? 'login_required'
     : group.orders.some(x => x.status === 'manual_review') ? 'manual_review'
       : group.orders.some(x => x.status === 'failed') ? 'failed'
