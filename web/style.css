@@ -558,3 +558,4 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .tabs .button.primary,.tabs .button.primary:hover:not(:disabled){box-shadow:none}
 .tabs .button.secondary:hover:not(:disabled){background:#fff;border-color:var(--line);color:#59665e}
 .tabs .button:active:not(:disabled){transform:none}
+.supplier-tab-label .supplier-name{font-size:1.2em}
