@@ -54,7 +54,7 @@
   ];
 
   let width = 0, height = 0, ratio = 1, frame = 0, lastTime = 0, logicalNow = 0, lastMouse = null;
-  let mutedUntil = 0, returningAt = 0, isMuted = false;
+  let mutedUntil = 0, returningAt = 0, isMuted = false, mouseGraceUntil = 0, wakeTimer = 0, loopRunning = false;
   let animalQueue = [], birdQueue = [], nextAnimalAt = 0, nextBirdAt = 0;
   let lastAnimalType = '', lastBirdType = '';
   let bursts = [], bubblesOnStage = [], animals = [], birds = [], mouseTraces = [], droppedClovers = [];
@@ -357,6 +357,57 @@
     ctx.strokeStyle = '#668d5e'; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(1.8, 5); ctx.stroke(); ctx.restore();
   }
 
+  function clearWakeTimer() {
+    if (wakeTimer) window.clearTimeout(wakeTimer);
+    wakeTimer = 0;
+  }
+
+  function scheduleReturn() {
+    clearWakeTimer();
+    if (!isMuted) return;
+    const delay = Math.max(0, returningAt - performance.now());
+    wakeTimer = window.setTimeout(() => {
+      wakeTimer = 0;
+      if (!isMuted) return;
+      if (document.hidden) return;
+      if (performance.now() >= returningAt) revealAnimations();
+      else scheduleReturn();
+    }, delay);
+  }
+
+  function startAnimationLoop() {
+    if (loopRunning || document.hidden) return;
+    loopRunning = true;
+    lastTime = 0;
+    frame = requestAnimationFrame(tick);
+  }
+
+  function stopAnimationLoop() {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    loopRunning = false;
+    lastTime = 0;
+  }
+
+  function revealAnimations() {
+    clearWakeTimer();
+    isMuted = false;
+    mutedUntil = 0;
+    returningAt = 0;
+    bursts = [];
+    mouseTraces = [];
+    if (!animals.length) nextAnimalAt = logicalNow;
+    if (!birds.length) nextBirdAt = logicalNow;
+    startAnimationLoop();
+  }
+
+  function showFromDate(event) {
+    const now = performance.now();
+    lastMouse = { x: event.clientX, y: event.clientY };
+    mouseGraceUntil = now + 1000;
+    revealAnimations();
+  }
+
   function drawBird(bird, time) {
     const info = bird.info;
     ctx.save(); ctx.translate(bird.x, bird.y);
@@ -404,8 +455,10 @@
 
   function hideForMouse(event) {
     const now = performance.now();
+    if ((event.type === 'mousedown' || event.type === 'click') && event.target instanceof Element && event.target.closest('#today')) return;
     if (event.type === 'mousemove') {
       const x = event.clientX, y = event.clientY;
+      if (now < mouseGraceUntil) { lastMouse = { x, y }; return; }
       if (lastMouse && Math.hypot(x - lastMouse.x, y - lastMouse.y) < 3) return;
       lastMouse = { x, y };
     } else if (event.type === 'click' || event.type === 'wheel') {
@@ -427,6 +480,9 @@
     }
     returningAt = Math.max(now + 360, mutedUntil);
     animals = []; birds = []; bubblesOnStage = []; droppedClovers = [];
+    if (document.hidden) stopAnimationLoop();
+    else startAnimationLoop();
+    scheduleReturn();
   }
 
   function addAnimal(now) {
@@ -598,10 +654,9 @@
     ctx.restore();
   }
 
-  function draw(now, dt, wallNow) {
+  function draw(now, dt) {
     ctx.clearRect(0, 0, width, height);
     if (isMuted) {
-      if (wallNow >= returningAt) { isMuted = false; bursts = []; mouseTraces = []; nextAnimalAt = now + 700; nextBirdAt = now + 2500; return; }
       bursts = bursts.filter(b => now - b.start < b.life);
       bursts.forEach(b => drawBurst(b, now));
       drawMouseTraces(now);
@@ -620,22 +675,35 @@
   }
 
   function tick(time) {
-    if (document.hidden) { lastTime = 0; frame = requestAnimationFrame(tick); return; }
+    if (!loopRunning) return;
+    if (document.hidden) { stopAnimationLoop(); return; }
     const stamp = time || performance.now();
     const dt = lastTime ? Math.min(40, stamp - lastTime) : 16;
     lastTime = stamp; logicalNow += dt;
     if (!isMuted && !animals.length && !nextAnimalAt) nextAnimalAt = logicalNow + 1200;
     if (!isMuted && !birds.length && !nextBirdAt) nextBirdAt = logicalNow + 5200;
-    draw(logicalNow, dt, performance.now());
-    frame = requestAnimationFrame(tick);
+    draw(logicalNow, dt);
+    if (isMuted) {
+      if (performance.now() >= returningAt) { revealAnimations(); frame = requestAnimationFrame(tick); }
+      else if (bursts.length || mouseTraces.length) frame = requestAnimationFrame(tick);
+      else { stopAnimationLoop(); scheduleReturn(); }
+    } else frame = requestAnimationFrame(tick);
   }
 
   window.addEventListener('resize', () => { resize(); }, { passive: true });
   window.addEventListener('mousemove', hideForMouse, { passive: true });
+  window.addEventListener('mousedown', hideForMouse, { passive: true });
   window.addEventListener('click', hideForMouse, { passive: true });
   window.addEventListener('wheel', hideForMouse, { passive: true });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) lastTime = 0; });
+  window.addEventListener('keydown', hideForMouse, { passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { stopAnimationLoop(); return; }
+    if (isMuted && performance.now() >= returningAt) revealAnimations();
+    else if (isMuted) { if (bursts.length || mouseTraces.length) startAnimationLoop(); scheduleReturn(); }
+    else startAnimationLoop();
+  });
+  document.getElementById('today')?.addEventListener('click', showFromDate);
   resize();
   animalQueue = freshQueue(ANIMALS, ''); birdQueue = freshQueue(BIRDS, '');
-  frame = requestAnimationFrame(tick);
+  startAnimationLoop();
 })();
