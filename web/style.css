@@ -448,3 +448,5 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .vendor-cart-title{display:flex;align-items:center;gap:8px;min-width:0}
 .vendor-cart-title .vendor-estimate-summary{margin:0}
 @media(max-width:760px){.vendor-cart-title{flex-wrap:wrap;gap:2px 8px}.vendor-cart-title .vendor-estimate-summary{white-space:normal}}
+.tabs .nav-desktop-barcode-entry input{font-family:inherit;font-size:12px;font-weight:600;line-height:1.2;color:#fff}
+.tabs .nav-desktop-barcode-entry input::placeholder{font-family:inherit;font-size:12px;font-weight:600;line-height:1.2;color:#fff;opacity:1}
