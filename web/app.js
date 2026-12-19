@@ -1643,7 +1643,7 @@ function handleMasterSearchInput(event) {
 
 function supplierFallbackReason(detail) {
   const message=String(detail||'');
-  return /(?:재고\s*(?:가\s*)?0(?:\D|$)|품절|out\s+of\s+stock|sold\s+out)/i.test(message)
+  return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(message)
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(message);
 }
 function extensionMessage(event) {

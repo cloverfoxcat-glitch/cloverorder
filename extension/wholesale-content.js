@@ -2,7 +2,18 @@
   if (globalThis.__cloverOrderWholesaleListener) return;
   globalThis.__cloverOrderWholesaleListener = true;
 
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let activeDialogCapture=null;
+  class PageDialogInterrupt extends Error { constructor(message){super(`도매상 팝업 알림: ${message}`);this.name='PageDialogInterrupt';} }
+  const sleep = ms => new Promise((resolve,reject)=>{
+    const timer=setTimeout(resolve,ms),capture=activeDialogCapture;
+    if(capture)capture.signal.then(message=>{if(activeDialogCapture!==capture)return;clearTimeout(timer);reject(new PageDialogInterrupt(message));});
+  });
+  window.addEventListener('message',event=>{
+    if(event.source!==window||event.origin!==location.origin)return;
+    const data=event.data;if(!data||data.source!=='cloverorder-dialog-bridge'||data.type!=='dialog'||!activeDialogCapture)return;
+    const message=String(data.message||'').trim();if(!message)return;
+    activeDialogCapture.messages.push(message);activeDialogCapture.resolve(message);
+  });
   const normalize = value => String(value || '').toLocaleLowerCase('ko').replace(/[\s\-_,./()[\]]/g, '');
   const normalizeInsuranceCode = value => String(value||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,'');
   function query(selector, root = document) {
@@ -85,11 +96,22 @@
   }
   async function report(message, order, status, text) {
     if(message.quoteOnly)return;
+    if(status==='searching'){
+      let resolve;const signal=new Promise(done=>{resolve=done;});
+      activeDialogCapture={orderId:order.id,messages:[],signal,resolve};
+    }else if(activeDialogCapture?.orderId===order.id){
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(activeDialogCapture.messages.length){
+        const dialog=activeDialogCapture.messages.join(' · '),unavailable=supplierFallbackReason(dialog);
+        status=unavailable?'failed':'manual_review';text=`도매상 알림: ${dialog}`;
+      }
+      activeDialogCapture=null;
+    }
     const detail=String(text||'');const retryable=status==='failed'&&supplierFallbackReason(detail);
     await chrome.runtime.sendMessage({ type: 'ITEM_STATUS', jobId: message.jobId, groupId: message.groupId, itemId: order.id, status, message: text, retryable });
   }
   function supplierFallbackReason(detail) {
-    return /(?:재고\s*(?:가\s*)?0(?:\D|$)|품절|out\s+of\s+stock|sold\s+out)/i.test(detail)
+    return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(detail)
       || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(detail);
   }
   async function runQueue(message) {

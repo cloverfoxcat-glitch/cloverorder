@@ -75,8 +75,20 @@ async function setGroupFailure(jobId, groupId, error) {
   if(!group.quoteOnly)for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
 }
 function supplierFallbackReason(detail) {
-  return /(?:재고\s*(?:가\s*)?0(?:\D|$)|품절|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
+  return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''));
+}
+async function setMainWorldDialogInterception(tabId,active) {
+  await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[active],func(enabled)=>{
+    const key='__cloverOrderDialogInterceptionV1';let bridge=window[key];
+    if(!bridge){
+      bridge={active:false,alert:window.alert.bind(window),confirm:window.confirm.bind(window)};
+      Object.defineProperty(window,key,{value:bridge,configurable:false});
+      window.alert=function(message){if(!bridge.active)return bridge.alert(message);window.postMessage({source:'cloverorder-dialog-bridge',type:'dialog',kind:'alert',message:String(message??'')},location.origin);};
+      window.confirm=function(message){if(!bridge.active)return bridge.confirm(message);window.postMessage({source:'cloverorder-dialog-bridge',type:'dialog',kind:'confirm',message:String(message??'')},location.origin);return false;};
+    }
+    bridge.active=!!enabled;
+  }});
 }
 async function reportItemToApp(job,order,supplier) {
   if(!job?.sourceTabId)return;
@@ -231,7 +243,10 @@ async function processGroup(jobId, groupId) {
     await waitForTab(tab.id);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['wholesale-content.js'] });
     await mutateGroup(jobId, groupId, g => { g.tabId = tab.id; g.message = '상품 검색 시작'; });
-    const result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, quoteOnly:!!group.quoteOnly, selectors: vendor.selectors || {} });
+    await setMainWorldDialogInterception(tab.id,true);
+    let result;
+    try { result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, quoteOnly:!!group.quoteOnly, selectors: vendor.selectors || {} }); }
+    finally { await setMainWorldDialogInterception(tab.id,false).catch(()=>{}); }
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
     if(group.quoteOnly)return result.quotes||[];
   } catch (error) {
