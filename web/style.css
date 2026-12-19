@@ -432,3 +432,14 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .compare-badge,.price-compare-summary{display:inline-flex;margin-left:5px;padding:2px 5px;border-radius:7px;font-style:normal;font-size:9px;vertical-align:middle}.compare-badge{background:#e7f0ff;color:#285d9b}.price-compare-summary{background:#eaf6ef;color:#176849;font-weight:700}
 #product-form>label.inline-check{display:flex!important;align-items:center;justify-content:flex-start;gap:8px!important;width:100%;margin:12px 0;white-space:nowrap;line-height:1.3}
 #product-form>label.inline-check input[type="checkbox"]{display:inline-block!important;flex:0 0 16px;width:16px!important;min-width:16px;height:16px;min-height:16px!important;margin:0;padding:0;accent-color:#176849}
+
+/* Keep sync status and settings beside the date in the main navigation. */
+.tabs .nav-top-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin-left:0}
+.tabs .nav-top-actions .icon-button{width:34px;height:34px}
+.tabs .nav-top-actions .local-badge{white-space:nowrap}
+.tabs .nav-desktop-barcode-entry{margin-left:auto;flex:0 0 auto}
+.tabs .nav-desktop-barcode-entry input{width:68px;text-align:center}
+.tabs .nav-desktop-barcode-entry.has-scan-status input{width:68px}
+.tabs .nav-desktop-barcode-entry #desktop-barcode-status{width:68px;padding:0 4px;justify-content:center}
+.tabs .date-tools{margin-left:0;flex:0 0 auto}
+@media(max-width:760px){.tabs .nav-top-actions .local-badge{display:inline;font-size:9px}.tabs .nav-top-actions{gap:5px}.tabs .nav-top-actions .icon-button{width:32px;height:32px}.tabs .nav-desktop-barcode-entry{margin-left:auto}}

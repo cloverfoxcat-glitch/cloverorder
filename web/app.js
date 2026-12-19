@@ -154,9 +154,22 @@ function mergeUnitPrices(existing,incoming) {
   return merged;
 }
 function loadUnitPrices() { try{return normalizeUnitPrices(JSON.parse(localStorage.getItem(UNIT_PRICES_KEY)||'{}'));}catch{return{};} }
-function unitPriceFor(code,pack) { const key=normalizeUnitPriceKey(code,pack);return key?state.unitPrices[key]||null:null; }
+function unitPricePackPrefix(pack) {
+  const normalized=String(pack||'').normalize('NFKC').replace(/[㎖]/g,'ML').replace(/[㎕]/g,'UL').replace(/[㎎]/g,'MG').replace(/[㎍]/g,'MCG').replace(/[㎏]/g,'KG').toUpperCase().replace(/\s+/g,'');
+  const match=normalized.match(/^(\d+(?:\.\d+)?)(MCG|MG|KG|ML|UL|L|IU|UNIT|PEN|PENS|TAB|CAP|VIAL|AMP|BT|EA|G|T|C|P)/);
+  return match?`${match[1]}${match[2]}`:'';
+}
+function unitPriceFor(code,pack,supplier='') {
+  const exactKey=normalizeUnitPriceKey(code,pack);if(exactKey&&state.unitPrices[exactKey])return state.unitPrices[exactKey];
+  const prefix=unitPricePackPrefix(pack);if(!prefix)return null;
+  const codeKey=normalizeUnitPriceKey(code,'x').split('|')[0];if(!codeKey)return null;
+  const candidates=Object.entries(state.unitPrices).filter(([key])=>{const [storedCode,...storedPackParts]=key.split('|');return normalizeUnitPriceKey(storedCode,'x').split('|')[0]===codeKey&&unitPricePackPrefix(storedPackParts.join('|'))===prefix;});
+  const preferredSupplier=normalizeOrderSupplier(supplier);
+  candidates.sort((a,b)=>{const sourceRank=entry=>entry.source===preferredSupplier?0:entry.source==='수동'?1:2;return sourceRank(a[1])-sourceRank(b[1])||b[1].date.localeCompare(a[1].date);});
+  return candidates[0]?.[1]||null;
+}
 function orderPrice(order) {
-  const record=unitPriceFor(order.code,order.pack),supplier=normalizeOrderSupplier(order.supplier);
+  const supplier=normalizeOrderSupplier(order.supplier),record=unitPriceFor(order.code,order.pack,supplier);
   return record&&(record.source==='수동'||record.source===supplier)?record:null;
 }
 function formatWon(value) { return `${Number(value||0).toLocaleString('ko-KR')}원`; }
@@ -919,7 +932,7 @@ function renderVendorCartGroups(orders) {
   selectedCartPage=Math.min(selectedCartPage,pageCount-1);
   const visibleOrders=group.slice(selectedCartPage*pageSize,(selectedCartPage+1)*pageSize);
   const rows=group.length?visibleOrders.map(order=>{
-    const storedPrice=unitPriceFor(order.code,order.pack),price=orderPrice(order),quantity=Number(order.quantity)||0;
+    const storedPrice=unitPriceFor(order.code,order.pack,order.supplier),price=orderPrice(order),quantity=Number(order.quantity)||0;
     const estimate=price?`${formatWon(price.price)} × ${quantity} = ${formatWon(price.price*quantity)}`:`단가 미확인${storedPrice?` · ${escapeHtml(storedPrice.source)} 단가 저장됨`:''}`;
     const priceEditor=`<div class="cart-order-price-editor"><label for="unit-price-${escapeHtml(order.id)}">단가</label><input id="unit-price-${escapeHtml(order.id)}" class="cart-unit-price-input" data-unit-price-order="${escapeHtml(order.id)}" type="number" min="0" step="1" inputmode="numeric" aria-label="${escapeHtml(order.name)} 단가 입력" value="${storedPrice?escapeHtml(storedPrice.price):''}" placeholder="입력" ${normalizeUnitPriceKey(order.code,order.pack)?'':'disabled'} /><span>원</span></div>`;
     return `<article class="cart-order-row${state.scannedOrderHighlightId===order.id?' barcode-scan-highlight':''}" data-order="${escapeHtml(order.id)}"><div class="cart-order-name"><strong>${escapeHtml(order.name)}${order.duplicateWarning?'<em class="duplicate-badge">오늘 이미 담김</em>':''}${order.cartedAt?'<em class="carted-badge">장바구니 담기 완료</em>':''}</strong><small>${escapeHtml(order.code||'보험 Code 미등록')}${order.lowestPriceCompare?'<em class="compare-badge">최저가 자동 비교</em>':''}${order.priceComparison?`<em class="price-compare-summary">최저가 ${escapeHtml(order.priceComparison.winner)} ${Number(order.priceComparison.price).toLocaleString('ko-KR')}원 · ${escapeHtml(order.priceComparison.summary||'')}</em>`:''}${displayOrderDate(order)}${extensionFailureMarkup(order)}</small><small class="cart-order-estimate">${estimate}</small>${priceEditor}</div><div class="cart-edit-supplier"><select class="review-control" data-field="supplier" data-order="${escapeHtml(order.id)}" aria-label="도매처 변경">${ORDER_SUPPLIERS.map(name=>`<option value="${name}" ${name===normalizeOrderSupplier(order.supplier)?'selected':''}>${name}</option>`).join('')}</select></div><span class="cart-order-pack">${escapeHtml(order.pack)}</span><input class="cart-order-quantity" type="number" min="1" max="999" step="1" data-field="quantity" data-order="${escapeHtml(order.id)}" aria-label="${escapeHtml(order.name)} 수량" value="${escapeHtml(order.quantity)}" /><button class="delete-row" data-action="delete" data-order="${escapeHtml(order.id)}" aria-label="주문 항목 삭제">×</button></article>`;
