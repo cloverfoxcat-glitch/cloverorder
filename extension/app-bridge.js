@@ -41,7 +41,7 @@
     if (message.type !== 'CLOVERORDER_APPROVED_MANUAL_ORDERS' || !nonces.has(message.nonce)) return;
     const orders = Array.isArray(message.orders) ? message.orders : [];
     if (!orders.length || orders.length > 250) {
-      sendPageMessage({ type: 'CLOVERORDER_QUEUE_RECEIVED', ok: false, error: '주문 항목 수를 확인해주세요.' }, event.origin);
+      sendPageMessage({ type: 'CLOVERORDER_QUEUE_RECEIVED', ok: false, error: '주문 항목 수를 확인해주세요.', orderIds: orders.map(order=>String(order?.id||'')) }, event.origin);
       return;
     }
     try {
@@ -50,10 +50,13 @@
         type: 'CLOVERORDER_QUEUE_RECEIVED',
         ok: !!response?.ok,
         count: response?.count || 0,
-        error: response?.error || ''
+        error: response?.error || '',
+        loginRequired: response?.loginRequired || [],
+        issues: response?.issues || [],
+        orderIds: response?.orderIds || []
       }, event.origin);
     } catch (error) {
-      sendPageMessage({ type: 'CLOVERORDER_QUEUE_RECEIVED', ok: false, error: error.message || '확장프로그램 통신 실패' }, event.origin);
+      sendPageMessage({ type: 'CLOVERORDER_QUEUE_RECEIVED', ok: false, error: error.message || '확장프로그램 통신 실패', orderIds: orders.map(order=>String(order?.id||'')) }, event.origin);
     }
   });
 })();

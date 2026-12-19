@@ -6,6 +6,7 @@ const TJP_URL = 'https://www.tjp.co.kr/Order/';
 const BAIKJE_URL = 'https://ibjp.co.kr/dist/comOrd';
 const CHUNGONE_URL = 'https://p.chungone.co.kr/order/order_list.asp';
 const GEOPHARM_URL = 'https://orderpharm.geo-pharm.com/pharmorder/order.php';
+const LOGIN_PREFLIGHT_ORDER = ['신덕','지오팜','티제이팜','백제약품','청원양행'];
 let jobQueue = Promise.resolve();
 
 async function readState() {
@@ -190,6 +191,78 @@ async function getReusableUpharmTab() {
   if (simpleOrder) return simpleOrder;
   return tabs[0] || null;
 }
+function isLoginUrl(value) {
+  try { const url=new URL(value);return /(?:login|logon|signin|sign-in|memberlogin|auth)/i.test(`${url.pathname} ${url.search}`); }
+  catch { return false; }
+}
+function supplierTabKey(vendor) { return String(vendor.adapter||vendor.name||vendor.url); }
+async function findReusableVendorTab(vendor,state) {
+  const key=supplierTabKey(vendor),savedId=Number(state.supplierTabIds?.[key]);
+  if(savedId){try{const saved=await chrome.tabs.get(savedId);if(isLoginUrl(saved.url)||new URL(saved.url).origin===new URL(vendor.url).origin)return saved;}catch{}}
+  if(vendor.adapter==='upharm-wos')return getReusableUpharmTab();
+  if(vendor.adapter==='tjp-darami')return getReusableTjpTab();
+  if(vendor.adapter==='baikje')return getReusableBaekjeTab();
+  if(vendor.adapter==='chungone')return getReusableSupplierTab(isChungoneDomainTab,isChungoneOrderTab);
+  if(vendor.adapter==='geopharm')return getReusableSupplierTab(isGeopharmDomainTab,isGeopharmOrderTab);
+  const origin=new URL(vendor.url).origin,tabs=await chrome.tabs.query({});
+  return tabs.find(tab=>{try{return isLoginUrl(tab.url)||new URL(tab.url).origin===origin;}catch{return false;}})||null;
+}
+function tabIsVendorOrderPage(tab,vendor) {
+  if(vendor.adapter==='upharm-wos')return isUpharmSimpleOrderTab(tab);
+  if(vendor.adapter==='tjp-darami')return isTjpOrderTab(tab);
+  if(vendor.adapter==='baikje')return isBaekjeOrderTab(tab);
+  if(vendor.adapter==='chungone')return isChungoneOrderTab(tab);
+  if(vendor.adapter==='geopharm')return isGeopharmOrderTab(tab);
+  try{return new URL(tab.url).origin===new URL(vendor.url).origin;}catch{return false;}
+}
+async function inspectSupplierTab(tabId,vendor) {
+  await chrome.scripting.executeScript({target:{tabId},files:['wholesale-content.js']});
+  try{return await chrome.tabs.sendMessage(tabId,{type:'CHECK_VENDOR_LOGIN',adapter:vendor.adapter||''});}
+  catch{await new Promise(resolve=>setTimeout(resolve,180));return chrome.tabs.sendMessage(tabId,{type:'CHECK_VENDOR_LOGIN',adapter:vendor.adapter||''});}
+}
+async function prepareSupplierTab(vendor,state) {
+  const permission=originPattern(vendor.url);
+  if(!await chrome.permissions.contains({origins:[permission]}))return {vendor:vendor.name,issue:`${vendor.name} 사이트 권한이 없습니다. 확장프로그램 설정에서 권한을 허용해주세요.`};
+  let tab=await findReusableVendorTab(vendor,state);
+  if(!tab){tab=await chrome.tabs.create({url:vendor.url,active:false});await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);}
+  else if(!isLoginUrl(tab.url)&&!tabIsVendorOrderPage(tab,vendor)){
+    tab=await chrome.tabs.update(tab.id,{url:vendor.url,active:false});await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+  }else if(tab.status!=='complete'){
+    await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+  }
+  const key=supplierTabKey(vendor);state.supplierTabIds={...(state.supplierTabIds||{}),[key]:tab.id};await writeState(state);
+  if(isLoginUrl(tab.url))return {vendor:vendor.name,tabId:tab.id,loginRequired:true};
+  let check=await inspectSupplierTab(tab.id,vendor);
+  if(check?.empty||!check?.ready){
+    await chrome.tabs.reload(tab.id);await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+    if(isLoginUrl(tab.url))return {vendor:vendor.name,tabId:tab.id,loginRequired:true};
+    check=await inspectSupplierTab(tab.id,vendor);
+  }
+  if(check?.loginRequired)return {vendor:vendor.name,tabId:tab.id,loginRequired:true};
+  if(!check||check.empty||!check.ready)return {vendor:vendor.name,tabId:tab.id,issue:`${vendor.name} 화면을 확인할 수 없습니다. 도매상 탭을 새로고침한 뒤 다시 시도해주세요.`};
+  return {vendor:vendor.name,tabId:tab.id,ready:true};
+}
+async function preflightOrderSuppliers(orders,state) {
+  const targets=new Map(),add=(supplier)=>{const vendor=vendorFor(state.vendors,supplier);if(vendor)targets.set(supplierTabKey(vendor),vendor);};
+  for(const order of orders.filter(item=>!item.lowestPriceCompare))add(order.supplier||'신덕');
+  if(orders.some(item=>item.lowestPriceCompare))for(const supplier of LOGIN_PREFLIGHT_ORDER)add(supplier);
+  const priority=new Map(LOGIN_PREFLIGHT_ORDER.map((name,index)=>[supplierTabKey(vendorFor(state.vendors,name)),index]));
+  const vendors=[...targets.values()].sort((a,b)=>(priority.get(supplierTabKey(a))??99)-(priority.get(supplierTabKey(b))??99));
+  const results=[];
+  for(const vendor of vendors){
+    try{results.push(await prepareSupplierTab(vendor,state));}
+    catch(error){results.push({vendor:vendor.name,issue:`${vendor.name} 탭 준비 실패: ${error.message||'페이지를 열지 못했습니다.'}`});}
+  }
+  const loginRequired=results.filter(result=>result.loginRequired),issues=results.filter(result=>result.issue);
+  if(loginRequired.length){
+    const first=loginRequired.find(result=>result.tabId);
+    if(first){try{await chrome.windows.update((await chrome.tabs.get(first.tabId)).windowId,{focused:true});}catch{}try{await chrome.tabs.update(first.tabId,{active:true});}catch{}}
+  }
+  const messages=[];
+  if(loginRequired.length)messages.push(`로그인 필요: ${loginRequired.map(result=>result.vendor).join(', ')} — 로그인 후 다시 장바구니 담기를 눌러주세요.`);
+  if(issues.length)messages.push(issues.map(result=>result.issue).join(' '));
+  return {ok:results.every(result=>result.ready),loginRequired:loginRequired.map(result=>result.vendor),issues:issues.map(result=>result.vendor),error:messages.join(' ')};
+}
 async function getReusableTjpTab() {
   return getReusableSupplierTab(isTjpDomainTab,isTjpOrderTab);
 }
@@ -283,6 +356,8 @@ async function queueOrders(orders, sourceTabId) {
   const state = await readState();
   const normalized = orders.map(safeOrder).filter(Boolean);
   if (!normalized.length) throw new Error('유효한 승인 항목이 없습니다.');
+  const preflight=await preflightOrderSuppliers(normalized,state);
+  if(!preflight.ok)return {ok:false,error:preflight.error||'도매처 탭 사전 확인을 완료하지 못했습니다.',loginRequired:preflight.loginRequired,issues:preflight.issues,orderIds:normalized.map(order=>order.id)};
   const compareOrders=normalized.filter(order=>order.lowestPriceCompare);
   const regularOrders=normalized.filter(order=>!order.lowestPriceCompare);
   const groupsBySupplier = new Map();

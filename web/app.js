@@ -1709,7 +1709,7 @@ function extensionMessage(event) {
   }
   if(data.type==='CLOVERORDER_QUEUE_RECEIVED'){
     updateBottomBar();
-    if(data.ok)toast(`${data.count||0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);else toast(data.error||'Extension에 전달하지 못했습니다.');
+    if(data.ok)toast(`${data.count||0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);else{for(const id of data.orderIds||[])clearCartRequest(id);toast(data.error||'Extension에 전달하지 못했습니다.');}
     return;
   }
   if(data.type==='CLOVERORDER_MATCH_REVIEW_READY'){
