@@ -570,3 +570,5 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .supplier-tab-label .supplier-estimate{font-size:14px;font-weight:800}
 .vendor-supplier-option{min-height:52px;padding:4px 6px}
 .supplier-progress>.supplier-metric{min-height:16px;padding:1px 4px;font-size:10.5px}
+.history-toolbar>label.history-search{flex:1 1 220px;min-width:220px}
+@media(max-width:600px){.history-toolbar>label.history-search{flex:1 1 100%;min-width:100%}}
