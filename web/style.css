@@ -453,3 +453,4 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 @media(max-width:760px){.vendor-cart-group>header{flex-wrap:wrap}.vendor-cart-title{flex-basis:100%;width:100%}.vendor-header-actions{width:100%;justify-content:flex-end}}
 .tabs .nav-desktop-barcode-entry input{font-family:inherit;font-size:12px;font-weight:600;line-height:1.2;color:#fff}
 .tabs .nav-desktop-barcode-entry input::placeholder{font-family:inherit;font-size:12px;font-weight:600;line-height:1.2;color:#fff;opacity:1}
+.cart-stage .cart-stage-heading-main h3,.cart-stage .cart-stage-heading-main h3 .count,.cart-stage .cart-estimate-summary,.cart-stage .cart-estimate-summary strong,.cart-stage .cart-estimate-summary small,.cart-stage .bottom-order-actions .button{font-size:13px;line-height:1.25}
