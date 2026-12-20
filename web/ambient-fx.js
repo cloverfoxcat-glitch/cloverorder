@@ -7,10 +7,8 @@
   document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d', { alpha: true });
   if (!ctx) return;
-  const characterSheet = new Image();
+  let characterSheet = new Image();
   let characterSheetReady = false;
-  characterSheet.onload = () => { characterSheetReady = true; };
-  characterSheet.src = './ambient-characters.png';
 
   const TAU = Math.PI * 2;
   const DAY = 300000;
@@ -18,67 +16,42 @@
   const SEASONS = {
     '벚꽃': '#eaa9b9', '클로버': '#80ad7d', '눈꽃': '#d7eaf2', '낙엽': '#c98954'
   };
-  const ANIMALS = [
-    { id: '꼬마', kind: 'cat', body: '#f4f0e8', dark: '#777b7d', small: true, friendly: true, spriteIndex: 0 },
-    { id: '아기 젖소', kind: 'cow', body: '#f4ead5', dark: '#795b4d', small: true, friendly: true, spriteIndex: 1 },
-    { id: '강아지', kind: 'dog', body: '#c99462', dark: '#79563e', small: true, friendly: true, spriteIndex: 2 },
-    { id: '토끼', kind: 'rabbit', body: '#eee8e2', dark: '#c7b8b1', small: true, friendly: true, spriteIndex: 3 },
-    { id: '여우', kind: 'fox', body: '#d8844e', dark: '#f4eee4', small: true, friendly: true, spriteIndex: 4 },
-    { id: '호랑이', kind: 'tiger', body: '#e69748', dark: '#473b35', predator: true, spriteIndex: 5 },
-    { id: '너구리', kind: 'raccoon', body: '#85847c', dark: '#464643', small: true, friendly: true, spriteIndex: 6 },
-    { id: '양', kind: 'sheep', body: '#eee9dc', dark: '#b7b5a9', small: true, friendly: true, spriteIndex: 7 },
-    { id: '악어', kind: 'crocodile', body: '#739b69', dark: '#476c4c', predator: true, spriteIndex: 8 },
-    { id: '사자', kind: 'lion', body: '#dba957', dark: '#b97836', predator: true, spriteIndex: 9 },
-    { id: '기린', kind: 'giraffe', body: '#e6b758', dark: '#976b3d', friendly: true, spriteIndex: 10 },
-    { id: '퓨마', kind: 'puma', body: '#a87a59', dark: '#644c3e', predator: true, spriteIndex: 11 },
-    { id: '치타', kind: 'cheetah', body: '#dcb071', dark: '#493d32', predator: true, spriteIndex: 12 },
-    { id: '코끼리', kind: 'elephant', body: '#9aa9aa', dark: '#6e8285', friendly: true, spriteIndex: 13 },
-    { id: '얼룩말', kind: 'zebra', body: '#eee9de', dark: '#42494a', friendly: true, spriteIndex: 14 },
-    { id: '수달', kind: 'otter', body: '#9b7257', dark: '#674a3d', small: true, friendly: true, spriteIndex: 15 },
-    { id: '알파카', kind: 'alpaca', body: '#f0e2bd', dark: '#c5a977', friendly: true, spriteIndex: 16 },
-    { id: '말', kind: 'horse', body: '#aa7049', dark: '#3c2c25', friendly: true, spriteIndex: 17 },
-    { id: '사슴', kind: 'deer', body: '#bc8554', dark: '#684536', small: true, friendly: true, spriteIndex: 18 },
-    { id: '무스', kind: 'moose', body: '#876044', dark: '#473328', friendly: true, spriteIndex: 19 },
-    { id: '불곰', kind: 'bear', body: '#906546', dark: '#513a2c', friendly: true, spriteIndex: 20 },
-    { id: '판다', kind: 'panda', body: '#eee9df', dark: '#30312e', friendly: true, spriteIndex: 21 },
-    { id: '레서판다', kind: 'redPanda', body: '#c66d42', dark: '#674237', small: true, friendly: true, spriteIndex: 22 },
-    { id: '코알라', kind: 'koala', body: '#a8aaa4', dark: '#555958', small: true, friendly: true, spriteIndex: 23 },
-    { id: '나무늘보', kind: 'sloth', body: '#a68a68', dark: '#594a3b', small: true, friendly: true, spriteIndex: 24 },
-    { id: '고슴도치', kind: 'hedgehog', body: '#b99a70', dark: '#5e4835', small: true, friendly: true, spriteIndex: 25 },
-    { id: '다람쥐', kind: 'squirrel', body: '#c17b45', dark: '#67402a', small: true, friendly: true, spriteIndex: 26 },
-    { id: '비버', kind: 'beaver', body: '#9b704f', dark: '#5a4030', small: true, friendly: true, spriteIndex: 27 },
-    { id: '스컹크', kind: 'skunk', body: '#343738', dark: '#1e2223', small: true, friendly: true, spriteIndex: 28 },
-    { id: '미어캣', kind: 'meerkat', body: '#c3905c', dark: '#694c33', small: true, friendly: true, spriteIndex: 29 },
-    { id: '카피바라', kind: 'capybara', body: '#ae835e', dark: '#634a37', friendly: true, spriteIndex: 30 },
-    { id: '캥거루', kind: 'kangaroo', body: '#b7774c', dark: '#65422e', friendly: true, spriteIndex: 31 },
-    { id: '펭귄', kind: 'penguin', body: '#384047', dark: '#24292d', small: true, friendly: true, spriteIndex: 32 },
-    { id: '오리', kind: 'duck', body: '#997b42', dark: '#3f5538', small: true, friendly: true, spriteIndex: 33 },
-    { id: '백조', kind: 'swan', body: '#f0ede3', dark: '#918c80', friendly: true, spriteIndex: 34 },
-    { id: '홍학', kind: 'flamingo', body: '#e28b85', dark: '#9c5b59', friendly: true, spriteIndex: 35 },
-    { id: '공작', kind: 'peacock', body: '#26777a', dark: '#17484d', friendly: true, spriteIndex: 36 },
-    { id: '개구리', kind: 'frog', body: '#87a85f', dark: '#4d6846', small: true, friendly: true, spriteIndex: 37 },
-    { id: '북극곰', kind: 'polarBear', body: '#edece5', dark: '#8d918e', friendly: true, spriteIndex: 38 },
-    { id: '하이에나', kind: 'hyena', body: '#bb9365', dark: '#5f4a38', predator: true, spriteIndex: 39 },
-    { id: '늑대', kind: 'wolf', body: '#989a92', dark: '#454a4b', predator: true, spriteIndex: 40 },
-    { id: '두더지', kind: 'mole', body: '#756052', dark: '#44362e', small: true, friendly: true, spriteIndex: 41 }
-  ];
-  const BIRDS = [
-    { id: '앵무새', scale: .39, body: '#328c59', wing: '#176f49', breast: '#79b96a', parrot: true, hooked: true, spriteIndex: 42 },
-    { id: '참새', scale: .31, body: '#a88461', wing: '#82684f', breast: '#d5b993', spriteIndex: 43 },
-    { id: '제비', scale: .33, body: '#263c4d', wing: '#203342', breast: '#b84d4b', throat: '#b84d4b', swallow: true, spriteIndex: 44 },
-    { id: '까치', scale: .36, body: '#202e32', wing: '#253c3d', breast: '#f3f0e7', magpie: true, spriteIndex: 45 },
-    { id: '독수리', scale: .47, body: '#765b48', wing: '#664e40', breast: '#f2eee3', eagle: true, spriteIndex: 46 },
-    { id: '매', scale: .40, body: '#778c98', wing: '#5a7180', breast: '#dedbd1', falcon: true, spriteIndex: 47 },
-    { id: '수리부엉이', scale: .43, body: '#947653', wing: '#705839', breast: '#e4d5b7', owl: true, orange: true, spriteIndex: 48 },
-    { id: '올빼미', scale: .40, body: '#b49b72', wing: '#8b7657', breast: '#e8dfcc', owl: true, spriteIndex: 49 }
-  ];
-  // Rows in the approved transparent sheet have variable animal heights.
-  // Use each sprite's actual vertical bounds instead of cutting the sheet into
-  // ten equal-height strips (which clipped tall animals and showed fragments).
-  const SPRITE_ROW_BOUNDS = [[0, 146], [146, 287], [287, 460], [460, 630], [630, 775],
-    [775, 910], [910, 1047], [1047, 1170], [1170, 1278], [1278, 1385]];
-  const smallAnimalNames = new Set(ANIMALS.filter(animal => animal.small).map(animal => animal.id));
-  const predatorNames = new Set(ANIMALS.filter(animal => animal.predator).map(animal => animal.id));
+  const GROUND_TRAITS = {
+    cat: { kind: 'cat', small: true, friendly: true }, cow: { kind: 'cow', small: true, friendly: true },
+    dog: { kind: 'dog', small: true, friendly: true }, bunny: { kind: 'rabbit', small: true, friendly: true },
+    fox: { kind: 'fox', small: true, friendly: true }, tiger: { kind: 'tiger', predator: true },
+    raccoon: { kind: 'raccoon', small: true, friendly: true }, sheep: { kind: 'sheep', small: true, friendly: true },
+    croc: { kind: 'crocodile', predator: true }, lion: { kind: 'lion', predator: true },
+    giraffe: { kind: 'giraffe', friendly: true }, puma: { kind: 'puma', predator: true },
+    cheetah: { kind: 'cheetah', predator: true }, elephant: { kind: 'elephant', friendly: true },
+    zebra: { kind: 'zebra', friendly: true }, otter: { kind: 'otter', small: true, friendly: true },
+    alpaca: { kind: 'alpaca', friendly: true }, horse: { kind: 'horse', friendly: true },
+    deer: { kind: 'deer', small: true, friendly: true }, moose: { kind: 'moose', friendly: true },
+    bear: { kind: 'bear', friendly: true }, panda: { kind: 'panda', friendly: true },
+    redpanda: { kind: 'redPanda', small: true, friendly: true }, koala: { kind: 'koala', small: true, friendly: true },
+    sloth: { kind: 'sloth', small: true, friendly: true }, hedgehog: { kind: 'hedgehog', small: true, friendly: true },
+    squirrel: { kind: 'squirrel', small: true, friendly: true }, beaver: { kind: 'beaver', small: true, friendly: true },
+    skunk: { kind: 'skunk', small: true, friendly: true }, meerkat: { kind: 'meerkat', small: true, friendly: true },
+    capybara: { kind: 'capybara', friendly: true }, kangaroo: { kind: 'kangaroo', friendly: true },
+    penguin: { kind: 'penguin', small: true, friendly: true }, duck: { kind: 'duck', small: true, friendly: true },
+    swan: { kind: 'swan', friendly: true }, flamingo: { kind: 'flamingo', friendly: true },
+    peacock: { kind: 'peacock', friendly: true }, frog: { kind: 'frog', small: true, friendly: true },
+    tortoise: { kind: 'tortoise', small: true, friendly: true }, chameleon: { kind: 'chameleon', small: true, friendly: true },
+    wolf: { kind: 'wolf', predator: true }
+  };
+  const BIRD_TRAITS = {
+    bat: { scale: .34, body: '#56516a', wing: '#48435b', breast: '#b3a9bd' },
+    parrot: { scale: .39, body: '#328c59', wing: '#176f49', breast: '#79b96a', parrot: true, hooked: true },
+    sparrow: { scale: .31, body: '#a88461', wing: '#82684f', breast: '#d5b993' },
+    swallow: { scale: .33, body: '#263c4d', wing: '#203342', breast: '#b84d4b', throat: '#b84d4b', swallow: true },
+    magpie: { scale: .36, body: '#202e32', wing: '#253c3d', breast: '#f3f0e7', magpie: true },
+    eagle: { scale: .47, body: '#765b48', wing: '#664e40', breast: '#f2eee3', eagle: true },
+    falcon: { scale: .40, body: '#778c98', wing: '#5a7180', breast: '#dedbd1', falcon: true },
+    eagleowl: { scale: .43, body: '#947653', wing: '#705839', breast: '#e4d5b7', owl: true, orange: true },
+    owl: { scale: .40, body: '#b49b72', wing: '#8b7657', breast: '#e8dfcc', owl: true }
+  };
+  let ANIMALS = [], BIRDS = [];
+  let smallAnimalNames = new Set(), predatorNames = new Set();
   const ACCESSORIES = ['flower', 'leaf', 'maple', 'scarf'];
   const bubbles = [
     ['꼬마', '정선님, 저 여기 있어요~'], ['꼬마', '정선님 주문장 확인 중!'],
@@ -117,6 +90,61 @@
     if (next.length > 1 && firstId(next[0]) === last) [next[0], next[1]] = [next[1], next[0]];
     return next;
   };
+  async function loadCharacterAssets() {
+    try {
+      const manifestResponse = await fetch('./assets/clover_animals_50_sprites.json');
+      if (!manifestResponse.ok) throw new Error(`sprite manifest HTTP ${manifestResponse.status}`);
+      const manifest = await manifestResponse.json();
+      if (!Array.isArray(manifest.sprites) || manifest.sprites.length !== 50) throw new Error('sprite manifest must contain 50 entries');
+      const image = new Image();
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error('sprite sheet failed to load'));
+        image.src = './assets/clover_animals_50.png';
+      });
+      if (image.naturalWidth !== manifest.width || image.naturalHeight !== manifest.height) {
+        throw new Error(`sprite size ${image.naturalWidth}x${image.naturalHeight} does not match manifest ${manifest.width}x${manifest.height}`);
+      }
+      const ids = new Set();
+      for (const sprite of manifest.sprites) {
+        if (!sprite.id || ids.has(sprite.id) || !['ground', 'bird'].includes(sprite.kind)
+            || ![sprite.x, sprite.y, sprite.w, sprite.h].every(Number.isFinite)
+            || sprite.w <= 0 || sprite.h <= 0 || sprite.x < 0 || sprite.y < 0
+            || sprite.x + sprite.w > image.naturalWidth || sprite.y + sprite.h > image.naturalHeight) {
+          throw new Error(`invalid sprite entry: ${sprite.id || '(missing id)'}`);
+        }
+        ids.add(sprite.id);
+      }
+      const groundSprites = manifest.sprites.filter(sprite => sprite.kind === 'ground');
+      const birdSprites = manifest.sprites.filter(sprite => sprite.kind === 'bird');
+      if (groundSprites.length !== 41 || birdSprites.length !== 9) throw new Error('expected 41 ground sprites and 9 bird sprites');
+
+      ANIMALS = groundSprites.map(sprite => {
+        const traits = GROUND_TRAITS[sprite.id] || { kind: sprite.id, small: true, friendly: true };
+        return { ...traits, id: sprite.name, spriteId: sprite.id, kind: sprite.kind, speciesKind: traits.kind, sprite };
+      });
+      BIRDS = birdSprites.map(sprite => ({
+        ...(BIRD_TRAITS[sprite.id] || { scale: .36, body: '#647064', wing: '#465446', breast: '#ddd9c9' }),
+        id: sprite.name, spriteId: sprite.id, kind: sprite.kind, speciesKind: sprite.id, sprite
+      }));
+      smallAnimalNames = new Set(ANIMALS.filter(animal => animal.small).map(animal => animal.id));
+      predatorNames = new Set(ANIMALS.filter(animal => animal.predator).map(animal => animal.id));
+      animalQueue = freshQueue(ANIMALS, '');
+      birdQueue = freshQueue(BIRDS, '');
+      characterSheet = image;
+      characterSheetReady = true;
+      if (!isMuted && !animals.length) {
+        addAnimal(logicalNow, true);
+        nextAnimalAt = logicalNow + rand(1400, 2600);
+      }
+      if (!isMuted && !birds.length) {
+        addBird(logicalNow, true);
+        nextBirdAt = logicalNow + rand(15000, 26000);
+      }
+    } catch (error) {
+      console.warn('캐릭터 스프라이트를 불러오지 못했습니다.', error);
+    }
+  }
   const takeAnimal = () => {
     if (!animalQueue.length) animalQueue = freshQueue(ANIMALS, lastAnimalType);
     const next = animalQueue.shift();
@@ -211,7 +239,7 @@
   }
 
   function giraffeNeckFactor(animal, time) {
-    if (animal.info.kind !== 'giraffe' || animal.action !== 'peek') return 1;
+    if (animal.info.speciesKind !== 'giraffe' || animal.action !== 'peek') return 1;
     const age = time - animal.stretchAt;
     if (age < 650) return 1 + 1.35 * clamp(age / 650, 0, 1);
     if (age < 1300) return 2.35;
@@ -221,42 +249,38 @@
   function drawAnimal(animal, time) {
     if (!characterSheetReady) return;
     const info = animal.info;
-    const cellWidth = characterSheet.naturalWidth / 5;
-    const column = info.spriteIndex % 5;
-    const row = Math.floor(info.spriteIndex / 5);
-    const [sourceTop, sourceBottom] = SPRITE_ROW_BOUNDS[row];
-    const sourceHeight = Math.min(sourceBottom, characterSheet.naturalHeight) - sourceTop;
+    const { x: sx, y: sy, w: sw, h: sh } = info.sprite;
     // The approved art is a walking pose. Keep its motion continuous and subtle
     // while making the travel across the ground visibly readable.
     const gait = Math.sin(time * .008 + animal.phase) * 1.15;
-    const imageWidth = 96;
-    const imageHeight = imageWidth * sourceHeight / cellWidth;
+    const fit = Math.min(1, 132 / (106 * sh / sw));
+    const imageWidth = 106 * fit, imageHeight = imageWidth * sh / sw;
     ctx.save();
     ctx.translate(animal.x, animal.y + gait * animal.scale);
     ctx.rotate(Math.sin(time * .008 + animal.phase) * .012);
     ctx.scale(animal.direction * animal.scale, animal.scale);
-    ctx.drawImage(characterSheet, column * cellWidth, sourceTop, cellWidth, sourceHeight,
+    ctx.drawImage(characterSheet, sx, sy, sw, sh,
       -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
 
     // Keep the small action cues from the ambient interactions on top of the approved art.
-    if (info.kind === 'dog' && animal.action === 'pee') {
+    if (info.speciesKind === 'dog' && animal.action === 'pee') {
       ctx.strokeStyle = 'rgba(226,194,116,.75)'; ctx.lineWidth = 1.3;
       ctx.beginPath(); ctx.moveTo(-17, -5); ctx.quadraticCurveTo(-20, 2, -18, 4); ctx.stroke();
     }
-    if (info.kind === 'elephant' && animal.action === 'spray') {
+    if (info.speciesKind === 'elephant' && animal.action === 'spray') {
       ctx.strokeStyle = 'rgba(104,191,226,.85)'; ctx.lineWidth = 1.4;
       ctx.beginPath(); ctx.moveTo(39, -30); ctx.quadraticCurveTo(45, -27, 49, -35); ctx.stroke();
       for (let i = 0; i < 4; i++) { ctx.fillStyle = '#7bc5e2'; ctx.beginPath(); ctx.arc(46 + i * 2, -35 - (i % 2) * 3, 1, 0, TAU); ctx.fill(); }
     }
-    if (info.kind === 'alpaca' && animal.action === 'spit') {
+    if (info.speciesKind === 'alpaca' && animal.action === 'spit') {
       ctx.fillStyle = '#a9bd83'; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(38 + i * 5, -34 + i * 2, 1.4, 0, TAU); ctx.fill(); }
     }
-    if (info.kind === 'cat' && animal.action === 'tap') {
+    if (info.speciesKind === 'cat' && animal.action === 'tap') {
       ctx.strokeStyle = '#e4d1a9'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(12, -22); ctx.lineTo(25, -31); ctx.stroke();
     }
     if (animal.accessory) {
-      const headX = info.kind === 'crocodile' ? 28 : info.kind === 'giraffe' ? 16 : 18;
-      const headY = info.kind === 'giraffe' ? -imageHeight + 8 : -imageHeight + 8;
+      const headX = info.speciesKind === 'crocodile' ? 28 : info.speciesKind === 'giraffe' ? 16 : 18;
+      const headY = -imageHeight + 8;
       if (animal.accessory === 'scarf') {
         ctx.fillStyle = '#cf9b83'; roundedBox(-10, -24, 22, 5, 2); ctx.fill();
       } else {
@@ -269,7 +293,7 @@
   }
 
   function drawAccessory(animal, ellipse, line, giraffeTop) {
-    const kind = animal.info.kind;
+    const kind = animal.info.speciesKind;
     const headX = kind === 'crocodile' ? 30 : kind === 'giraffe' ? 15 : kind === 'elephant' ? 18 : 18;
     const headY = kind === 'giraffe' ? giraffeTop - 7 : kind === 'elephant' ? -43 : -43;
     if (animal.accessory === 'scarf') {
@@ -359,13 +383,11 @@
     returningAt = 0;
     bursts = [];
     mouseTraces = [];
-    if (!animals.length) {
+    if (!animals.length && ANIMALS.length) {
       addAnimal(logicalNow, true);
-      // Keep another character ready to appear shortly after the current one
-      // finishes its full crossing of the screen.
-      nextAnimalAt = Infinity;
+      nextAnimalAt = logicalNow + rand(1400, 2600);
     }
-    if (!birds.length) {
+    if (!birds.length && BIRDS.length) {
       addBird(logicalNow, true);
       nextBirdAt = logicalNow + rand(15000, 26000);
     }
@@ -395,14 +417,10 @@
   function drawBird(bird, time) {
     const info = bird.info;
     if (characterSheetReady) {
-      const cellWidth = characterSheet.naturalWidth / 5;
-      const column = info.spriteIndex % 5;
-      const row = Math.floor(info.spriteIndex / 5);
-      const [sourceTop, sourceBottom] = SPRITE_ROW_BOUNDS[row];
-      const sourceHeight = Math.min(sourceBottom, characterSheet.naturalHeight) - sourceTop;
-      const imageWidth = 92, imageHeight = imageWidth * sourceHeight / cellWidth;
+      const { x: sx, y: sy, w: sw, h: sh } = info.sprite;
+      const imageWidth = 96, imageHeight = imageWidth * sh / sw;
       ctx.save(); ctx.translate(bird.x, bird.y); ctx.scale(bird.direction * info.scale, info.scale);
-      ctx.drawImage(characterSheet, column * cellWidth, sourceTop, cellWidth, sourceHeight,
+      ctx.drawImage(characterSheet, sx, sy, sw, sh,
         -imageWidth / 2, -imageHeight / 2, imageWidth, imageHeight);
       if (bird.hasClover && !bird.cloverDropped) drawCloverToken(38, -imageHeight / 2, 1, .65);
       ctx.restore();
@@ -493,26 +511,34 @@
   }
 
   function addAnimal(now, spawnVisible = false) {
-    // One complete character at a time keeps the sprite readable and prevents
-    // adjacent animals from covering or clipping one another.
-    if (animals.length >= 1) return;
+    if (animals.length >= 2 || !ANIMALS.length) return;
     const info = takeAnimal(), fromLeft = Math.random() < .5;
-    const scale = rand(.78, 1.06);
     const minY = height * .67, maxY = Math.max(minY, height - 24);
-    const y = rand(minY, maxY);
-    const safeX = Math.min(58, Math.max(1, width / 2 - 1));
-    // Always start at the edge the animal is walking in from. Random interior
-    // starts made some characters reach an edge and vanish almost immediately.
-    const startX = fromLeft ? safeX : width - safeX;
+    let y = rand(minY, maxY);
+    if (animals.length) {
+      const sameLane = Math.random() < .14;
+      if (sameLane) y = animals[0].y;
+      else {
+        for (let attempt = 0; attempt < 18; attempt++) {
+          const candidate = rand(minY, maxY);
+          const candidateScale = .78 + .28 * clamp((candidate - minY) / Math.max(1, maxY - minY), 0, 1);
+          if (Math.abs(candidate - animals[0].y) >= 138 * Math.max(candidateScale, animals[0].scale)) { y = candidate; break; }
+        }
+      }
+    }
+    const scale = clamp(.78 + .28 * clamp((y - minY) / Math.max(1, maxY - minY), 0, 1) + rand(-.025, .025), .78, 1.06);
+    const startX = fromLeft ? -72 : width + 72;
     const accessory = Math.random() < .07 ? ACCESSORIES[Math.floor(Math.random() * ACCESSORIES.length)] : '';
     const animal = { info, x: startX, y, scale, direction: fromLeft ? 1 : -1,
-      speed: rand(.060, .075), phase: rand(0, TAU), born: now, action: '', accessory,
-      actionAt: now + (info.kind === 'giraffe' ? rand(18000, 35000) : rand(4200, 9500)), fleeUntil: 0, eventAt: 0 };
+      speed: rand(.048, .060), phase: rand(0, TAU), born: now, action: '', accessory,
+      actionAt: now + (info.speciesKind === 'giraffe' ? rand(18000, 35000) : rand(4200, 9500)), fleeUntil: 0, eventAt: 0 };
     animals.push(animal);
+    animal.fromLeft = fromLeft;
     if (Math.random() < .52) sayForAnimal(animal, now, rand(1200, 3500));
   }
 
   function addBird(now, spawnVisible = false) {
+    if (!BIRDS.length) return;
     const info = takeBird(), fromLeft = Math.random() < .5;
     const startY = spawnVisible ? rand(8, Math.max(12, height * .22)) : rand(-20, height * .22), endY = rand(height * .56, height * .88);
     const startX = spawnVisible ? rand(width * .12, width * .88) : fromLeft ? -50 : width + 50;
@@ -555,20 +581,20 @@
     }
     for (const animal of animals) {
       if (!animal.action && now >= animal.actionAt) {
-        if (animal.info.kind === 'giraffe') {
+        if (animal.info.speciesKind === 'giraffe') {
           if (animal.x < 90 || animal.x > width - 90) { animal.actionAt = now + rand(3500, 6500); continue; }
           animal.action = 'peek'; animal.stretchAt = now;
           const text = Math.random() < .5 ? '어... 금액이?' : '기린도 깜짝!';
           bubblesOnStage.push({ text, animal, start: now + 220, duration: 2600, born: now + 220, pop: 0 });
           animal.actionAt = now + rand(26000, 42000);
-        } else if (animal.info.kind === 'dog') animal.action = 'pee';
-        else if (animal.info.kind === 'elephant') animal.action = 'spray';
-        else if (animal.info.kind === 'alpaca') animal.action = 'spit';
+        } else if (animal.info.speciesKind === 'dog') animal.action = 'pee';
+        else if (animal.info.speciesKind === 'elephant') animal.action = 'spray';
+        else if (animal.info.speciesKind === 'alpaca') animal.action = 'spit';
         else animal.action = 'watch';
         animal.eventAt = now;
         if (animal.action === 'watch') bubblesOnStage.push({ text: '주문장도 많네!', animal, start: now, duration: 3000, born: now, pop: 0 });
         else if (!['giraffe', 'peek'].includes(animal.action) && Math.random() < .65) sayForAnimal(animal, now, 250);
-        if (animal.info.kind !== 'giraffe') animal.actionAt = now + rand(10000, 19000);
+        if (animal.info.speciesKind !== 'giraffe') animal.actionAt = now + rand(10000, 19000);
       }
       if (animal.action && now - animal.eventAt > 2300 && animal.action !== 'nuzzle') animal.action = '';
       if (animal.action === 'nuzzle' && now - animal.eventAt > 1200) animal.action = '';
@@ -589,16 +615,15 @@
 
   function updateAnimals(dt, now) {
     for (const animal of animals) {
-      if (animal.fleeUntil && now > animal.fleeUntil) { animal.speed = rand(.060, .075); animal.fleeUntil = 0; }
+      if (animal.fleeUntil && now > animal.fleeUntil) { animal.speed = rand(.048, .060); animal.fleeUntil = 0; }
       animal.x += animal.direction * animal.speed * dt;
     }
-    const safeX = Math.min(58, Math.max(1, width / 2 - 1));
-    const hadAnimals = animals.length > 0;
-    animals = animals.filter(a => a.x >= safeX && a.x <= width - safeX);
-    if (hadAnimals && !animals.length) nextAnimalAt = now + rand(350, 800);
+    const previousCount = animals.length;
+    animals = animals.filter(a => a.x > -72 && a.x < width + 72);
+    if (animals.length < previousCount) nextAnimalAt = now + rand(1000, 3000);
     maybeInteractions(now);
-    if (animals.length < 1 && now >= nextAnimalAt) {
-      addAnimal(now); nextAnimalAt = Infinity;
+    if (ANIMALS.length && animals.length < 2 && now >= nextAnimalAt) {
+      addAnimal(now); nextAnimalAt = now + rand(1400, 2600);
     }
   }
 
@@ -620,7 +645,7 @@
         droppedClovers.push({ x: bird.x, y: bird.y, startY: Math.min(bird.y, targetY), targetY, start: now, duration: 7200, fallDuration: 900 });
       }
       if (!bird.pecked) {
-        const croc = animals.find(a => a.info.kind === 'crocodile' && Math.abs(a.x - bird.x) < 28 && Math.abs(a.y - bird.y) < 65);
+        const croc = animals.find(a => a.info.speciesKind === 'crocodile' && Math.abs(a.x - bird.x) < 28 && Math.abs(a.y - bird.y) < 65);
         if (croc) { bird.pecked = true; bubblesOnStage.push({ text: '콕!', animal: croc, start: now, duration: 900, born: now, pop: 0 }); }
       }
       if (t > .34 && t < .65 && !bird.perched) {
@@ -629,7 +654,7 @@
       }
     }
     birds = birds.filter(b => b.perched || now - b.born < b.duration + 500);
-    if (birds.length < 1 && now >= nextBirdAt) { addBird(now); nextBirdAt = now + rand(15000, 26000); }
+    if (BIRDS.length && birds.length < 1 && now >= nextBirdAt) { addBird(now); nextBirdAt = now + rand(9000, 15000); }
   }
 
   function updateAndDrawClovers(now) {
@@ -648,7 +673,7 @@
     const alpha = clamp(1 - Math.max(0, age - item.duration * .58) / (item.duration * .42), 0, 1);
     if (!alpha) return;
     const pop = Math.min(1, age / 180), scale = .72 + .28 * (1 - Math.pow(1 - pop, 3));
-    const headY = item.animal.info.kind === 'giraffe' ? -60 - 42 * (giraffeNeckFactor(item.animal, now) - 1) : -57;
+    const headY = item.animal.info.speciesKind === 'giraffe' ? -60 - 42 * (giraffeNeckFactor(item.animal, now) - 1) : -57;
     const x = item.animal.x + item.animal.direction * 14, y = item.animal.y + headY * item.animal.scale - Math.sin(Math.min(age, 900) / 900 * Math.PI) * 7;
     ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y); ctx.scale(scale, scale);
     if (item.heart) {
@@ -725,6 +750,6 @@
     else startAnimationLoop();
   });
   resize();
-  animalQueue = freshQueue(ANIMALS, ''); birdQueue = freshQueue(BIRDS, '');
   startAnimationLoop();
+  loadCharacterAssets();
 })();
