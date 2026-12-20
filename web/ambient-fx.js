@@ -72,6 +72,21 @@
     { id: '수리부엉이', scale: .43, body: '#947653', wing: '#705839', breast: '#e4d5b7', owl: true, orange: true, spriteIndex: 48 },
     { id: '올빼미', scale: .40, body: '#b49b72', wing: '#8b7657', breast: '#e8dfcc', owl: true, spriteIndex: 49 }
   ];
+  // Rows in the approved transparent sheet have variable animal heights.
+  // Use each sprite's actual vertical bounds instead of cutting the sheet into
+  // ten equal-height strips (which clipped tall animals and showed fragments).
+  const SPRITE_Y_BOUNDS = [
+    [[15, 138], [13, 140], [6, 141], [15, 140], [17, 138]],
+    [[155, 279], [163, 279], [154, 282], [140, 283], [148, 279]],
+    [[296, 463], [332, 451], [318, 454], [296, 451], [303, 454]],
+    [[507, 613], [468, 623], [472, 623], [473, 624], [468, 624]],
+    [[637, 768], [642, 766], [659, 763], [643, 767], [651, 769]],
+    [[805, 904], [783, 903], [795, 904], [785, 904], [782, 904]],
+    [[927, 1043], [916, 1043], [919, 1043], [927, 1045], [918, 1045]],
+    [[1050, 1166], [1079, 1166], [1067, 1166], [1051, 1167], [1060, 1166]],
+    [[1177, 1275], [1189, 1272], [1174, 1275], [1185, 1275], [1185, 1275]],
+    [[1285, 1385], [1282, 1385], [1284, 1385], [1283, 1385], [1284, 1385]]
+  ];
   const smallAnimalNames = new Set(ANIMALS.filter(animal => animal.small).map(animal => animal.id));
   const predatorNames = new Set(ANIMALS.filter(animal => animal.predator).map(animal => animal.id));
   const ACCESSORIES = ['flower', 'leaf', 'maple', 'scarf'];
@@ -217,19 +232,20 @@
     if (!characterSheetReady) return;
     const info = animal.info;
     const cellWidth = characterSheet.naturalWidth / 5;
-    const cellHeight = characterSheet.naturalHeight / 10;
     const column = info.spriteIndex % 5;
     const row = Math.floor(info.spriteIndex / 5);
+    const [sourceTop, sourceBottom] = SPRITE_Y_BOUNDS[row][column];
+    const sourceHeight = Math.min(sourceBottom, characterSheet.naturalHeight) - sourceTop;
     // The approved art is a walking pose. Keep its motion continuous and subtle
     // while making the travel across the ground visibly readable.
     const gait = Math.sin(time * .008 + animal.phase) * 1.15;
     const imageWidth = 96;
-    const imageHeight = imageWidth * cellHeight / cellWidth;
+    const imageHeight = imageWidth * sourceHeight / cellWidth;
     ctx.save();
     ctx.translate(animal.x, animal.y + gait * animal.scale);
     ctx.rotate(Math.sin(time * .008 + animal.phase) * .012);
     ctx.scale(animal.direction * animal.scale, animal.scale);
-    ctx.drawImage(characterSheet, column * cellWidth, row * cellHeight, cellWidth, cellHeight,
+    ctx.drawImage(characterSheet, column * cellWidth, sourceTop, cellWidth, sourceHeight,
       -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
 
     // Keep the small action cues from the ambient interactions on top of the approved art.
@@ -355,7 +371,9 @@
     mouseTraces = [];
     if (!animals.length) {
       addAnimal(logicalNow, true);
-      nextAnimalAt = logicalNow + rand(9000, 16500);
+      // Keep another character ready to appear shortly after the current one
+      // finishes its full crossing of the screen.
+      nextAnimalAt = Infinity;
     }
     if (!birds.length) {
       addBird(logicalNow, true);
@@ -388,12 +406,13 @@
     const info = bird.info;
     if (characterSheetReady) {
       const cellWidth = characterSheet.naturalWidth / 5;
-      const cellHeight = characterSheet.naturalHeight / 10;
       const column = info.spriteIndex % 5;
       const row = Math.floor(info.spriteIndex / 5);
-      const imageWidth = 92, imageHeight = imageWidth * cellHeight / cellWidth;
+      const [sourceTop, sourceBottom] = SPRITE_Y_BOUNDS[row][column];
+      const sourceHeight = Math.min(sourceBottom, characterSheet.naturalHeight) - sourceTop;
+      const imageWidth = 92, imageHeight = imageWidth * sourceHeight / cellWidth;
       ctx.save(); ctx.translate(bird.x, bird.y); ctx.scale(bird.direction * info.scale, info.scale);
-      ctx.drawImage(characterSheet, column * cellWidth, row * cellHeight, cellWidth, cellHeight,
+      ctx.drawImage(characterSheet, column * cellWidth, sourceTop, cellWidth, sourceHeight,
         -imageWidth / 2, -imageHeight / 2, imageWidth, imageHeight);
       if (bird.hasClover && !bird.cloverDropped) drawCloverToken(38, -imageHeight / 2, 1, .65);
       ctx.restore();
@@ -492,12 +511,12 @@
     const minY = height * .67, maxY = Math.max(minY, height - 24);
     const y = rand(minY, maxY);
     const safeX = Math.min(58, Math.max(1, width / 2 - 1));
-    const startX = spawnVisible
-      ? rand(safeX, Math.max(safeX, width - safeX))
-      : fromLeft ? safeX : width - safeX;
+    // Always start at the edge the animal is walking in from. Random interior
+    // starts made some characters reach an edge and vanish almost immediately.
+    const startX = fromLeft ? safeX : width - safeX;
     const accessory = Math.random() < .07 ? ACCESSORIES[Math.floor(Math.random() * ACCESSORIES.length)] : '';
     const animal = { info, x: startX, y, scale, direction: fromLeft ? 1 : -1,
-      speed: rand(.045, .065), phase: rand(0, TAU), born: now, action: '', accessory,
+      speed: rand(.060, .075), phase: rand(0, TAU), born: now, action: '', accessory,
       actionAt: now + (info.kind === 'giraffe' ? rand(18000, 35000) : rand(4200, 9500)), fleeUntil: 0, eventAt: 0 };
     animals.push(animal);
     if (Math.random() < .52) sayForAnimal(animal, now, rand(1200, 3500));
@@ -580,14 +599,16 @@
 
   function updateAnimals(dt, now) {
     for (const animal of animals) {
-      if (animal.fleeUntil && now > animal.fleeUntil) { animal.speed = rand(.045, .065); animal.fleeUntil = 0; }
+      if (animal.fleeUntil && now > animal.fleeUntil) { animal.speed = rand(.060, .075); animal.fleeUntil = 0; }
       animal.x += animal.direction * animal.speed * dt;
     }
     const safeX = Math.min(58, Math.max(1, width / 2 - 1));
+    const hadAnimals = animals.length > 0;
     animals = animals.filter(a => a.x >= safeX && a.x <= width - safeX);
+    if (hadAnimals && !animals.length) nextAnimalAt = now + rand(350, 800);
     maybeInteractions(now);
     if (animals.length < 1 && now >= nextAnimalAt) {
-      addAnimal(now); nextAnimalAt = now + rand(9000, 16500);
+      addAnimal(now); nextAnimalAt = Infinity;
     }
   }
 
