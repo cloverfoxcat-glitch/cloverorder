@@ -19,6 +19,7 @@
   ];
   const TAU = Math.PI * 2;
   const RETURN_DELAY = 300000;
+  const CAT_TURN_WINDOWS = [[1.7, 3.5], [4.8, 6.5], [7.8, 8.7]];
   const particleTypes = [
     { name: '벚꽃', color: '#eaa9b9' }, { name: '클로버', color: '#80ad7d' },
     { name: '눈꽃', color: '#d7eaf2' }, { name: '낙엽', color: '#c98954' }
@@ -108,10 +109,9 @@
       info, x: visible ? (fromLeft ? width * .18 : width * .82) : (fromLeft ? -72 : width + 72),
       y: rand(minY, maxY), baseY: 0, direction: fromLeft ? 1 : -1, scale: flying ? rand(.42, .52) : rand(.82, 1.02),
       speed: flying ? rand(.032, .043) : rand(.048, .060), phase: rand(0, TAU), video: null, videoReady: false, videoFailed: false,
-      soundEnabled: allowAudio || Math.random() < .2, videoTimer: 0, playRetryTimer: 0, playRetries: 0,
+      soundEnabled: info.speciesKind === 'cat' || allowAudio || Math.random() < .2, videoTimer: 0, playRetryTimer: 0, playRetries: 0,
       playPending: false, forceMutedFallback: false, videoCleanup: false,
       eventAt: now, roarAudio: null, roarFailed: false,
-      cowLineAt: info.speciesKind === 'cow' ? now + rand(900, 2200) : 0,
       videoLoopCount: 0, lastVideoTime: 0, catAudioSuppressed: false
     };
     actor.baseY = actor.y;
@@ -208,6 +208,22 @@
     else failActor(target);
   }
 
+  function updateCatPlayback(target) {
+    const video = target?.video;
+    if (!video || target.info.speciesKind !== 'cat' || target.videoCleanup) return;
+    const mediaTime = video.currentTime || 0;
+    const turnWindow = CAT_TURN_WINDOWS.find(([start, end]) => mediaTime >= start && mediaTime < end);
+    if (target.catAudioSuppressed && turnWindow && !video.seeking) {
+      video.muted = true;
+      try {
+        video.currentTime = turnWindow[1] + .04;
+        target.lastVideoTime = turnWindow[1] + .04;
+      } catch (_) {}
+      return;
+    }
+    video.muted = !target.soundEnabled || target.forceMutedFallback || target.catAudioSuppressed || !turnWindow;
+  }
+
   function requestVideoPlayback(target, video) {
     if (!target || target.video !== video || target.videoCleanup || target.playPending || !video.paused || isMuted || document.hidden) return;
     video.volume = .125;
@@ -238,7 +254,7 @@
     target.video = video;
     target.videoCleanup = false;
     video.loop = true;
-    video.muted = !target.soundEnabled || target.catAudioSuppressed || (target.info.speciesKind === 'lion' && !target.roarFailed);
+    video.muted = !target.soundEnabled || target.catAudioSuppressed || target.info.speciesKind === 'cat' || (target.info.speciesKind === 'lion' && !target.roarFailed);
     video.volume = .125;
     video.playsInline = true;
     video.preload = 'none';
@@ -286,29 +302,6 @@
     ctx.translate(actor.x, actor.y + gait * actor.scale);
     ctx.scale(actor.direction * actor.scale, actor.scale);
     ctx.drawImage(actor.video, -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
-    ctx.restore();
-  }
-
-  function drawCowExclamation(target, now) {
-    if (target.info.speciesKind !== 'cow' || !target.cowLineAt || !target.videoReady || !target.video?.videoWidth || now < target.cowLineAt) return;
-    const age = now - target.cowLineAt;
-    if (age > 1800) return;
-    const imageWidth = 112;
-    const imageHeight = imageWidth * target.video.videoHeight / target.video.videoWidth;
-    const fade = Math.min(1, (1800 - age) / 450);
-    ctx.save();
-    ctx.globalAlpha = fade;
-    ctx.translate(target.x, target.y - (imageHeight + 13) * target.scale);
-    ctx.scale(.88 + .12 * Math.min(1, age / 160), .88 + .12 * Math.min(1, age / 160));
-    ctx.font = '800 15px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(255,255,250,.9)';
-    ctx.fillStyle = '#765043';
-    ctx.strokeText('소현님, 아니~', 0, 0);
-    ctx.fillText('소현님, 아니~', 0, 0);
     ctx.restore();
   }
 
@@ -401,8 +394,9 @@
         actor.forceMutedFallback = false;
         actor.video.volume = .125;
         if (actor.info.speciesKind === 'lion') { actor.roarFailed = false; actor.video.muted = true; startLionRoar(actor); }
+        else if (actor.info.speciesKind === 'cat') updateCatPlayback(actor);
         else {
-          actor.video.muted = actor.catAudioSuppressed;
+          actor.video.muted = false;
           if (actor.video.paused) requestVideoPlayback(actor, actor.video);
         }
       }
@@ -445,16 +439,15 @@
         if (actor.lastVideoTime - mediaTime > .5) {
           actor.videoLoopCount++;
           if (actor.info.speciesKind === 'cat') {
-            actor.catAudioSuppressed = actor.videoLoopCount % 2 === 1;
-            if (actor.soundEnabled && !actor.forceMutedFallback) actor.video.muted = actor.catAudioSuppressed;
+            actor.catAudioSuppressed = actor.videoLoopCount % 5 !== 0;
           }
         }
         actor.lastVideoTime = mediaTime;
+        if (actor.info.speciesKind === 'cat') updateCatPlayback(actor);
       }
       actor.x += actor.direction * actor.speed * dt;
       if (actor.info.mode === 'flight') actor.y = actor.baseY + Math.sin(now * .001 + actor.phase) * height * .035;
       drawActor();
-      drawCowExclamation(actor, now);
       drawLionOrderLine(actor);
       if (actor.x < -90 || actor.x > width + 90) finishActor(actor);
     } else if (now >= nextAnimalAt) addActor(now);
