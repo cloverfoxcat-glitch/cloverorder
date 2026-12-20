@@ -13,13 +13,13 @@
   const VIDEO_CHARACTERS = [
     { id: '꼬마', speciesKind: 'cat', mode: 'ground', src: './assets/animal-kkoma.webm' },
     { id: '아기 젖소', speciesKind: 'cow', mode: 'ground', src: './assets/animal-cow.webm' },
+    { id: '아기 젖소', speciesKind: 'cow', mode: 'ground', src: './assets/animal-cow.webm' },
     { id: '기린', speciesKind: 'giraffe', mode: 'ground', src: './assets/animal-giraffe.webm' },
     { id: '코끼리', speciesKind: 'elephant', mode: 'ground', src: './assets/animal-elephant.webm' },
     { id: '사자', speciesKind: 'lion', mode: 'ground', src: './assets/animal-lion.webm' }
   ];
   const TAU = Math.PI * 2;
   const RETURN_DELAY = 300000;
-  const CAT_TURN_WINDOWS = [[1.7, 3.5], [4.8, 6.5], [7.8, 8.7]];
   const particleTypes = [
     { name: '벚꽃', color: '#eaa9b9' }, { name: '클로버', color: '#80ad7d' },
     { name: '눈꽃', color: '#d7eaf2' }, { name: '낙엽', color: '#c98954' }
@@ -37,7 +37,15 @@
       const j = Math.floor(Math.random() * (i + 1));
       [result[i], result[j]] = [result[j], result[i]];
     }
-    if (result.length > 1 && result[0].id === lastCharacter) [result[0], result[1]] = [result[1], result[0]];
+    if (result.length > 1 && result[0].id === lastCharacter) {
+      const nextDifferent = result.findIndex((item, index) => index > 0 && item.id !== lastCharacter);
+      if (nextDifferent > 0) [result[0], result[nextDifferent]] = [result[nextDifferent], result[0]];
+    }
+    for (let i = 1; i < result.length; i++) {
+      if (result[i].id !== result[i - 1].id) continue;
+      const nextDifferent = result.findIndex((item, index) => index > i && item.id !== result[i - 1].id);
+      if (nextDifferent > i) [result[i], result[nextDifferent]] = [result[nextDifferent], result[i]];
+    }
     return result;
   };
 
@@ -109,10 +117,10 @@
       info, x: visible ? (fromLeft ? width * .18 : width * .82) : (fromLeft ? -72 : width + 72),
       y: rand(minY, maxY), baseY: 0, direction: fromLeft ? 1 : -1, scale: flying ? rand(.42, .52) : rand(.82, 1.02),
       speed: flying ? rand(.032, .043) : rand(.048, .060), phase: rand(0, TAU), video: null, videoReady: false, videoFailed: false,
-      soundEnabled: info.speciesKind === 'cat' || allowAudio || Math.random() < .2, videoTimer: 0, playRetryTimer: 0, playRetries: 0,
+      soundEnabled: info.speciesKind === 'cat' || info.speciesKind === 'cow' || allowAudio || Math.random() < .2, videoTimer: 0, playRetryTimer: 0, playRetries: 0,
       playPending: false, forceMutedFallback: false, videoCleanup: false,
       eventAt: now, roarAudio: null, roarFailed: false,
-      videoLoopCount: 0, lastVideoTime: 0, catAudioSuppressed: false
+      startOffset: info.speciesKind === 'cat' ? rand(0, 49.8) : 0, startOffsetApplied: info.speciesKind !== 'cat'
     };
     actor.baseY = actor.y;
     startActorVideo(actor);
@@ -208,26 +216,10 @@
     else failActor(target);
   }
 
-  function updateCatPlayback(target) {
-    const video = target?.video;
-    if (!video || target.info.speciesKind !== 'cat' || target.videoCleanup) return;
-    const mediaTime = video.currentTime || 0;
-    const turnWindow = CAT_TURN_WINDOWS.find(([start, end]) => mediaTime >= start && mediaTime < end);
-    if (target.catAudioSuppressed && turnWindow && !video.seeking) {
-      video.muted = true;
-      try {
-        video.currentTime = turnWindow[1] + .04;
-        target.lastVideoTime = turnWindow[1] + .04;
-      } catch (_) {}
-      return;
-    }
-    video.muted = !target.soundEnabled || target.forceMutedFallback || target.catAudioSuppressed || !turnWindow;
-  }
-
   function requestVideoPlayback(target, video) {
-    if (!target || target.video !== video || target.videoCleanup || target.playPending || !video.paused || isMuted || document.hidden) return;
+    if (!target || target.video !== video || target.videoCleanup || target.playPending || !video.paused || isMuted || document.hidden || !target.startOffsetApplied) return;
     video.volume = .125;
-    video.muted = !target.soundEnabled || target.forceMutedFallback || target.catAudioSuppressed || (target.info.speciesKind === 'lion' && !target.roarFailed);
+    video.muted = !target.soundEnabled || target.forceMutedFallback || (target.info.speciesKind === 'lion' && !target.roarFailed);
     let playback;
     target.playPending = true;
     try { playback = video.play(); }
@@ -254,18 +246,26 @@
     target.video = video;
     target.videoCleanup = false;
     video.loop = true;
-    video.muted = !target.soundEnabled || target.catAudioSuppressed || target.info.speciesKind === 'cat' || (target.info.speciesKind === 'lion' && !target.roarFailed);
+    video.muted = !target.soundEnabled || (target.info.speciesKind === 'lion' && !target.roarFailed);
     video.volume = .125;
     video.playsInline = true;
     video.preload = 'none';
     video.setAttribute('aria-hidden', 'true');
-    video.addEventListener('loadeddata', () => {
+    const markVideoReady = () => {
       if (actor !== target || target.video !== video || target.videoCleanup || isMuted || document.hidden) { stopActorVideo(target); return; }
+      if (video.seeking || !target.startOffsetApplied) return;
       if (target.videoTimer) clearTimeout(target.videoTimer);
       target.videoTimer = 0;
       target.videoReady = true;
       if (video.paused) requestVideoPlayback(target, video);
+    };
+    video.addEventListener('loadedmetadata', () => {
+      if (target.info.speciesKind !== 'cat' || target.startOffsetApplied || target.video !== video || target.videoCleanup) return;
+      target.startOffsetApplied = true;
+      try { video.currentTime = Math.min(target.startOffset, Math.max(0, video.duration - .05)); } catch (_) {}
     });
+    video.addEventListener('loadeddata', markVideoReady);
+    video.addEventListener('seeked', markVideoReady);
     video.addEventListener('error', () => {
       if (target.video !== video || target.videoCleanup) return;
       failActor(target);
@@ -394,7 +394,6 @@
         actor.forceMutedFallback = false;
         actor.video.volume = .125;
         if (actor.info.speciesKind === 'lion') { actor.roarFailed = false; actor.video.muted = true; startLionRoar(actor); }
-        else if (actor.info.speciesKind === 'cat') updateCatPlayback(actor);
         else {
           actor.video.muted = false;
           if (actor.video.paused) requestVideoPlayback(actor, actor.video);
@@ -434,17 +433,6 @@
       drawParticle(particle, now);
     }
     if (actor) {
-      if (actor.video) {
-        const mediaTime = actor.video.currentTime || 0;
-        if (actor.lastVideoTime - mediaTime > .5) {
-          actor.videoLoopCount++;
-          if (actor.info.speciesKind === 'cat') {
-            actor.catAudioSuppressed = actor.videoLoopCount % 5 !== 0;
-          }
-        }
-        actor.lastVideoTime = mediaTime;
-        if (actor.info.speciesKind === 'cat') updateCatPlayback(actor);
-      }
       actor.x += actor.direction * actor.speed * dt;
       if (actor.info.mode === 'flight') actor.y = actor.baseY + Math.sin(now * .001 + actor.phase) * height * .035;
       drawActor();
