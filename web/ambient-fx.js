@@ -3,7 +3,7 @@
 
   const canvas = document.createElement('canvas');
   canvas.setAttribute('aria-hidden', 'true');
-  canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:40;';
+  canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;overflow:visible;clip-path:none;contain:none;pointer-events:none;z-index:40;';
   document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d', { alpha: true });
   if (!ctx) return;
@@ -24,24 +24,13 @@
     { name: '벚꽃', color: '#eaa9b9' }, { name: '클로버', color: '#80ad7d' },
     { name: '눈꽃', color: '#d7eaf2' }, { name: '낙엽', color: '#c98954' }
   ];
-  const characterLines = {
-    '꼬마': ['정선님, 저 여기 있어요~', '정선님 주문장 확인 중!'],
-    '아기 젖소': ['아니~', '여기좀 봐봐요~~', '소현님, 저 왔어요!'],
-    '강아지': ['산책하는 기분이에요', '살금살금 지나가요'],
-    '기린': ['위에서 주문장 볼래요', '어... 금액이?'],
-    '코끼리': ['조심조심 지나갈게요', '천천히 갈게요'],
-    '사자': ['살금살금 지나가요', '여긴 조용하네']
-  };
-
   let width = 1, height = 1, ratio = 1;
   let particles = [], queue = [], lastCharacter = '', actor = null;
-  let frame = 0, loopRunning = false, lastTime = 0, logicalNow = 0;
+  let frame = 0, loopRunning = false, loopGeneration = 0, lastTime = 0, logicalNow = 0, nextAnimalAt = 0;
   let isMuted = false, returningAt = 0, wakeTimer = 0, mouseGraceUntil = 0, lastMouse = null;
-  let hasUserInteracted = false, lastDateActivationAt = -Infinity;
-  let bursts = [], traces = [], speech = [];
+  let lastDateActivationAt = -Infinity;
 
   const rand = (min, max) => min + Math.random() * (max - min);
-  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const shuffle = items => {
     const result = items.slice();
     for (let i = result.length - 1; i > 0; i--) {
@@ -84,16 +73,6 @@
     if (!particles.length) makeParticles();
   }
 
-  function roundedBox(x, y, w, h, radius) {
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.arcTo(x + w, y, x + w, y + h, radius);
-    ctx.arcTo(x + w, y + h, x, y + h, radius);
-    ctx.arcTo(x, y + h, x, y, radius);
-    ctx.arcTo(x, y, x + w, y, radius);
-    ctx.closePath();
-  }
-
   function drawParticle(p, time) {
     const sway = Math.sin(time * .00045 + p.phase) * p.sway;
     ctx.save();
@@ -117,7 +96,7 @@
     ctx.restore();
   }
 
-  function addActor(now, visible = false) {
+  function addActor(now, visible = false, allowAudio = false) {
     if (actor || !VIDEO_CHARACTERS.length) return;
     if (!queue.length) queue = shuffle(VIDEO_CHARACTERS);
     const info = queue.shift();
@@ -130,7 +109,8 @@
       info, x: visible ? (fromLeft ? width * .18 : width * .82) : (fromLeft ? -72 : width + 72),
       y: rand(minY, maxY), baseY: 0, direction: fromLeft ? 1 : -1, scale: flying ? rand(.42, .52) : rand(.82, 1.02),
       speed: flying ? rand(.032, .043) : rand(.048, .060), phase: rand(0, TAU), video: null, videoReady: false, videoFailed: false,
-      eventAt: now, speechAt: now + rand(3000, 8500)
+      soundEnabled: allowAudio || Math.random() < .2, videoTimer: 0, videoCleanup: false,
+      eventAt: now, roarAudio: null, roarFailed: false
     };
     actor.baseY = actor.y;
     startActorVideo(actor);
@@ -138,40 +118,95 @@
 
   function stopActorVideo(target) {
     const video = target?.video;
-    if (!video) return;
-    video.pause();
-    video.muted = true;
-    try { video.currentTime = 0; } catch (_) {}
-    video.removeAttribute('src');
-    video.load();
-    target.video = null;
-    target.videoReady = false;
+    if (target?.videoTimer) clearTimeout(target.videoTimer);
+    if (target) { target.videoTimer = 0; target.videoCleanup = true; target.video = null; target.videoReady = false; }
+    if (video) {
+      video.pause();
+      video.muted = true;
+      try { video.currentTime = 0; } catch (_) {}
+      video.removeAttribute('src');
+      video.load();
+      if (video.parentNode) video.remove();
+    }
+    stopRoarAudio(target);
+  }
+
+  function stopRoarAudio(target) {
+    const audio = target?.roarAudio;
+    if (!audio) return;
+    target.roarAudio = null;
+    audio.pause();
+    try { audio.currentTime = 0; } catch (_) {}
+    audio.removeAttribute('src');
+    audio.load();
+    if (audio.parentNode) audio.remove();
+  }
+
+  function fallbackToVideoAudio(target, video) {
+    if (target.video !== video || target.videoCleanup) return;
+    target.roarFailed = true;
+    stopRoarAudio(target);
+    video.volume = .25;
+    video.muted = false;
+    requestVideoPlayback(target, video);
+  }
+
+  function startLionRoar(target) {
+    if (target.info.speciesKind !== 'lion' || !target.soundEnabled || target.roarAudio || target.roarFailed || !target.video) return;
+    const audio = new Audio('./assets/lion_roar.mp3');
+    target.roarAudio = audio;
+    audio.preload = 'auto';
+    audio.volume = .25;
+    const fallback = () => { if (target.roarAudio === audio && target.video) fallbackToVideoAudio(target, target.video); };
+    audio.addEventListener('error', fallback, { once: true });
+    const attemptPlay = () => {
+      if (actor !== target || target.roarAudio !== audio || isMuted || document.hidden) return;
+      let playback;
+      try { playback = audio.play(); }
+      catch (error) {
+        if (error?.name === 'NotAllowedError') {
+          audio.muted = true;
+          try { audio.play()?.catch(() => {}); } catch (_) {}
+        } else fallback();
+        return;
+      }
+      playback?.catch(error => {
+        if (target.roarAudio !== audio || !target.video) return;
+        if (error?.name === 'NotAllowedError') {
+          audio.muted = true;
+          try { audio.play()?.catch(() => {}); } catch (_) {}
+        } else fallback();
+      });
+    };
+    audio.addEventListener('canplay', attemptPlay, { once: true });
+    audio.load();
+    attemptPlay();
   }
 
   function retryMuted(target, video) {
     if (target.video !== video || isMuted || document.hidden) return;
-    target.mutedFallback = true;
     video.muted = true;
-    try { video.play()?.catch(() => {}); } catch (_) {}
+    let playback;
+    try { playback = video.play(); }
+    catch (_) { failActor(target); return; }
+    playback?.catch(() => { if (target.video === video) failActor(target); });
   }
 
   function requestVideoPlayback(target, video) {
-    video.volume = 0.5;
-    if (target.mutedFallback && !hasUserInteracted) {
-      video.muted = true;
-      try { video.play()?.catch(() => {}); } catch (_) {}
-      return;
-    }
-    target.mutedFallback = false;
-    video.muted = false;
+    if (!target || target.video !== video || target.videoCleanup || isMuted || document.hidden) return;
+    video.volume = .25;
+    video.muted = !target.soundEnabled || (target.info.speciesKind === 'lion' && !target.roarFailed);
     let playback;
     try { playback = video.play(); }
     catch (error) {
-      if (error?.name === 'NotAllowedError' && !hasUserInteracted) retryMuted(target, video);
+      if (error?.name === 'NotAllowedError') retryMuted(target, video);
+      else failActor(target);
       return;
     }
     playback?.catch(error => {
-      if (error?.name === 'NotAllowedError' && !hasUserInteracted) retryMuted(target, video);
+      if (target.video !== video) return;
+      if (error?.name === 'NotAllowedError') retryMuted(target, video);
+      else failActor(target);
     });
   }
 
@@ -179,72 +214,52 @@
     if (!target?.info.src || target.video || target.videoFailed || isMuted || document.hidden) return;
     const video = document.createElement('video');
     target.video = video;
-    video.loop = true;
-    video.muted = false;
-    video.volume = 0.5;
+    target.videoCleanup = false;
+    video.loop = false;
+    video.muted = !target.soundEnabled || (target.info.speciesKind === 'lion' && !target.roarFailed);
+    video.volume = .25;
     video.playsInline = true;
     video.preload = 'none';
     video.setAttribute('aria-hidden', 'true');
     video.addEventListener('loadeddata', () => {
-      if (actor !== target || target.video !== video || isMuted || document.hidden) { stopActorVideo(target); return; }
+      if (actor !== target || target.video !== video || target.videoCleanup || isMuted || document.hidden) { stopActorVideo(target); return; }
+      if (target.videoTimer) clearTimeout(target.videoTimer);
+      target.videoTimer = 0;
       target.videoReady = true;
       if (video.paused) requestVideoPlayback(target, video);
-    }, { once: true });
-    video.addEventListener('error', () => { target.videoFailed = true; stopActorVideo(target); }, { once: true });
+    });
+    ['error', 'stalled', 'abort'].forEach(type => video.addEventListener(type, () => {
+      if (target.video !== video || target.videoCleanup) return;
+      failActor(target);
+    }));
+    video.addEventListener('ended', () => { if (target.video === video && !target.videoCleanup) finishActor(target); });
+    target.videoTimer = window.setTimeout(() => { if (target.video === video && !target.videoReady) failActor(target); }, 15000);
     video.src = target.info.src;
     video.load();
+    startLionRoar(target);
     requestVideoPlayback(target, video);
   }
 
+  function finishActor(target, failed = false) {
+    if (!target || actor !== target) { stopActorVideo(target); return; }
+    if (failed) target.videoFailed = true;
+    stopActorVideo(target);
+    actor = null;
+    nextAnimalAt = logicalNow + rand(1000, 3000);
+    restartAnimationLoop();
+  }
+
+  function failActor(target) { finishActor(target, true); }
+
   function drawActor() {
     if (!actor?.videoReady || !actor.video || actor.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-    const imageWidth = actor.info.mode === 'flight' ? 64 : 112;
+    const imageWidth = actor.info.mode === 'flight' ? 64 : actor.info.speciesKind === 'giraffe' ? 142 : 112;
     const imageHeight = imageWidth * actor.video.videoHeight / actor.video.videoWidth;
     const gait = actor.info.mode === 'flight' ? Math.sin(logicalNow * .001 + actor.phase) * 12 : Math.sin(logicalNow * .008 + actor.phase) * 1.2;
     ctx.save();
     ctx.translate(actor.x, actor.y + gait * actor.scale);
     ctx.scale(actor.direction * actor.scale, actor.scale);
     ctx.drawImage(actor.video, -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
-    ctx.restore();
-  }
-
-  function maybeSpeak(now) {
-    if (!actor || now < actor.speechAt || Math.random() > .28) return;
-    const lines = characterLines[actor.info.id] || [];
-    if (!lines.length) return;
-    speech.push({ text: lines[Math.floor(Math.random() * lines.length)], actor, start: now, duration: 2600 });
-    actor.speechAt = now + rand(14000, 24000);
-  }
-
-  function drawSpeech(item, now) {
-    const age = now - item.start;
-    if (age < 0 || age >= item.duration || item.actor !== actor) return;
-    const alpha = clamp(1 - Math.max(0, age - item.duration * .6) / (item.duration * .4), 0, 1);
-    const scale = .78 + .22 * clamp(age / 180, 0, 1);
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(item.actor.x + item.actor.direction * 15, item.actor.y - 66 * item.actor.scale);
-    ctx.scale(scale, scale);
-    ctx.font = '600 12px system-ui, sans-serif';
-    const w = Math.min(174, ctx.measureText(item.text).width + 20), h = 28;
-    roundedBox(-w / 2, -h / 2, w, h, 10);
-    ctx.fillStyle = 'rgba(255,255,250,.95)'; ctx.fill();
-    ctx.strokeStyle = '#dce7dc'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = '#40564a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(item.text, 0, 0, w - 12);
-    ctx.restore();
-  }
-
-  function puffAt(x, y) {
-    const color = ['#eab4c1', '#d8e7e9', '#d9c3a0', '#9ab99b'][Math.floor(Math.random() * 4)];
-    bursts.push({ x, y, start: logicalNow, life: 360, color,
-      dots: Array.from({ length: 5 }, () => ({ angle: rand(0, TAU), speed: rand(.025, .09), size: rand(1.2, 2.7) })) });
-  }
-
-  function drawPaw(x, y, alpha) {
-    ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = '#819287';
-    ctx.beginPath(); ctx.ellipse(x, y, 2, 1.6, 0, 0, TAU); ctx.fill();
-    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(x - 2 + i * 2, y - 2, .8, 0, TAU); ctx.fill(); }
     ctx.restore();
   }
 
@@ -257,20 +272,12 @@
       if (lastMouse && Math.hypot(x - lastMouse.x, y - lastMouse.y) < 3) return;
       lastMouse = { x, y };
     }
-    if (!isMuted) {
-      particles.forEach(p => puffAt(p.x, p.y));
-      if (actor) {
-        puffAt(actor.x, actor.y - 24);
-        traces.push({ kind: actor.info.speciesKind === 'cow' ? 'cow' : 'paw', x: actor.x, y: actor.y - 42,
-          direction: actor.direction, start: logicalNow, duration: actor.info.speciesKind === 'cow' ? 500 : 1000 });
-      }
-      isMuted = true;
-      returningAt = now + RETURN_DELAY;
-    } else returningAt = now + RETURN_DELAY;
+    isMuted = true;
+    returningAt = now + RETURN_DELAY;
     stopActorVideo(actor);
     actor = null;
-    speech = [];
-    startAnimationLoop();
+    canvas.style.display = 'none';
+    stopAnimationLoop();
     scheduleReturn();
   }
 
@@ -287,10 +294,12 @@
   }
 
   function startAnimationLoop() {
-    if (loopRunning || document.hidden) return;
+    if (document.hidden || isMuted) return;
+    if (frame) cancelAnimationFrame(frame);
     loopRunning = true;
     lastTime = 0;
-    frame = requestAnimationFrame(tick);
+    const generation = ++loopGeneration;
+    frame = requestAnimationFrame(time => tick(time, generation));
   }
 
   function stopAnimationLoop() {
@@ -298,6 +307,12 @@
     frame = 0;
     loopRunning = false;
     lastTime = 0;
+    loopGeneration++;
+  }
+
+  function restartAnimationLoop() {
+    stopAnimationLoop();
+    if (!isMuted && !document.hidden) startAnimationLoop();
   }
 
   function revealAnimations(allowAudio = false) {
@@ -305,18 +320,22 @@
     wakeTimer = 0;
     isMuted = false;
     returningAt = 0;
-    bursts = [];
-    traces = [];
-    speech = [];
-    if (!actor) addActor(logicalNow, true);
-    else if (allowAudio && actor.video) requestVideoPlayback(actor, actor.video);
+    canvas.style.display = 'block';
+    if (!actor) addActor(logicalNow, true, allowAudio);
+    else {
+      if (allowAudio) actor.soundEnabled = true;
+      if (!actor.video) startActorVideo(actor);
+      else if (allowAudio) {
+        if (actor.info.speciesKind === 'lion' && !actor.roarFailed) { actor.video.muted = true; startLionRoar(actor); }
+        else requestVideoPlayback(actor, actor.video);
+      }
+    }
     startAnimationLoop();
   }
 
   function showFromDate(event) {
     const now = performance.now();
     if (event.type === 'click') event.preventDefault();
-    hasUserInteracted = true;
     lastDateActivationAt = now;
     lastMouse = { x: event.clientX, y: event.clientY };
     mouseGraceUntil = now + 1500;
@@ -334,40 +353,8 @@
     }
   }
 
-  function drawBurst(burst, now) {
-    const t = clamp((now - burst.start) / burst.life, 0, 1);
-    ctx.save(); ctx.globalAlpha = (1 - t) * .65; ctx.strokeStyle = burst.color; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(burst.x, burst.y, 2 + t * 9, 0, TAU); ctx.stroke();
-    for (const dot of burst.dots) {
-      const d = dot.speed * (now - burst.start);
-      ctx.beginPath(); ctx.arc(burst.x + Math.cos(dot.angle) * d, burst.y + Math.sin(dot.angle) * d, dot.size * (1 - t * .65), 0, TAU);
-      ctx.fillStyle = burst.color; ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function drawTraces(now) {
-    traces = traces.filter(trace => now - trace.start < trace.duration);
-    for (const trace of traces) {
-      const progress = clamp((now - trace.start) / trace.duration, 0, 1);
-      if (trace.kind === 'cow') {
-        ctx.save(); ctx.globalAlpha = (1 - progress) * .6; ctx.fillStyle = '#8f756a';
-        ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText('아니~', trace.x, trace.y - progress * 12); ctx.restore();
-      } else {
-        for (let i = 0; i < 3; i++) drawPaw(trace.x + trace.direction * i * 6, trace.y - i * 5, (1 - progress) * .6);
-      }
-    }
-  }
-
   function draw(now, dt) {
     ctx.clearRect(0, 0, width, height);
-    if (isMuted) {
-      bursts = bursts.filter(burst => now - burst.start < burst.life);
-      bursts.forEach(burst => drawBurst(burst, now));
-      drawTraces(now);
-      return;
-    }
     for (const particle of particles) {
       particle.y += particle.speed * dt;
       particle.x = particle.baseX + Math.sin(now * .00032 + particle.phase) * particle.sway;
@@ -378,24 +365,14 @@
     if (actor) {
       actor.x += actor.direction * actor.speed * dt;
       if (actor.info.mode === 'flight') actor.y = actor.baseY + Math.sin(now * .001 + actor.phase) * height * .035;
-      if (actor.info.speciesKind === 'giraffe' && now > actor.speechAt && Math.random() < .001) {
-        const line = ['어... 금액이?', '기린도 깜짝!'][Math.floor(Math.random() * 2)];
-        speech.push({ text: line, actor, start: now, duration: 2400 });
-        actor.speechAt = now + rand(16000, 28000);
-      } else maybeSpeak(now);
       drawActor();
-      if (actor.x < -90 || actor.x > width + 90) {
-        stopActorVideo(actor);
-        actor = null;
-        nextAnimalAt = now + rand(1000, 3000);
-      }
+      if (actor.x < -90 || actor.x > width + 90) finishActor(actor);
     } else if (now >= nextAnimalAt) addActor(now);
-    speech = speech.filter(item => now - item.start < item.duration && item.actor === actor);
-    speech.forEach(item => drawSpeech(item, now));
   }
 
-  function tick(time) {
-    if (!loopRunning) return;
+  function tick(time, generation) {
+    if (!loopRunning || generation !== loopGeneration) return;
+    frame = 0;
     if (document.hidden) { stopAnimationLoop(); return; }
     const stamp = time || performance.now();
     const dt = lastTime ? Math.min(40, stamp - lastTime) : 16;
@@ -403,16 +380,9 @@
     logicalNow += dt;
     if (!isMuted && !actor && !nextAnimalAt) nextAnimalAt = logicalNow + 1200;
     draw(logicalNow, dt);
-    if (isMuted) {
-      if (bursts.length || traces.length) frame = requestAnimationFrame(tick);
-      else { stopAnimationLoop(); scheduleReturn(); }
-    } else frame = requestAnimationFrame(tick);
+    if (loopRunning && generation === loopGeneration) frame = requestAnimationFrame(nextTime => tick(nextTime, generation));
   }
 
-  const markUserInteracted = event => { if (event.isTrusted) hasUserInteracted = true; };
-  document.addEventListener('pointerdown', markUserInteracted, true);
-  document.addEventListener('click', markUserInteracted, true);
-  document.addEventListener('keydown', markUserInteracted, true);
   document.addEventListener('click', handleDateBadgeCapture, true);
   document.addEventListener('mousedown', handleDateBadgeCapture, true);
   document.addEventListener('pointerdown', handleDateBadgeCapture, true);
@@ -428,11 +398,12 @@
     if (document.hidden) {
       stopAnimationLoop();
       stopActorVideo(actor);
+      canvas.style.display = 'none';
       return;
     }
     if (isMuted && performance.now() >= returningAt) revealAnimations();
-    else if (isMuted) { if (bursts.length || traces.length) startAnimationLoop(); scheduleReturn(); }
-    else { if (actor) startActorVideo(actor); startAnimationLoop(); }
+    else if (isMuted) { canvas.style.display = 'none'; scheduleReturn(); }
+    else { canvas.style.display = 'block'; if (actor) startActorVideo(actor); startAnimationLoop(); }
   });
 
   queue = shuffle(VIDEO_CHARACTERS);
