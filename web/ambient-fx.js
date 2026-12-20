@@ -7,6 +7,10 @@
   document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d', { alpha: true });
   if (!ctx) return;
+  const characterSheet = new Image();
+  let characterSheetReady = false;
+  characterSheet.onload = () => { characterSheetReady = true; };
+  characterSheet.src = './ambient-characters.png';
 
   const TAU = Math.PI * 2;
   const DAY = 300000;
@@ -15,58 +19,58 @@
     '벚꽃': '#eaa9b9', '클로버': '#80ad7d', '눈꽃': '#d7eaf2', '낙엽': '#c98954'
   };
   const ANIMALS = [
-    { id: '꼬마', kind: 'cat', body: '#f4f0e8', dark: '#777b7d', small: true, friendly: true },
-    { id: '아기 젖소', kind: 'cow', body: '#f4ead5', dark: '#795b4d', small: true, friendly: true },
-    { id: '강아지', kind: 'dog', body: '#c99462', dark: '#79563e', small: true, friendly: true },
-    { id: '토끼', kind: 'rabbit', body: '#eee8e2', dark: '#c7b8b1', small: true, friendly: true },
-    { id: '여우', kind: 'fox', body: '#d8844e', dark: '#f4eee4', small: true, friendly: true },
-    { id: '호랑이', kind: 'tiger', body: '#e69748', dark: '#473b35', predator: true },
-    { id: '너구리', kind: 'raccoon', body: '#85847c', dark: '#464643', small: true, friendly: true },
-    { id: '양', kind: 'sheep', body: '#eee9dc', dark: '#b7b5a9', small: true, friendly: true },
-    { id: '악어', kind: 'crocodile', body: '#739b69', dark: '#476c4c', predator: true },
-    { id: '사자', kind: 'lion', body: '#dba957', dark: '#b97836', predator: true },
-    { id: '기린', kind: 'giraffe', body: '#e6b758', dark: '#976b3d', friendly: true },
-    { id: '퓨마', kind: 'puma', body: '#a87a59', dark: '#644c3e', predator: true },
-    { id: '치타', kind: 'cheetah', body: '#dcb071', dark: '#493d32', predator: true },
-    { id: '코끼리', kind: 'elephant', body: '#9aa9aa', dark: '#6e8285', friendly: true },
-    { id: '얼룩말', kind: 'zebra', body: '#eee9de', dark: '#42494a', friendly: true },
-    { id: '수달', kind: 'otter', body: '#9b7257', dark: '#674a3d', small: true, friendly: true },
-    { id: '알파카', kind: 'alpaca', body: '#f0e2bd', dark: '#c5a977', friendly: true },
-    { id: '말', kind: 'horse', body: '#aa7049', dark: '#3c2c25', friendly: true },
-    { id: '사슴', kind: 'deer', body: '#bc8554', dark: '#684536', small: true, friendly: true },
-    { id: '무스', kind: 'moose', body: '#876044', dark: '#473328', friendly: true },
-    { id: '불곰', kind: 'bear', body: '#906546', dark: '#513a2c', friendly: true },
-    { id: '판다', kind: 'panda', body: '#eee9df', dark: '#30312e', friendly: true },
-    { id: '레서판다', kind: 'redPanda', body: '#c66d42', dark: '#674237', small: true, friendly: true },
-    { id: '코알라', kind: 'koala', body: '#a8aaa4', dark: '#555958', small: true, friendly: true },
-    { id: '나무늘보', kind: 'sloth', body: '#a68a68', dark: '#594a3b', small: true, friendly: true },
-    { id: '고슴도치', kind: 'hedgehog', body: '#b99a70', dark: '#5e4835', small: true, friendly: true },
-    { id: '다람쥐', kind: 'squirrel', body: '#c17b45', dark: '#67402a', small: true, friendly: true },
-    { id: '비버', kind: 'beaver', body: '#9b704f', dark: '#5a4030', small: true, friendly: true },
-    { id: '스컹크', kind: 'skunk', body: '#343738', dark: '#1e2223', small: true, friendly: true },
-    { id: '미어캣', kind: 'meerkat', body: '#c3905c', dark: '#694c33', small: true, friendly: true },
-    { id: '카피바라', kind: 'capybara', body: '#ae835e', dark: '#634a37', friendly: true },
-    { id: '캥거루', kind: 'kangaroo', body: '#b7774c', dark: '#65422e', friendly: true },
-    { id: '펭귄', kind: 'penguin', body: '#384047', dark: '#24292d', small: true, friendly: true },
-    { id: '오리', kind: 'duck', body: '#997b42', dark: '#3f5538', small: true, friendly: true },
-    { id: '백조', kind: 'swan', body: '#f0ede3', dark: '#918c80', friendly: true },
-    { id: '홍학', kind: 'flamingo', body: '#e28b85', dark: '#9c5b59', friendly: true },
-    { id: '공작', kind: 'peacock', body: '#26777a', dark: '#17484d', friendly: true },
-    { id: '개구리', kind: 'frog', body: '#87a85f', dark: '#4d6846', small: true, friendly: true },
-    { id: '북극곰', kind: 'polarBear', body: '#edece5', dark: '#8d918e', friendly: true },
-    { id: '하이에나', kind: 'hyena', body: '#bb9365', dark: '#5f4a38', predator: true },
-    { id: '늑대', kind: 'wolf', body: '#989a92', dark: '#454a4b', predator: true },
-    { id: '두더지', kind: 'mole', body: '#756052', dark: '#44362e', small: true, friendly: true }
+    { id: '꼬마', kind: 'cat', body: '#f4f0e8', dark: '#777b7d', small: true, friendly: true, spriteIndex: 0 },
+    { id: '아기 젖소', kind: 'cow', body: '#f4ead5', dark: '#795b4d', small: true, friendly: true, spriteIndex: 1 },
+    { id: '강아지', kind: 'dog', body: '#c99462', dark: '#79563e', small: true, friendly: true, spriteIndex: 2 },
+    { id: '토끼', kind: 'rabbit', body: '#eee8e2', dark: '#c7b8b1', small: true, friendly: true, spriteIndex: 3 },
+    { id: '여우', kind: 'fox', body: '#d8844e', dark: '#f4eee4', small: true, friendly: true, spriteIndex: 4 },
+    { id: '호랑이', kind: 'tiger', body: '#e69748', dark: '#473b35', predator: true, spriteIndex: 5 },
+    { id: '너구리', kind: 'raccoon', body: '#85847c', dark: '#464643', small: true, friendly: true, spriteIndex: 6 },
+    { id: '양', kind: 'sheep', body: '#eee9dc', dark: '#b7b5a9', small: true, friendly: true, spriteIndex: 7 },
+    { id: '악어', kind: 'crocodile', body: '#739b69', dark: '#476c4c', predator: true, spriteIndex: 8 },
+    { id: '사자', kind: 'lion', body: '#dba957', dark: '#b97836', predator: true, spriteIndex: 9 },
+    { id: '기린', kind: 'giraffe', body: '#e6b758', dark: '#976b3d', friendly: true, spriteIndex: 10 },
+    { id: '퓨마', kind: 'puma', body: '#a87a59', dark: '#644c3e', predator: true, spriteIndex: 11 },
+    { id: '치타', kind: 'cheetah', body: '#dcb071', dark: '#493d32', predator: true, spriteIndex: 12 },
+    { id: '코끼리', kind: 'elephant', body: '#9aa9aa', dark: '#6e8285', friendly: true, spriteIndex: 13 },
+    { id: '얼룩말', kind: 'zebra', body: '#eee9de', dark: '#42494a', friendly: true, spriteIndex: 14 },
+    { id: '수달', kind: 'otter', body: '#9b7257', dark: '#674a3d', small: true, friendly: true, spriteIndex: 15 },
+    { id: '알파카', kind: 'alpaca', body: '#f0e2bd', dark: '#c5a977', friendly: true, spriteIndex: 16 },
+    { id: '말', kind: 'horse', body: '#aa7049', dark: '#3c2c25', friendly: true, spriteIndex: 17 },
+    { id: '사슴', kind: 'deer', body: '#bc8554', dark: '#684536', small: true, friendly: true, spriteIndex: 18 },
+    { id: '무스', kind: 'moose', body: '#876044', dark: '#473328', friendly: true, spriteIndex: 19 },
+    { id: '불곰', kind: 'bear', body: '#906546', dark: '#513a2c', friendly: true, spriteIndex: 20 },
+    { id: '판다', kind: 'panda', body: '#eee9df', dark: '#30312e', friendly: true, spriteIndex: 21 },
+    { id: '레서판다', kind: 'redPanda', body: '#c66d42', dark: '#674237', small: true, friendly: true, spriteIndex: 22 },
+    { id: '코알라', kind: 'koala', body: '#a8aaa4', dark: '#555958', small: true, friendly: true, spriteIndex: 23 },
+    { id: '나무늘보', kind: 'sloth', body: '#a68a68', dark: '#594a3b', small: true, friendly: true, spriteIndex: 24 },
+    { id: '고슴도치', kind: 'hedgehog', body: '#b99a70', dark: '#5e4835', small: true, friendly: true, spriteIndex: 25 },
+    { id: '다람쥐', kind: 'squirrel', body: '#c17b45', dark: '#67402a', small: true, friendly: true, spriteIndex: 26 },
+    { id: '비버', kind: 'beaver', body: '#9b704f', dark: '#5a4030', small: true, friendly: true, spriteIndex: 27 },
+    { id: '스컹크', kind: 'skunk', body: '#343738', dark: '#1e2223', small: true, friendly: true, spriteIndex: 28 },
+    { id: '미어캣', kind: 'meerkat', body: '#c3905c', dark: '#694c33', small: true, friendly: true, spriteIndex: 29 },
+    { id: '카피바라', kind: 'capybara', body: '#ae835e', dark: '#634a37', friendly: true, spriteIndex: 30 },
+    { id: '캥거루', kind: 'kangaroo', body: '#b7774c', dark: '#65422e', friendly: true, spriteIndex: 31 },
+    { id: '펭귄', kind: 'penguin', body: '#384047', dark: '#24292d', small: true, friendly: true, spriteIndex: 32 },
+    { id: '오리', kind: 'duck', body: '#997b42', dark: '#3f5538', small: true, friendly: true, spriteIndex: 33 },
+    { id: '백조', kind: 'swan', body: '#f0ede3', dark: '#918c80', friendly: true, spriteIndex: 34 },
+    { id: '홍학', kind: 'flamingo', body: '#e28b85', dark: '#9c5b59', friendly: true, spriteIndex: 35 },
+    { id: '공작', kind: 'peacock', body: '#26777a', dark: '#17484d', friendly: true, spriteIndex: 36 },
+    { id: '개구리', kind: 'frog', body: '#87a85f', dark: '#4d6846', small: true, friendly: true, spriteIndex: 37 },
+    { id: '북극곰', kind: 'polarBear', body: '#edece5', dark: '#8d918e', friendly: true, spriteIndex: 38 },
+    { id: '하이에나', kind: 'hyena', body: '#bb9365', dark: '#5f4a38', predator: true, spriteIndex: 39 },
+    { id: '늑대', kind: 'wolf', body: '#989a92', dark: '#454a4b', predator: true, spriteIndex: 40 },
+    { id: '두더지', kind: 'mole', body: '#756052', dark: '#44362e', small: true, friendly: true, spriteIndex: 41 }
   ];
   const BIRDS = [
-    { id: '앵무새', scale: .39, body: '#328c59', wing: '#176f49', breast: '#79b96a', parrot: true, hooked: true },
-    { id: '참새', scale: .31, body: '#a88461', wing: '#82684f', breast: '#d5b993' },
-    { id: '제비', scale: .33, body: '#263c4d', wing: '#203342', breast: '#b84d4b', throat: '#b84d4b', swallow: true },
-    { id: '까치', scale: .36, body: '#202e32', wing: '#253c3d', breast: '#f3f0e7', magpie: true },
-    { id: '독수리', scale: .47, body: '#765b48', wing: '#664e40', breast: '#f2eee3', eagle: true },
-    { id: '매', scale: .40, body: '#778c98', wing: '#5a7180', breast: '#dedbd1', falcon: true },
-    { id: '수리부엉이', scale: .43, body: '#947653', wing: '#705839', breast: '#e4d5b7', owl: true, orange: true },
-    { id: '올빼미', scale: .40, body: '#b49b72', wing: '#8b7657', breast: '#e8dfcc', owl: true }
+    { id: '앵무새', scale: .39, body: '#328c59', wing: '#176f49', breast: '#79b96a', parrot: true, hooked: true, spriteIndex: 42 },
+    { id: '참새', scale: .31, body: '#a88461', wing: '#82684f', breast: '#d5b993', spriteIndex: 43 },
+    { id: '제비', scale: .33, body: '#263c4d', wing: '#203342', breast: '#b84d4b', throat: '#b84d4b', swallow: true, spriteIndex: 44 },
+    { id: '까치', scale: .36, body: '#202e32', wing: '#253c3d', breast: '#f3f0e7', magpie: true, spriteIndex: 45 },
+    { id: '독수리', scale: .47, body: '#765b48', wing: '#664e40', breast: '#f2eee3', eagle: true, spriteIndex: 46 },
+    { id: '매', scale: .40, body: '#778c98', wing: '#5a7180', breast: '#dedbd1', falcon: true, spriteIndex: 47 },
+    { id: '수리부엉이', scale: .43, body: '#947653', wing: '#705839', breast: '#e4d5b7', owl: true, orange: true, spriteIndex: 48 },
+    { id: '올빼미', scale: .40, body: '#b49b72', wing: '#8b7657', breast: '#e8dfcc', owl: true, spriteIndex: 49 }
   ];
   const smallAnimalNames = new Set(ANIMALS.filter(animal => animal.small).map(animal => animal.id));
   const predatorNames = new Set(ANIMALS.filter(animal => animal.predator).map(animal => animal.id));
@@ -210,199 +214,49 @@
   }
 
   function drawAnimal(animal, time) {
+    if (!characterSheetReady) return;
     const info = animal.info;
-    const kind = info.kind;
-    const gait = time * (.0031 + animal.speed * .035) + animal.phase;
-    const step = Math.sin(gait);
-    const cycle = ((gait / TAU) % 1 + 1) % 1;
-    const neck = giraffeNeckFactor(animal, time);
-    const palettes = {
-      cat:['#f8f5ee','#d0cfca','#777b7c'], cow:['#fff7e8','#e8dbc3','#795b4d'], dog:['#efd1a8','#bd8d60','#73533d'],
-      rabbit:['#fff8f3','#e5d8d1','#98857d'], fox:['#f6c080','#d78049','#784733'], tiger:['#f5c978','#d98735','#4b3b30'],
-      raccoon:['#dedbd2','#929087','#464643'], sheep:['#fffaf0','#e8dfcf','#645f59'], crocodile:['#b2c48e','#78996a','#465f49'],
-      lion:['#f2d28c','#c3924b','#71492e'], giraffe:['#f7d681','#dfa94b','#83592e'], puma:['#dfc19b','#a87a59','#644c3e'],
-      cheetah:['#f7d99b','#d4a45e','#624b37'], elephant:['#d5d9d5','#9aa9aa','#5d7071'], zebra:['#fffdf5','#ded9cc','#343b3d'],
-      otter:['#d8b898','#9b7257','#533c31'], alpaca:['#fff6e5','#e4d1a9','#8b7554'], horse:['#e9c49c','#aa7049','#3c2c25'],
-      deer:['#f4dfb4','#bc8554','#684536'], moose:['#c9a17a','#876044','#473328'], bear:['#c89b72','#906546','#513a2c'],
-      panda:['#fbf7ed','#eee9df','#30312e'], redPanda:['#edb27b','#c66d42','#674237'], koala:['#deded8','#a8aaa4','#555958'],
-      sloth:['#d5c19b','#a68a68','#594a3b'], hedgehog:['#dec69c','#b99a70','#5e4835'], squirrel:['#efb780','#c17b45','#67402a'],
-      beaver:['#cda47d','#9b704f','#5a4030'], skunk:['#626565','#343738','#1e2223'], meerkat:['#edd0a0','#c3905c','#694c33'],
-      capybara:['#d1ad88','#ae835e','#634a37'], kangaroo:['#e6ad7f','#b7774c','#65422e'], penguin:['#5b636a','#384047','#24292d'],
-      duck:['#d4b96d','#997b42','#3f5538'], swan:['#fffdf7','#f0ede3','#918c80'], flamingo:['#f5b6a9','#e28b85','#9c5b59'],
-      peacock:['#58aaa4','#26777a','#17484d'], frog:['#bad28a','#87a85f','#4d6846'], polarBear:['#fffdf6','#edece5','#8d918e'],
-      hyena:['#e1c296','#bb9365','#5f4a38'], wolf:['#d7d4c8','#989a92','#454a4b'], mole:['#b79b87','#756052','#44362e']
-    };
-    const [light, mid, dark] = palettes[kind] || [info.body, info.body, info.dark];
-    const water = animal.action === 'spray';
-    const body = ctx.createLinearGradient(0, -62, 0, 2);
-    body.addColorStop(0, light); body.addColorStop(.52, mid); body.addColorStop(1, dark);
-    const ell = (x,y,rx,ry,fill=body,rot=0) => { ctx.fillStyle=fill; ctx.beginPath(); ctx.ellipse(x,y,rx,ry,rot,0,TAU); ctx.fill(); };
-    const stroke = (x1,y1,x2,y2,color=dark,w=1) => { ctx.strokeStyle=color; ctx.lineWidth=w; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); };
-    const shape = (points, fill, close=true) => { ctx.beginPath(); ctx.moveTo(points[0][0],points[0][1]); for (let i=1;i<points.length;i++) ctx.lineTo(points[i][0],points[i][1]); if(close)ctx.closePath(); ctx.fillStyle=fill; ctx.fill(); };
-    const birdsOnGround = ['penguin','duck','swan','flamingo','peacock'].includes(kind);
+    const cellWidth = characterSheet.naturalWidth / 5;
+    const cellHeight = characterSheet.naturalHeight / 10;
+    const column = info.spriteIndex % 5;
+    const row = Math.floor(info.spriteIndex / 5);
+    const gait = Math.sin(time * .003 + animal.phase) * .55;
+    const imageWidth = 96;
+    const imageHeight = imageWidth * cellHeight / cellWidth;
     ctx.save();
-    ctx.translate(animal.x, animal.y - Math.abs(Math.sin(gait*2))*.28);
-    ctx.scale(animal.direction*animal.scale, animal.scale);
-    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.translate(animal.x, animal.y + gait * animal.scale);
+    ctx.scale(animal.direction * animal.scale, animal.scale);
+    ctx.drawImage(characterSheet, column * cellWidth, row * cellHeight, cellWidth, cellHeight,
+      -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
 
-    // Back legs and tail sit behind the torso to keep a clear, natural silhouette.
-    const legXs = birdsOnGround ? [-1, 9] : kind==='crocodile' ? [-27,-18,18,28] : [-22,-14,10,18];
-    const legs = legXs.map((x,i)=>({x,phase:i%2?.5:0,front:i>=legXs.length/2}));
-    for (const leg of legs.filter(l=>!l.front)) drawLeg(leg);
-    ctx.strokeStyle=dark; ctx.lineWidth=kind==='crocodile'?7:kind==='elephant'?2:kind==='otter'?5:2.8; ctx.beginPath(); ctx.moveTo(-20,-21);
-    if(kind==='lion'){ctx.quadraticCurveTo(-36,-33+step*2,-42,-17);ctx.stroke();ell(-43,-15,4,5,'#4a382b');}
-    else if(kind==='cow'){ctx.quadraticCurveTo(-30,-35+step*2,-31,-46);ctx.stroke();ell(-31,-47,2,3,'#493b35');}
-    else if(kind==='crocodile'){ctx.quadraticCurveTo(-43,-20,-56,-12);ctx.lineTo(-67,-5);ctx.stroke();}
-    else if(kind==='elephant'){ctx.quadraticCurveTo(-29,-12,-32,-5);ctx.stroke();ell(-34,-3,2,3,dark);}
-    else if(['fox','raccoon','squirrel','redPanda','skunk'].includes(kind)){ctx.quadraticCurveTo(-36,-38+step*2,-49,-25+step*3);ctx.stroke();ell(-49,-25+step*3,kind==='squirrel'?12:9,kind==='skunk'?7:8,kind==='fox'?'#f0e7d7':mid);if(kind==='raccoon'||kind==='redPanda')for(let i=0;i<3;i++)stroke(-55+i*5,-28+step*3,-53+i*5,-21+step*3,'#e9e1d3',1.5);if(kind==='skunk')stroke(-55,-26,-41,-28,'#eeeae1',2);}
-    else if(kind==='horse'){ctx.quadraticCurveTo(-34,-28+step*2,-43,-13);ctx.stroke();ell(-43,-13,2,4,dark);}
-    else if(kind==='beaver'){ctx.quadraticCurveTo(-38,-16,-51,-10);ctx.stroke();ell(-55,-9,11,5,'#594335',-.2);}
-    else if(kind==='kangaroo'){ctx.quadraticCurveTo(-37,-13,-55,-3);ctx.stroke();}
-    else if(kind==='peacock'){ctx.quadraticCurveTo(-38,-32,-50,-22);ctx.stroke();}
-    else if(kind==='rabbit'){ctx.quadraticCurveTo(-32,-25,-34,-17);ctx.stroke();ell(-35,-16,4,4,'#faf6f1');}
-    else {ctx.quadraticCurveTo(-33,-27+step,-42,-22+step*2);ctx.stroke();}
-
-    // Torso profiles differ by species; long, low reptiles and tall-necked birds are distinct.
-    if(kind==='crocodile'){
-      ell(-8,-17,35,11,body); shape([[12,-25],[51,-23],[61,-19],[49,-13],[15,-14]],'#8eaa77');
-      for(let i=0;i<9;i++)shape([[-25+i*8,-26],[-22+i*8,-31],[-19+i*8,-26]],'#587553');
-      for(let i=0;i<7;i++)shape([[25+i*4,-23],[27+i*4,-27],[29+i*4,-23]],'#eee7d5');
-    } else if(kind==='elephant'){
-      ell(-3,-22,29,19,body); ell(-15,-15,12,8,'#b9c4c1');
-      ctx.save();ctx.translate(12,-33);ctx.rotate(Math.sin(time*.0015+animal.phase)*.13);ell(0,-3,22,20,'#718486',-.35);ell(2,-3,17,16,'#b4bfbd',-.35);ctx.restore();
-    } else if(kind==='giraffe'){
-      ell(-5,-19,26,14,body); const top=-50-(neck-1)*44, neckH=35+(neck-1)*44;
-      ctx.fillStyle=body;roundedBox(8,top,14,neckH,6);ctx.fill();
-      for(let i=0;i<7;i++){const y=-17-i*(neckH-5)/7,x=i%2?11:17;ell(x,y,3,3,'#a66e35');}
-    } else if(kind==='swan'||kind==='flamingo'){
-      ell(-5,-20,27,15,body);ell(-20,-22,10,7,light);
-      const sway=Math.sin(time*.0011+animal.phase)*1.3;ctx.strokeStyle=mid;ctx.lineWidth=kind==='flamingo'?7:8;ctx.beginPath();ctx.moveTo(13,-20);ctx.bezierCurveTo(24,-29,25+sway,-43,29+sway,-48);ctx.stroke();
-    } else if(kind==='penguin'){
-      ell(-2,-21,23,24,'#202a31');ell(3,-20,14,20,'#f2eee4');
-      ctx.save();ctx.translate(-18,-25);ctx.rotate(Math.sin(gait)*.08);shape([[0,0],[-10,9],[-5,20],[3,15]],'#29343b');ctx.restore();
-    } else if(kind==='duck'){
-      ell(-3,-20,24,14,body);ell(-14,-17,12,8,'#e5d2a0');shape([[-1,-28],[5,-34],[10,-28]],'#35604a');
-    } else if(kind==='peacock'){
-      ell(-4,-20,23,16,body);ell(-18,-21,10,7,'#4a9b89');
-      for(let i=0;i<7;i++){const x=-34+i*5.4;stroke(x,-34,x-4,-50+Math.abs(3-i)*2,'#276b70',2.2);ell(x-4,-50+Math.abs(3-i)*2,2.4,3,i%2?'#d9b85f':'#419a8c');}
-    } else if(kind==='frog'){
-      ell(-4,-19,21,13,body);ell(-19,-15,9,8,mid);ell(-18,-11,7,6,mid);
-      ctx.strokeStyle=dark;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(-18,-7);ctx.quadraticCurveTo(-28,0,-34,-4);ctx.moveTo(-12,-7);ctx.quadraticCurveTo(-20,2,-25,0);ctx.stroke();
-    } else {
-      const widths={rabbit:24,zebra:27,otter:27,capybara:25,bear:27,polarBear:28,moose:27};
-      ell(-3,-19,widths[kind]||23,kind==='bear'||kind==='polarBear'?16:14,body);
-      ell(-17,-20,kind==='kangaroo'?13:10,kind==='meerkat'?14:11,body);
-      ell(10,-21,11,11,body);
-      if(kind==='cow'){shape([[-20,-27],[-12,-31],[-4,-27],[-7,-20],[-17,-19]],'#795b4d');shape([[4,-18],[12,-22],[19,-17],[15,-11],[7,-12]],'#795b4d');}
-      if(kind==='tiger'||kind==='zebra'){for(let i=0;i<(kind==='zebra'?8:6);i++){const x=-25+i*(kind==='zebra'?6.5:8);ctx.beginPath();ctx.moveTo(x,-31);ctx.quadraticCurveTo(x+4,-23,x+2,-12);ctx.strokeStyle=dark;ctx.lineWidth=kind==='zebra'?2.5:2;ctx.stroke();}}
-      if(kind==='deer')for(let i=0;i<10;i++)ell(-23+(i%5)*8,-29+Math.floor(i/5)*8,1.2,1.5,'#f7e5c1');
-      if(kind==='hyena')for(let i=0;i<12;i++)ell(-27+(i%6)*8,-29+Math.floor(i/6)*10,1.3,1.5,'#574432');
-      if(kind==='skunk'){ctx.strokeStyle='#eeeae1';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-28,-29);ctx.quadraticCurveTo(-8,-36,7,-29);ctx.stroke();}
-      if(kind==='panda'){ell(-21,-27,6,8,'#292b2a');ell(7,-15,6,8,'#292b2a');}
-      if(kind==='horse'){ctx.strokeStyle=dark;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(8,-31);ctx.quadraticCurveTo(0,-42,15,-43);ctx.stroke();for(let i=0;i<5;i++)stroke(-27+i*5,-30,-30+i*5,-23,dark,1.2);}
-      if(kind==='lion'){ell(11,-28,21,20,'#a96d32');for(let i=0;i<12;i++){const a=i*TAU/12;ell(11+Math.cos(a)*18,-28+Math.sin(a)*17,5,7,i%2?'#c68c3c':'#9e632e',a);}ell(16,-28,12,13,'#e8bd74');}
-      if(kind==='alpaca'||kind==='sheep'){for(let i=0;i<(kind==='sheep'?14:11);i++){const a=i*TAU/(kind==='sheep'?14:11);ell(-3+Math.cos(a)*17,-20+Math.sin(a)*10,5,5,i%3?body:light);}}
-      if(kind==='hedgehog')for(let i=0;i<15;i++)stroke(-28+i*4,-27-(i%3),-30+i*4,-37-(i%2)*2,'#796143',1.1);
-      if(kind==='kangaroo'){ell(-13,-16,12,8,'#d9b294');stroke(9,-20,13,-10,dark,3);stroke(16,-20,20,-10,mid,3);}
-      if(kind==='sloth'){const reach=Math.sin(gait*.45)*2;stroke(7,-23,12+reach,-2,'#967c5c',5);stroke(16,-21,21-reach,-2,'#a48a68',4.5);}
-      if(kind==='mole'){ell(-16,-17,11,8,'#897263');ell(21,-16,12,8,'#917b6a');}
-      if(kind==='beaver'){ell(14,-17,9,6,'#b9916d');stroke(21,-19,25,-19,'#f0dfb9',1.5);}
-      if(kind==='capybara'){ell(13,-17,12,7,'#c5a17b');ell(-17,-22,7,5,'#bd9871');}
-      if(kind==='redPanda'){ell(-9,-15,15,6,'#eadcc9');}
-      if(kind==='duck'){ell(5,-25,10,7,'#496c4c');}
-      if(kind==='koala'){ell(9,-28,8,8,'#989c98');ell(25,-28,8,8,'#989c98');}
-      if(kind==='polarBear'){ell(-16,-28,12,8,'#fffdf6');}
+    // Keep the small action cues from the ambient interactions on top of the approved art.
+    if (info.kind === 'dog' && animal.action === 'pee') {
+      ctx.strokeStyle = 'rgba(226,194,116,.75)'; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(-17, -5); ctx.quadraticCurveTo(-20, 2, -18, 4); ctx.stroke();
     }
-
-    // Near legs complete a four-limb walk. Ground birds keep two short legs.
-    for (const leg of legs.filter(l=>l.front)) drawLeg(leg);
-
-    // Head, muzzle, ears, horns and species markings are individually recognizable.
-    const hx=kind==='swan'||kind==='flamingo'?30:kind==='horse'?20:kind==='crocodile'?19:17;
-    const hy=kind==='giraffe'?-50-(neck-1)*44:kind==='elephant'?-36:kind==='crocodile'?-26:kind==='swan'||kind==='flamingo'?-49:kind==='horse'||kind==='deer'||kind==='moose'?-38:kind==='alpaca'?-39:-33;
-    if(!['crocodile','elephant','swan','flamingo'].includes(kind)) ell(hx,hy,kind==='lion'?12:11,kind==='rabbit'?9:10,body);
-    if(['cat','fox','raccoon','puma','cheetah','tiger'].includes(kind)){
-      const ear=kind==='cat'?'#b6b1a7':kind==='fox'?'#b65f37':dark;
-      shape([[8,-37],[8,-49],[17,-38]],ear);shape([[19,-37],[24,-48],[28,-35]],ear);
-      if(kind==='cat'||kind==='fox'){ell(12,-41,2,4,'#d9a8a4');ell(23,-40,2,4,'#d9a8a4');}
-    } else if(kind==='cow'){
-      shape([[7,-37],[2,-39],[5,-33],[11,-34]],'#c89b83');shape([[22,-37],[30,-39],[27,-33],[22,-34]],'#c89b83');
-      shape([[10,-41],[8,-46],[16,-42]],'#eadbc4');shape([[19,-42],[23,-46],[25,-40]],'#eadbc4');
-    } else if(kind==='dog'){
-      ctx.save();ctx.translate(9,-37);ctx.rotate(Math.sin(gait+.4)*.07);shape([[-1,-2],[-10,5],[-5,13],[4,5]],'#80583d');ctx.restore();
-    } else if(kind==='rabbit'){
-      ctx.save();ctx.translate(11,-38);ctx.rotate(Math.sin(gait*.5)*.06);shape([[-3,0],[-7,-20],[-1,-28],[4,0]],'#d3b7ae');shape([[7,0],[5,-19],[12,-25],[14,1]],'#cdb0a8');shape([[-1,-2],[-3,-16],[0,-22],[3,-2]],'#e9b8b9');shape([[9,-2],[8,-15],[12,-20],[12,-1]],'#e9b8b9');ctx.restore();
-    } else if(kind==='giraffe'){
-      ell(17,hy-1,10,8,body);ell(25,hy+2,7,5,'#d5a54f');stroke(9,hy-5,7,hy-13,dark,2);stroke(20,hy-7,21,hy-14,dark,2);ell(7,hy-14,2.4,2.8,dark);ell(21,hy-15,2.4,2.8,dark);
-    } else if(kind==='elephant'){
-      ell(19,-34,17,18,'#78898a');ell(21,-36,15,16,body);ell(27,-41,6,6,'#bac4c2');
-      ctx.strokeStyle='#657779';ctx.lineWidth=7.5;ctx.beginPath();ctx.moveTo(31,-29);ctx.bezierCurveTo(38,-23,36+Math.sin(time*.002+animal.phase)*2,-15,33,-8);ctx.quadraticCurveTo(31,-3,36,-4);ctx.stroke();
-      ctx.strokeStyle='#bdc7c3';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(30,-29);ctx.bezierCurveTo(36,-22,34,-15,31,-9);ctx.stroke();
-    } else if(kind==='crocodile'){
-      ell(19,-28,8,8,body);ell(39,-23,19,6,'#91aa78');ell(21,-31,2.2,2.2,'#222c27');stroke(29,-17,48,-17,'#456345',.8);
-    } else if(kind==='swan'||kind==='flamingo'){
-      const sway=Math.sin(time*.0011+animal.phase)*1.3;ell(30+sway,-49,7,5,body);shape([[35+sway,-49],[44+sway,-48],[36+sway,-46]],kind==='swan'?'#d68d43':'#ad5145');
-    } else if(kind==='horse'||kind==='deer'||kind==='moose'||kind==='wolf'||kind==='hyena'){
-      shape([[9,hy-4],[7,hy-16],[16,hy-3]],dark);shape([[19,hy-3],[23,hy-15],[28,hy-1]],dark);
-      if(kind==='deer'||kind==='moose'){ctx.strokeStyle='#60432f';ctx.lineWidth=kind==='moose'?2.5:1.5;ctx.beginPath();ctx.moveTo(11,hy-8);ctx.quadraticCurveTo(3,hy-20,-2,hy-20);ctx.lineTo(-9,hy-26);ctx.moveTo(5,hy-17);ctx.lineTo(1,hy-23);ctx.moveTo(22,hy-8);ctx.quadraticCurveTo(30,hy-21,37,hy-19);ctx.lineTo(43,hy-25);ctx.stroke();}
-    } else if(['bear','polarBear','panda','koala','redPanda'].includes(kind)){
-      const ear=kind==='panda'?'#292b2b':kind==='koala'?'#989c98':dark;ell(8,hy-9,kind==='koala'?8:5,kind==='koala'?8:5,ear);ell(26,hy-9,kind==='koala'?8:5,kind==='koala'?8:5,ear);
-      if(kind==='koala'){ell(8,hy-9,4,4,'#d4b5aa');ell(26,hy-9,4,4,'#d4b5aa');}
-      if(kind==='panda'){ell(12,hy-2,4,5,dark,-.4);ell(23,hy-2,4,5,dark,.4);}
-    } else if(kind==='alpaca'||kind==='sheep'){
-      ell(18,hy-1,8,10,body);ell(9,hy-39,3.5,5,dark);ell(28,hy-39,3.5,5,dark);
-    } else if(kind==='sloth'||kind==='hedgehog'||kind==='squirrel'||kind==='beaver'||kind==='skunk'||kind==='meerkat'||kind==='capybara'||kind==='kangaroo'||kind==='mole'){
-      const e=kind==='mole'?'#8e6f60':dark;ell(10,hy-8,4,4,e);ell(25,hy-8,4,4,e);
-      if(kind==='sloth'){ell(13,hy-1,4,4,'#d8c7a8');ell(22,hy-1,4,4,'#d8c7a8');}
-      if(kind==='hedgehog')for(let i=0;i<8;i++)stroke(7+i*2.4,hy-10,6+i*2.4,hy-16-(i%3),dark,.8);
+    if (info.kind === 'elephant' && animal.action === 'spray') {
+      ctx.strokeStyle = 'rgba(104,191,226,.85)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(39, -30); ctx.quadraticCurveTo(45, -27, 49, -35); ctx.stroke();
+      for (let i = 0; i < 4; i++) { ctx.fillStyle = '#7bc5e2'; ctx.beginPath(); ctx.arc(46 + i * 2, -35 - (i % 2) * 3, 1, 0, TAU); ctx.fill(); }
     }
-    // Soft muzzle, nostrils, eye glints and species-specific facial markings.
-    if(['duck','penguin','peacock'].includes(kind)){
-      shape([[25,hy+1],[35,hy-1],[37,hy+2],[26,hy+4]],kind==='penguin'?'#e69b48':kind==='duck'?'#d6a33d':'#e1bd59');
-    } else if(kind!=='crocodile'&&kind!=='elephant'&&kind!=='swan'&&kind!=='flamingo'){
-      const muzzle=['horse','deer','moose'].includes(kind)?[21,hy+5,7,4.5]:kind==='bear'||kind==='polarBear'?[24,hy+3,7,5]:kind==='panda'?[24,hy+3,7,5]:kind==='wolf'||kind==='hyena'?[23,hy+3,8,5]:kind==='cow'?[24,-28,7,5]:[24,hy+3,6,4];
-      ell(...muzzle,kind==='cow'?'#e6a1a0':kind==='panda'?'#f1ece1':kind==='polarBear'?'#dedbd2':'#e5d2b6');
-      ell(muzzle[0]+3,muzzle[1]-1,1.8,1.5,kind==='cow'?'#88595a':'#473a32');
+    if (info.kind === 'alpaca' && animal.action === 'spit') {
+      ctx.fillStyle = '#a9bd83'; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(38 + i * 5, -34 + i * 2, 1.4, 0, TAU); ctx.fill(); }
     }
-    if(kind==='crocodile'){ctx.strokeStyle='#262b25';ctx.lineWidth=1;ctx.beginPath();ctx.arc(20,-31,1.6,0,TAU);ctx.fillStyle='#262b25';ctx.fill();}
-    else if(kind!=='elephant'){
-      const ex=kind==='cow'||kind==='dog'||kind==='fox'?20:18;
-      const ey=kind==='giraffe'?hy-1:kind==='swan'||kind==='flamingo'?-50:kind==='penguin'?-37:hy-2;
-      ell(ex,ey,2.2,2.4,'#f3eadb');ell(ex+.5,ey,1.2,1.5,'#282a27');ell(ex+.9,ey-.7,.45,.55,'#fff');
-      if(['cat','rabbit','fox'].includes(kind)){ell(13,hy-1,2,2,'#282a27');ell(22,hy-1,2,2,'#282a27');}
+    if (info.kind === 'cat' && animal.action === 'tap') {
+      ctx.strokeStyle = '#e4d1a9'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(12, -22); ctx.lineTo(25, -31); ctx.stroke();
     }
-    if(kind==='tiger')for(let i=0;i<3;i++)stroke(9+i*7,-40,13+i*6,-34,dark,1.7);
-    if(kind==='cheetah')for(let i=0;i<18;i++)ell(-20+(i%7)*6.2,-28+Math.floor(i/7)*7,1,1.25,'#49392e');
-    if(kind==='raccoon'){shape([[7,-36],[28,-36],[28,-29],[7,-29]],'#4c4d4b');}
-    if(kind==='cat'){stroke(10,-43,16,-39,'#666b6b',1);stroke(20,-39,25,-44,'#666b6b',1);}
-    if(kind==='cow'){ctx.beginPath();ctx.moveTo(15,-23);ctx.quadraticCurveTo(18,-20,22,-23);ctx.strokeStyle='#9b625d';ctx.lineWidth=1;ctx.stroke();ell(0,-2,3,3,'#d8ae50');stroke(0,-15,0,-3,'#8a7444',.9);}
-    if(kind==='lion'){ell(17,-30,6,7,'#f0d2a0');ell(28,-30,5,5,'#e9c78d');}
-    if(kind==='fox'){shape([[8,-28],[22,-23],[15,-18],[7,-21]],'#f0e7d7');}
-    if(kind==='zebra')for(let i=0;i<3;i++)stroke(9+i*6,-43,13+i*5,-25,'#343b3d',1.6);
-    if(kind==='otter'){ell(21,-30,3,2.1,'#49372f');for(let i=0;i<3;i++)stroke(25,-26+i*2,31,-27+i*2,'#5f5549',.6);}
-    if(kind==='puma')ell(20,-27,7,5,'#d4b996');
-    if(kind==='dog'){ell(25,-29,2.3,1.8,'#332a25');if(animal.action==='pee'){ctx.strokeStyle='rgba(226,194,116,.8)';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-12,-4);ctx.quadraticCurveTo(-15,3,-13,4);ctx.stroke();}}
-    if(kind==='rabbit'){ell(23,-30,1.5,1.3,'#bd777c');ell(-24,-15,3,3,'#f5efeb');}
-    if(kind==='cow'&&animal.accessory) { /* retain small accessories without obscuring the face */ }
-    if(kind==='elephant'&&water){ctx.strokeStyle='rgba(104,191,226,.8)';ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(36,-4);ctx.quadraticCurveTo(41,-1,45,-8);ctx.stroke();for(let i=0;i<4;i++)ell(42+i*2,-9-(i%2)*4,1,1,'#7bc5e2');}
-    if(kind==='cat'&&animal.action==='tap'){stroke(14,-19,24,-28,light,3);ell(25,-29,2.5,2,light);}
-    if(kind==='alpaca'&&animal.action==='spit')for(let i=0;i<3;i++)ell(29+i*6,-27+i*2,1.5,1.5,'#a9bd83');
-    if(animal.accessory)drawAccessory(animal,ell,stroke,kind==='giraffe'?-50-(neck-1)*44:0);
+    if (animal.accessory) {
+      const headX = info.kind === 'crocodile' ? 28 : info.kind === 'giraffe' ? 16 : 18;
+      const headY = info.kind === 'giraffe' ? -imageHeight + 8 : -imageHeight + 8;
+      if (animal.accessory === 'scarf') {
+        ctx.fillStyle = '#cf9b83'; roundedBox(-10, -24, 22, 5, 2); ctx.fill();
+      } else {
+        ctx.save(); ctx.translate(headX, headY); ctx.rotate(-.35);
+        ctx.fillStyle = animal.accessory === 'leaf' ? '#7eaa75' : animal.accessory === 'maple' ? '#c77d4d' : '#efb3bc';
+        ctx.beginPath(); ctx.ellipse(0, -3, 3, 6, 0, 0, TAU); ctx.fill(); ctx.restore();
+      }
+    }
     ctx.restore();
-
-    function drawLeg(leg){
-      const progress=(cycle+leg.phase)%1, stride=kind==='elephant'?4.6:kind==='crocodile'?3:4;
-      let swing=0,lift=0;
-      if(progress<.64)swing=stride*(1-progress/.64*2);else{const t=(progress-.64)/.36;swing=-stride+stride*2*t;lift=Math.sin(Math.PI*t)*(kind==='elephant'?1.3:2.3);}
-      const top=birdsOnGround?-11:-17;
-      ctx.save();ctx.globalAlpha=leg.front?1:.68;ctx.strokeStyle=leg.front?dark:'#62645d';
-      ctx.lineWidth=kind==='elephant'?7:kind==='giraffe'||kind==='deer'||kind==='moose'||kind==='flamingo'?2.8:kind==='bear'||kind==='polarBear'?5:3.5;
-      ctx.beginPath();ctx.moveTo(leg.x,top);ctx.quadraticCurveTo(leg.x+swing*.12,(top-17)*.52,leg.x+swing*.48,-8-lift*.2);ctx.quadraticCurveTo(leg.x+swing,-4-lift,leg.x+swing,-1-lift);ctx.stroke();
-      if(birdsOnGround){stroke(leg.x+swing,-2-lift,leg.x+swing+4,-2-lift,kind==='flamingo'?'#c97764':'#c08e4d',1.3);}
-      else ell(leg.x+swing+1,-1-lift,kind==='elephant'?5.5:2.3,kind==='elephant'?2.8:1.3,kind==='elephant'?'#77898a':dark);
-      if(kind==='mole'&&leg.front)for(let i=0;i<3;i++)stroke(leg.x+swing+2,-1+i*.3,leg.x+swing+4.5,-.5+i*.3,'#d4b19c',.7);
-      ctx.restore();
-    }
   }
 
   function drawAccessory(animal, ellipse, line, giraffeTop) {
@@ -530,6 +384,19 @@
 
   function drawBird(bird, time) {
     const info = bird.info;
+    if (characterSheetReady) {
+      const cellWidth = characterSheet.naturalWidth / 5;
+      const cellHeight = characterSheet.naturalHeight / 10;
+      const column = info.spriteIndex % 5;
+      const row = Math.floor(info.spriteIndex / 5);
+      const imageWidth = 92, imageHeight = imageWidth * cellHeight / cellWidth;
+      ctx.save(); ctx.translate(bird.x, bird.y); ctx.scale(bird.direction * info.scale, info.scale);
+      ctx.drawImage(characterSheet, column * cellWidth, row * cellHeight, cellWidth, cellHeight,
+        -imageWidth / 2, -imageHeight / 2, imageWidth, imageHeight);
+      if (bird.hasClover && !bird.cloverDropped) drawCloverToken(38, -imageHeight / 2, 1, .65);
+      ctx.restore();
+      return;
+    }
     ctx.save(); ctx.translate(bird.x, bird.y);
     const heading = bird.direction;
     ctx.scale(heading * info.scale, info.scale);
