@@ -215,7 +215,7 @@
     const video = document.createElement('video');
     target.video = video;
     target.videoCleanup = false;
-    video.loop = false;
+    video.loop = true;
     video.muted = !target.soundEnabled || (target.info.speciesKind === 'lion' && !target.roarFailed);
     video.volume = .25;
     video.playsInline = true;
@@ -326,7 +326,7 @@
       if (allowAudio) actor.soundEnabled = true;
       if (!actor.video) startActorVideo(actor);
       else if (allowAudio) {
-        if (actor.info.speciesKind === 'lion' && !actor.roarFailed) { actor.video.muted = true; startLionRoar(actor); }
+        if (actor.info.speciesKind === 'lion') { actor.roarFailed = false; actor.video.muted = true; startLionRoar(actor); }
         else requestVideoPlayback(actor, actor.video);
       }
     }
