@@ -9,6 +9,12 @@
   if (!ctx) return;
   let characterSheet = new Image();
   let characterSheetReady = false;
+  const ANIMAL_VIDEO_ASSETS = {
+    cat: './assets/animal-kkoma.webm', cow: './assets/animal-cow.webm',
+    dog: './assets/animal-dog.webm', giraffe: './assets/animal-giraffe.webm',
+    elephant: './assets/animal-elephant.webm', lion: './assets/animal-lion.webm'
+  };
+  let directAudioMode = false, activeAnimalVideo = null;
 
   const TAU = Math.PI * 2;
   const DAY = 300000;
@@ -121,7 +127,8 @@
 
       ANIMALS = groundSprites.map(sprite => {
         const traits = GROUND_TRAITS[sprite.id] || { kind: sprite.id, small: true, friendly: true };
-        return { ...traits, id: sprite.name, spriteId: sprite.id, kind: sprite.kind, speciesKind: traits.kind, sprite };
+        return { ...traits, id: sprite.name, spriteId: sprite.id, kind: sprite.kind, speciesKind: traits.kind, sprite,
+          videoAsset: ANIMAL_VIDEO_ASSETS[traits.kind] || '' };
       });
       BIRDS = birdSprites.map(sprite => ({
         ...(BIRD_TRAITS[sprite.id] || { scale: .36, body: '#647064', wing: '#465446', breast: '#ddd9c9' }),
@@ -246,6 +253,60 @@
     return 2.35 - 1.35 * clamp((age - 1300) / 800, 0, 1);
   }
 
+  function stopAnimalVideo(animal) {
+    const video = animal?.video;
+    if (!video) return;
+    video.pause();
+    video.muted = true;
+    video.removeAttribute('src');
+    video.load();
+    animal.video = null;
+    animal.videoReady = false;
+    if (activeAnimalVideo === animal) activeAnimalVideo = null;
+  }
+
+  function stopAllAnimalVideos() {
+    for (const animal of animals) stopAnimalVideo(animal);
+    activeAnimalVideo = null;
+  }
+
+  function startLazyAnimalVideo(animal) {
+    if (!animal?.info.videoAsset || animal.video || animal.videoFailed || activeAnimalVideo || isMuted || document.hidden) return;
+    const video = document.createElement('video');
+    animal.video = video;
+    animal.videoReady = false;
+    activeAnimalVideo = animal;
+    video.loop = true;
+    video.muted = !directAudioMode;
+    video.playsInline = true;
+    video.preload = 'none';
+    video.setAttribute('aria-hidden', 'true');
+    video.addEventListener('loadeddata', () => {
+      if (animal.video !== video || !animals.includes(animal) || isMuted || document.hidden) {
+        stopAnimalVideo(animal);
+        return;
+      }
+      animal.videoReady = true;
+      video.muted = !directAudioMode;
+      video.play().catch(() => { video.muted = true; directAudioMode = false; });
+    }, { once: true });
+    video.addEventListener('error', () => { animal.videoFailed = true; stopAnimalVideo(animal); }, { once: true });
+    video.src = animal.info.videoAsset;
+    video.load();
+    video.play().catch(() => {});
+  }
+
+  function resumeAnimalVideoAudio() {
+    if (!directAudioMode) return;
+    if (activeAnimalVideo?.video) {
+      activeAnimalVideo.video.muted = false;
+      activeAnimalVideo.video.play().catch(() => {});
+    } else {
+      const next = animals.find(animal => animal.info.videoAsset && !animal.video && !animal.videoFailed);
+      if (next) startLazyAnimalVideo(next);
+    }
+  }
+
   function drawAnimal(animal, time) {
     if (!characterSheetReady) return;
     const info = animal.info;
@@ -253,14 +314,16 @@
     // The approved art is a walking pose. Keep its motion continuous and subtle
     // while making the travel across the ground visibly readable.
     const gait = Math.sin(time * .008 + animal.phase) * 1.15;
+    const videoReady = animal.videoReady && animal.video?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
     const fit = Math.min(1, 132 / (106 * sh / sw));
-    const imageWidth = 106 * fit, imageHeight = imageWidth * sh / sw;
+    const imageWidth = 106 * fit;
+    const imageHeight = videoReady ? imageWidth * animal.video.videoHeight / animal.video.videoWidth : imageWidth * sh / sw;
     ctx.save();
     ctx.translate(animal.x, animal.y + gait * animal.scale);
     ctx.rotate(Math.sin(time * .008 + animal.phase) * .012);
     ctx.scale(animal.direction * animal.scale, animal.scale);
-    ctx.drawImage(characterSheet, sx, sy, sw, sh,
-      -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
+    if (videoReady) ctx.drawImage(animal.video, -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
+    else ctx.drawImage(characterSheet, sx, sy, sw, sh, -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
 
     // Keep the small action cues from the ambient interactions on top of the approved art.
     if (info.speciesKind === 'dog' && animal.action === 'pee') {
@@ -376,9 +439,10 @@
     lastTime = 0;
   }
 
-  function revealAnimations() {
+  function revealAnimations(allowAudio = false) {
     clearWakeTimer();
     isMuted = false;
+    directAudioMode = Boolean(allowAudio);
     mutedUntil = 0;
     returningAt = 0;
     bursts = [];
@@ -391,6 +455,7 @@
       addBird(logicalNow, true);
       nextBirdAt = logicalNow + rand(15000, 26000);
     }
+    if (directAudioMode) resumeAnimalVideoAudio();
     startAnimationLoop();
   }
 
@@ -400,7 +465,7 @@
     lastDateActivationAt = now;
     lastMouse = { x: event.clientX, y: event.clientY };
     mouseGraceUntil = now + 1500;
-    revealAnimations();
+    revealAnimations(true);
   }
 
   function handleDateBadgeCapture(event) {
@@ -499,11 +564,13 @@
       birds.forEach(b => puffAt(b.x, b.y, .8));
       droppedClovers.forEach(clover => puffAt(clover.x, clover.y, .45));
       isMuted = true;
+      directAudioMode = false;
       mutedUntil = now + DAY;
     } else {
       mutedUntil = now + DAY;
     }
     returningAt = Math.max(now + 360, mutedUntil);
+    stopAllAnimalVideos();
     animals = []; birds = []; bubblesOnStage = []; droppedClovers = [];
     if (document.hidden) stopAnimationLoop();
     else startAnimationLoop();
@@ -534,6 +601,7 @@
       actionAt: now + (info.speciesKind === 'giraffe' ? rand(18000, 35000) : rand(4200, 9500)), fleeUntil: 0, eventAt: 0 };
     animals.push(animal);
     animal.fromLeft = fromLeft;
+    startLazyAnimalVideo(animal);
     if (Math.random() < .52) sayForAnimal(animal, now, rand(1200, 3500));
   }
 
@@ -618,9 +686,14 @@
       if (animal.fleeUntil && now > animal.fleeUntil) { animal.speed = rand(.048, .060); animal.fleeUntil = 0; }
       animal.x += animal.direction * animal.speed * dt;
     }
-    const previousCount = animals.length;
+    const previousAnimals = animals.slice();
     animals = animals.filter(a => a.x > -72 && a.x < width + 72);
-    if (animals.length < previousCount) nextAnimalAt = now + rand(1000, 3000);
+    for (const animal of previousAnimals) if (!animals.includes(animal)) stopAnimalVideo(animal);
+    if (animals.length < previousAnimals.length) nextAnimalAt = now + rand(1000, 3000);
+    if (!activeAnimalVideo) {
+      const nextVideoAnimal = animals.find(animal => animal.info.videoAsset && !animal.video && !animal.videoFailed);
+      if (nextVideoAnimal) startLazyAnimalVideo(nextVideoAnimal);
+    }
     maybeInteractions(now);
     if (ANIMALS.length && animals.length < 2 && now >= nextAnimalAt) {
       addAnimal(now); nextAnimalAt = now + rand(1400, 2600);
@@ -744,10 +817,14 @@
   window.addEventListener('wheel', hideForMouse, { passive: true });
   window.addEventListener('keydown', hideForMouse, { passive: true });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { stopAnimationLoop(); return; }
+    if (document.hidden) { stopAnimationLoop(); directAudioMode = false; stopAllAnimalVideos(); return; }
     if (isMuted && performance.now() >= returningAt) revealAnimations();
     else if (isMuted) { if (bursts.length || mouseTraces.length) startAnimationLoop(); scheduleReturn(); }
-    else startAnimationLoop();
+    else {
+      startAnimationLoop();
+      const nextVideoAnimal = animals.find(animal => animal.info.videoAsset && !animal.video && !animal.videoFailed);
+      if (nextVideoAnimal) startLazyAnimalVideo(nextVideoAnimal);
+    }
   });
   resize();
   startAnimationLoop();
