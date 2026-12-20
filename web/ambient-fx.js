@@ -312,6 +312,29 @@
     ctx.restore();
   }
 
+  function drawLionOrderLine(target) {
+    if (target.info.speciesKind !== 'lion' || !target.videoReady || !target.video?.videoWidth) return;
+    const mediaTime = target.video.currentTime || 0;
+    // The supplied clip opens its mouth near 5–7 seconds. Keep the line above the mane.
+    if (mediaTime < 5 || mediaTime > 6.8) return;
+    const imageWidth = 112;
+    const imageHeight = imageWidth * target.video.videoHeight / target.video.videoWidth;
+    const progress = Math.min(1, (mediaTime - 5) / .16, (6.8 - mediaTime) / .3);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, progress);
+    ctx.translate(target.x, target.y - (imageHeight + 16) * target.scale);
+    ctx.font = '800 16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255,255,250,.94)';
+    ctx.fillStyle = '#765043';
+    ctx.strokeText('주문~', 0, 0);
+    ctx.fillText('주문~', 0, 0);
+    ctx.restore();
+  }
+
   function hideForInput(event) {
     const now = performance.now();
     if (['mousedown', 'pointerdown', 'click', 'mousemove'].includes(event.type) && dateBadgeFromTarget(event.target)) return;
@@ -432,6 +455,7 @@
       if (actor.info.mode === 'flight') actor.y = actor.baseY + Math.sin(now * .001 + actor.phase) * height * .035;
       drawActor();
       drawCowExclamation(actor, now);
+      drawLionOrderLine(actor);
       if (actor.x < -90 || actor.x > width + 90) finishActor(actor);
     } else if (now >= nextAnimalAt) addActor(now);
   }
