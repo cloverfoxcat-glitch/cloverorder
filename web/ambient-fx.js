@@ -59,14 +59,14 @@
     { id: '두더지', kind: 'mole', body: '#756052', dark: '#44362e', small: true, friendly: true }
   ];
   const BIRDS = [
+    { id: '앵무새', scale: .39, body: '#328c59', wing: '#176f49', breast: '#79b96a', parrot: true, hooked: true },
     { id: '참새', scale: .31, body: '#a88461', wing: '#82684f', breast: '#d5b993' },
     { id: '제비', scale: .33, body: '#263c4d', wing: '#203342', breast: '#b84d4b', throat: '#b84d4b', swallow: true },
     { id: '까치', scale: .36, body: '#202e32', wing: '#253c3d', breast: '#f3f0e7', magpie: true },
     { id: '독수리', scale: .47, body: '#765b48', wing: '#664e40', breast: '#f2eee3', eagle: true },
     { id: '매', scale: .40, body: '#778c98', wing: '#5a7180', breast: '#dedbd1', falcon: true },
     { id: '수리부엉이', scale: .43, body: '#947653', wing: '#705839', breast: '#e4d5b7', owl: true, orange: true },
-    { id: '올빼미', scale: .40, body: '#b49b72', wing: '#8b7657', breast: '#e8dfcc', owl: true },
-    { id: '앵무새', scale: .39, body: '#328c59', wing: '#176f49', breast: '#79b96a', parrot: true, hooked: true }
+    { id: '올빼미', scale: .40, body: '#b49b72', wing: '#8b7657', breast: '#e8dfcc', owl: true }
   ];
   const smallAnimalNames = new Set(ANIMALS.filter(animal => animal.small).map(animal => animal.id));
   const predatorNames = new Set(ANIMALS.filter(animal => animal.predator).map(animal => animal.id));
@@ -210,419 +210,199 @@
   }
 
   function drawAnimal(animal, time) {
-    const info = animal.info, kind = info.kind;
-    const gait = time * (.0034 + animal.speed * .05) + animal.phase;
-    const step = Math.sin(gait), gaitCycle = ((gait / TAU) % 1 + 1) % 1;
+    const info = animal.info;
+    const kind = info.kind;
+    const gait = time * (.0031 + animal.speed * .035) + animal.phase;
+    const step = Math.sin(gait);
+    const cycle = ((gait / TAU) % 1 + 1) % 1;
+    const neck = giraffeNeckFactor(animal, time);
     const palettes = {
-      cat: ['#f5f2eb', '#c9c8c3', '#777b7c'], cow: ['#fff7e8', '#eadcc3', '#795b4d'],
-      dog: ['#e7c79d', '#b98758', '#604735'], rabbit: ['#fbf5f1', '#d8c8c2', '#927d78'],
-      fox: ['#f4b66f', '#cf7440', '#693e32'], tiger: ['#f2bd68', '#d98735', '#4b3b30'],
-      raccoon: ['#d8d5cc', '#85847c', '#444744'], sheep: ['#fff9ec', '#e8dfcf', '#645f59'],
-      crocodile: ['#a9bd88', '#779363', '#465f49'], lion: ['#f1ca7d', '#c3924b', '#71492e'],
-      giraffe: ['#f5d17b', '#dfa94b', '#83592e'], puma: ['#d5b08b', '#9c7256', '#5d473b'],
-      cheetah: ['#f3d08f', '#d4a45e', '#624b37'], elephant: ['#c8d0cd', '#8d9b9b', '#5d7071'],
-      zebra: ['#fffaf0', '#ded9cc', '#343b3d'], otter: ['#cba786', '#8d6248', '#533c31'],
-      alpaca: ['#fff4dd', '#e4d1a9', '#8b7554'], horse: ['#e9c49c', '#aa7049', '#3c2c25'],
-      deer: ['#f4dfb4', '#bc8554', '#684536'], moose: ['#c9a17a', '#876044', '#473328'],
-      bear: ['#c89b72', '#906546', '#513a2c'], panda: ['#f8f4ea', '#eee9df', '#30312e'],
-      redPanda: ['#e4a16c', '#c66d42', '#674237'], koala: ['#deded8', '#a8aaa4', '#555958'],
-      sloth: ['#d5c19b', '#a68a68', '#594a3b'], hedgehog: ['#dec69c', '#b99a70', '#5e4835'],
-      squirrel: ['#e7aa72', '#c17b45', '#67402a'], beaver: ['#cda47d', '#9b704f', '#5a4030'],
-      skunk: ['#626565', '#343738', '#1e2223'], meerkat: ['#e6c28c', '#c3905c', '#694c33'],
-      capybara: ['#d1ad88', '#ae835e', '#634a37'], kangaroo: ['#e0a372', '#b7774c', '#65422e'],
-      penguin: ['#646c72', '#384047', '#24292d'], duck: ['#c8aa61', '#997b42', '#3f5538'],
-      swan: ['#fffdf7', '#f0ede3', '#918c80'], flamingo: ['#f5b6a9', '#e28b85', '#9c5b59'],
-      peacock: ['#58aaa4', '#26777a', '#17484d'], frog: ['#bad28a', '#87a85f', '#4d6846'],
-      polarBear: ['#fffdf6', '#edece5', '#8d918e'], hyena: ['#e1c296', '#bb9365', '#5f4a38'],
-      wolf: ['#d7d4c8', '#989a92', '#454a4b'], mole: ['#b79b87', '#756052', '#44362e']
+      cat:['#f8f5ee','#d0cfca','#777b7c'], cow:['#fff7e8','#e8dbc3','#795b4d'], dog:['#efd1a8','#bd8d60','#73533d'],
+      rabbit:['#fff8f3','#e5d8d1','#98857d'], fox:['#f6c080','#d78049','#784733'], tiger:['#f5c978','#d98735','#4b3b30'],
+      raccoon:['#dedbd2','#929087','#464643'], sheep:['#fffaf0','#e8dfcf','#645f59'], crocodile:['#b2c48e','#78996a','#465f49'],
+      lion:['#f2d28c','#c3924b','#71492e'], giraffe:['#f7d681','#dfa94b','#83592e'], puma:['#dfc19b','#a87a59','#644c3e'],
+      cheetah:['#f7d99b','#d4a45e','#624b37'], elephant:['#d5d9d5','#9aa9aa','#5d7071'], zebra:['#fffdf5','#ded9cc','#343b3d'],
+      otter:['#d8b898','#9b7257','#533c31'], alpaca:['#fff6e5','#e4d1a9','#8b7554'], horse:['#e9c49c','#aa7049','#3c2c25'],
+      deer:['#f4dfb4','#bc8554','#684536'], moose:['#c9a17a','#876044','#473328'], bear:['#c89b72','#906546','#513a2c'],
+      panda:['#fbf7ed','#eee9df','#30312e'], redPanda:['#edb27b','#c66d42','#674237'], koala:['#deded8','#a8aaa4','#555958'],
+      sloth:['#d5c19b','#a68a68','#594a3b'], hedgehog:['#dec69c','#b99a70','#5e4835'], squirrel:['#efb780','#c17b45','#67402a'],
+      beaver:['#cda47d','#9b704f','#5a4030'], skunk:['#626565','#343738','#1e2223'], meerkat:['#edd0a0','#c3905c','#694c33'],
+      capybara:['#d1ad88','#ae835e','#634a37'], kangaroo:['#e6ad7f','#b7774c','#65422e'], penguin:['#5b636a','#384047','#24292d'],
+      duck:['#d4b96d','#997b42','#3f5538'], swan:['#fffdf7','#f0ede3','#918c80'], flamingo:['#f5b6a9','#e28b85','#9c5b59'],
+      peacock:['#58aaa4','#26777a','#17484d'], frog:['#bad28a','#87a85f','#4d6846'], polarBear:['#fffdf6','#edece5','#8d918e'],
+      hyena:['#e1c296','#bb9365','#5f4a38'], wolf:['#d7d4c8','#989a92','#454a4b'], mole:['#b79b87','#756052','#44362e']
     };
-    const [highlight, body, dark] = palettes[kind] || [info.body, info.body, info.dark];
-    const neckFactor = giraffeNeckFactor(animal, time);
-    const giraffeTop = -50 - (neckFactor - 1) * 44;
-    const giraffeNeckHeight = 35 + (neckFactor - 1) * 44;
-    const trunkSway = Math.sin(time * .002 + animal.phase) * 2.3;
-    ctx.save(); ctx.translate(animal.x, animal.y - Math.abs(Math.sin(gait * 2)) * .45);
-    ctx.scale(animal.direction * animal.scale, animal.scale);
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const coat = ctx.createLinearGradient(0, -56, 0, 0);
-    coat.addColorStop(0, highlight); coat.addColorStop(.55, body); coat.addColorStop(1, dark);
-    const ellipse = (x, y, rx, ry, color = coat, rotation = 0) => { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rotation, 0, TAU); ctx.fill(); };
-    const line = (x1, y1, x2, y2, color, thick) => { ctx.strokeStyle = color; ctx.lineWidth = thick; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); };
-    const path = (draw, fill, stroke = '') => { ctx.beginPath(); draw(); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = .8; ctx.stroke(); } };
-    const legDefs = ['penguin', 'duck', 'swan', 'flamingo', 'peacock'].includes(kind)
-      ? [{ x: 8, phase: 0, near: false }, { x: 14, phase: .5, near: true }]
-      : kind === 'crocodile'
-      ? [{ x: -29, phase: 0, near: false }, { x: -20, phase: .5, near: true }, { x: 20, phase: .5, near: false }, { x: 31, phase: 0, near: true }]
-      : kind === 'elephant'
-        ? [{ x: -25, phase: 0, near: false }, { x: -15, phase: .5, near: true }, { x: 10, phase: .5, near: false }, { x: 20, phase: 0, near: true }]
-        : kind === 'kangaroo'
-          ? [{ x: -23, phase: 0, near: false, top: -15 }, { x: -13, phase: .5, near: true, top: -16 }, { x: 9, phase: .5, near: false, top: -23 }, { x: 16, phase: 0, near: true, top: -23 }]
-          : [{ x: -22, phase: 0, near: false }, { x: -14, phase: .5, near: true }, { x: 10, phase: .5, near: false }, { x: 18, phase: 0, near: true }];
+    const [light, mid, dark] = palettes[kind] || [info.body, info.body, info.dark];
+    const water = animal.action === 'spray';
+    const body = ctx.createLinearGradient(0, -62, 0, 2);
+    body.addColorStop(0, light); body.addColorStop(.52, mid); body.addColorStop(1, dark);
+    const ell = (x,y,rx,ry,fill=body,rot=0) => { ctx.fillStyle=fill; ctx.beginPath(); ctx.ellipse(x,y,rx,ry,rot,0,TAU); ctx.fill(); };
+    const stroke = (x1,y1,x2,y2,color=dark,w=1) => { ctx.strokeStyle=color; ctx.lineWidth=w; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); };
+    const shape = (points, fill, close=true) => { ctx.beginPath(); ctx.moveTo(points[0][0],points[0][1]); for (let i=1;i<points.length;i++) ctx.lineTo(points[i][0],points[i][1]); if(close)ctx.closePath(); ctx.fillStyle=fill; ctx.fill(); };
+    const birdsOnGround = ['penguin','duck','swan','flamingo','peacock'].includes(kind);
+    ctx.save();
+    ctx.translate(animal.x, animal.y - Math.abs(Math.sin(gait*2))*.28);
+    ctx.scale(animal.direction*animal.scale, animal.scale);
+    ctx.lineCap='round'; ctx.lineJoin='round';
 
-    // Hind limbs are placed first; each of the four feet keeps its own ground contact.
-    const legWidth = kind === 'elephant' ? 8 : kind === 'giraffe' || kind === 'deer' || kind === 'moose' || kind === 'flamingo' ? 2.8 : kind === 'crocodile' ? 3.4 : kind === 'bear' || kind === 'polarBear' ? 5 : 3.5;
-    for (const leg of legDefs) {
-      const progress = (gaitCycle + leg.phase) % 1, stride = kind === 'elephant' ? 4.8 : kind === 'crocodile' ? 3 : kind === 'kangaroo' && leg.x < 0 ? 8 : 4;
-      let travel, lift = 0;
-      if (progress < .64) travel = stride * (1 - progress / .64 * 2);
-      else { const swing = (progress - .64) / .36; travel = -stride + stride * 2 * swing; lift = Math.sin(Math.PI * swing) * (kind === 'elephant' ? 2 : 3); }
-      const kneeX = leg.x + travel * .48, footX = leg.x + travel;
-      ctx.save(); ctx.globalAlpha = leg.near ? 1 : .68;
-      ctx.strokeStyle = leg.near ? dark : '#62645d'; ctx.lineWidth = legWidth;
-      const top = leg.top ?? -17;
-      ctx.beginPath(); ctx.moveTo(leg.x, top);
-      ctx.quadraticCurveTo(leg.x + travel * .12, (top - 17) * .52, kneeX, -8 - lift * .2);
-      ctx.quadraticCurveTo(footX + travel * .1, -4 - lift, footX, -1 - lift); ctx.stroke();
-      line(footX - .6, -4 - lift, footX + 2.5, -4 - lift, leg.near ? highlight : '#9b9a8d', .7);
-      if (kind === 'elephant') ellipse(footX + 1.2, -1.3 - lift, 5.5, 2.8, leg.near ? '#77898a' : '#667778');
-      else if (['giraffe', 'zebra', 'cow', 'lion', 'cheetah', 'horse', 'deer', 'moose'].includes(kind)) ellipse(footX + 1.1, -1.1 - lift, 2.6, 1.5, '#463d35');
-      else ellipse(footX + 1.1, -1.1 - lift, 2.2, 1.3, leg.near ? dark : '#555952');
-      if (kind === 'mole' && leg.near) for (let claw = 0; claw < 3; claw++) line(footX + 2, -1 + claw * .35, footX + 4.5, -.5 + claw * .35, '#d4b19c', .7);
+    // Back legs and tail sit behind the torso to keep a clear, natural silhouette.
+    const legXs = birdsOnGround ? [-1, 9] : kind==='crocodile' ? [-27,-18,18,28] : [-22,-14,10,18];
+    const legs = legXs.map((x,i)=>({x,phase:i%2?.5:0,front:i>=legXs.length/2}));
+    for (const leg of legs.filter(l=>!l.front)) drawLeg(leg);
+    ctx.strokeStyle=dark; ctx.lineWidth=kind==='crocodile'?7:kind==='elephant'?2:kind==='otter'?5:2.8; ctx.beginPath(); ctx.moveTo(-20,-21);
+    if(kind==='lion'){ctx.quadraticCurveTo(-36,-33+step*2,-42,-17);ctx.stroke();ell(-43,-15,4,5,'#4a382b');}
+    else if(kind==='cow'){ctx.quadraticCurveTo(-30,-35+step*2,-31,-46);ctx.stroke();ell(-31,-47,2,3,'#493b35');}
+    else if(kind==='crocodile'){ctx.quadraticCurveTo(-43,-20,-56,-12);ctx.lineTo(-67,-5);ctx.stroke();}
+    else if(kind==='elephant'){ctx.quadraticCurveTo(-29,-12,-32,-5);ctx.stroke();ell(-34,-3,2,3,dark);}
+    else if(['fox','raccoon','squirrel','redPanda','skunk'].includes(kind)){ctx.quadraticCurveTo(-36,-38+step*2,-49,-25+step*3);ctx.stroke();ell(-49,-25+step*3,kind==='squirrel'?12:9,kind==='skunk'?7:8,kind==='fox'?'#f0e7d7':mid);if(kind==='raccoon'||kind==='redPanda')for(let i=0;i<3;i++)stroke(-55+i*5,-28+step*3,-53+i*5,-21+step*3,'#e9e1d3',1.5);if(kind==='skunk')stroke(-55,-26,-41,-28,'#eeeae1',2);}
+    else if(kind==='horse'){ctx.quadraticCurveTo(-34,-28+step*2,-43,-13);ctx.stroke();ell(-43,-13,2,4,dark);}
+    else if(kind==='beaver'){ctx.quadraticCurveTo(-38,-16,-51,-10);ctx.stroke();ell(-55,-9,11,5,'#594335',-.2);}
+    else if(kind==='kangaroo'){ctx.quadraticCurveTo(-37,-13,-55,-3);ctx.stroke();}
+    else if(kind==='peacock'){ctx.quadraticCurveTo(-38,-32,-50,-22);ctx.stroke();}
+    else if(kind==='rabbit'){ctx.quadraticCurveTo(-32,-25,-34,-17);ctx.stroke();ell(-35,-16,4,4,'#faf6f1');}
+    else {ctx.quadraticCurveTo(-33,-27+step,-42,-22+step*2);ctx.stroke();}
+
+    // Torso profiles differ by species; long, low reptiles and tall-necked birds are distinct.
+    if(kind==='crocodile'){
+      ell(-8,-17,35,11,body); shape([[12,-25],[51,-23],[61,-19],[49,-13],[15,-14]],'#8eaa77');
+      for(let i=0;i<9;i++)shape([[-25+i*8,-26],[-22+i*8,-31],[-19+i*8,-26]],'#587553');
+      for(let i=0;i<7;i++)shape([[25+i*4,-23],[27+i*4,-27],[29+i*4,-23]],'#eee7d5');
+    } else if(kind==='elephant'){
+      ell(-3,-22,29,19,body); ell(-15,-15,12,8,'#b9c4c1');
+      ctx.save();ctx.translate(12,-33);ctx.rotate(Math.sin(time*.0015+animal.phase)*.13);ell(0,-3,22,20,'#718486',-.35);ell(2,-3,17,16,'#b4bfbd',-.35);ctx.restore();
+    } else if(kind==='giraffe'){
+      ell(-5,-19,26,14,body); const top=-50-(neck-1)*44, neckH=35+(neck-1)*44;
+      ctx.fillStyle=body;roundedBox(8,top,14,neckH,6);ctx.fill();
+      for(let i=0;i<7;i++){const y=-17-i*(neckH-5)/7,x=i%2?11:17;ell(x,y,3,3,'#a66e35');}
+    } else if(kind==='swan'||kind==='flamingo'){
+      ell(-5,-20,27,15,body);ell(-20,-22,10,7,light);
+      const sway=Math.sin(time*.0011+animal.phase)*1.3;ctx.strokeStyle=mid;ctx.lineWidth=kind==='flamingo'?7:8;ctx.beginPath();ctx.moveTo(13,-20);ctx.bezierCurveTo(24,-29,25+sway,-43,29+sway,-48);ctx.stroke();
+    } else if(kind==='penguin'){
+      ell(-2,-21,23,24,'#202a31');ell(3,-20,14,20,'#f2eee4');
+      ctx.save();ctx.translate(-18,-25);ctx.rotate(Math.sin(gait)*.08);shape([[0,0],[-10,9],[-5,20],[3,15]],'#29343b');ctx.restore();
+    } else if(kind==='duck'){
+      ell(-3,-20,24,14,body);ell(-14,-17,12,8,'#e5d2a0');shape([[-1,-28],[5,-34],[10,-28]],'#35604a');
+    } else if(kind==='peacock'){
+      ell(-4,-20,23,16,body);ell(-18,-21,10,7,'#4a9b89');
+      for(let i=0;i<7;i++){const x=-34+i*5.4;stroke(x,-34,x-4,-50+Math.abs(3-i)*2,'#276b70',2.2);ell(x-4,-50+Math.abs(3-i)*2,2.4,3,i%2?'#d9b85f':'#419a8c');}
+    } else if(kind==='frog'){
+      ell(-4,-19,21,13,body);ell(-19,-15,9,8,mid);ell(-18,-11,7,6,mid);
+      ctx.strokeStyle=dark;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(-18,-7);ctx.quadraticCurveTo(-28,0,-34,-4);ctx.moveTo(-12,-7);ctx.quadraticCurveTo(-20,2,-25,0);ctx.stroke();
+    } else {
+      const widths={rabbit:24,zebra:27,otter:27,capybara:25,bear:27,polarBear:28,moose:27};
+      ell(-3,-19,widths[kind]||23,kind==='bear'||kind==='polarBear'?16:14,body);
+      ell(-17,-20,kind==='kangaroo'?13:10,kind==='meerkat'?14:11,body);
+      ell(10,-21,11,11,body);
+      if(kind==='cow'){shape([[-20,-27],[-12,-31],[-4,-27],[-7,-20],[-17,-19]],'#795b4d');shape([[4,-18],[12,-22],[19,-17],[15,-11],[7,-12]],'#795b4d');}
+      if(kind==='tiger'||kind==='zebra'){for(let i=0;i<(kind==='zebra'?8:6);i++){const x=-25+i*(kind==='zebra'?6.5:8);ctx.beginPath();ctx.moveTo(x,-31);ctx.quadraticCurveTo(x+4,-23,x+2,-12);ctx.strokeStyle=dark;ctx.lineWidth=kind==='zebra'?2.5:2;ctx.stroke();}}
+      if(kind==='deer')for(let i=0;i<10;i++)ell(-23+(i%5)*8,-29+Math.floor(i/5)*8,1.2,1.5,'#f7e5c1');
+      if(kind==='hyena')for(let i=0;i<12;i++)ell(-27+(i%6)*8,-29+Math.floor(i/6)*10,1.3,1.5,'#574432');
+      if(kind==='skunk'){ctx.strokeStyle='#eeeae1';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-28,-29);ctx.quadraticCurveTo(-8,-36,7,-29);ctx.stroke();}
+      if(kind==='panda'){ell(-21,-27,6,8,'#292b2a');ell(7,-15,6,8,'#292b2a');}
+      if(kind==='horse'){ctx.strokeStyle=dark;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(8,-31);ctx.quadraticCurveTo(0,-42,15,-43);ctx.stroke();for(let i=0;i<5;i++)stroke(-27+i*5,-30,-30+i*5,-23,dark,1.2);}
+      if(kind==='lion'){ell(11,-28,21,20,'#a96d32');for(let i=0;i<12;i++){const a=i*TAU/12;ell(11+Math.cos(a)*18,-28+Math.sin(a)*17,5,7,i%2?'#c68c3c':'#9e632e',a);}ell(16,-28,12,13,'#e8bd74');}
+      if(kind==='alpaca'||kind==='sheep'){for(let i=0;i<(kind==='sheep'?14:11);i++){const a=i*TAU/(kind==='sheep'?14:11);ell(-3+Math.cos(a)*17,-20+Math.sin(a)*10,5,5,i%3?body:light);}}
+      if(kind==='hedgehog')for(let i=0;i<15;i++)stroke(-28+i*4,-27-(i%3),-30+i*4,-37-(i%2)*2,'#796143',1.1);
+      if(kind==='kangaroo'){ell(-13,-16,12,8,'#d9b294');stroke(9,-20,13,-10,dark,3);stroke(16,-20,20,-10,mid,3);}
+      if(kind==='sloth'){const reach=Math.sin(gait*.45)*2;stroke(7,-23,12+reach,-2,'#967c5c',5);stroke(16,-21,21-reach,-2,'#a48a68',4.5);}
+      if(kind==='mole'){ell(-16,-17,11,8,'#897263');ell(21,-16,12,8,'#917b6a');}
+      if(kind==='beaver'){ell(14,-17,9,6,'#b9916d');stroke(21,-19,25,-19,'#f0dfb9',1.5);}
+      if(kind==='capybara'){ell(13,-17,12,7,'#c5a17b');ell(-17,-22,7,5,'#bd9871');}
+      if(kind==='redPanda'){ell(-9,-15,15,6,'#eadcc9');}
+      if(kind==='duck'){ell(5,-25,10,7,'#496c4c');}
+      if(kind==='koala'){ell(9,-28,8,8,'#989c98');ell(25,-28,8,8,'#989c98');}
+      if(kind==='polarBear'){ell(-16,-28,12,8,'#fffdf6');}
+    }
+
+    // Near legs complete a four-limb walk. Ground birds keep two short legs.
+    for (const leg of legs.filter(l=>l.front)) drawLeg(leg);
+
+    // Head, muzzle, ears, horns and species markings are individually recognizable.
+    const hx=kind==='swan'||kind==='flamingo'?30:kind==='horse'?20:kind==='crocodile'?19:17;
+    const hy=kind==='giraffe'?-50-(neck-1)*44:kind==='elephant'?-36:kind==='crocodile'?-26:kind==='swan'||kind==='flamingo'?-49:kind==='horse'||kind==='deer'||kind==='moose'?-38:kind==='alpaca'?-39:-33;
+    if(!['crocodile','elephant','swan','flamingo'].includes(kind)) ell(hx,hy,kind==='lion'?12:11,kind==='rabbit'?9:10,body);
+    if(['cat','fox','raccoon','puma','cheetah','tiger'].includes(kind)){
+      const ear=kind==='cat'?'#b6b1a7':kind==='fox'?'#b65f37':dark;
+      shape([[8,-37],[8,-49],[17,-38]],ear);shape([[19,-37],[24,-48],[28,-35]],ear);
+      if(kind==='cat'||kind==='fox'){ell(12,-41,2,4,'#d9a8a4');ell(23,-40,2,4,'#d9a8a4');}
+    } else if(kind==='cow'){
+      shape([[7,-37],[2,-39],[5,-33],[11,-34]],'#c89b83');shape([[22,-37],[30,-39],[27,-33],[22,-34]],'#c89b83');
+      shape([[10,-41],[8,-46],[16,-42]],'#eadbc4');shape([[19,-42],[23,-46],[25,-40]],'#eadbc4');
+    } else if(kind==='dog'){
+      ctx.save();ctx.translate(9,-37);ctx.rotate(Math.sin(gait+.4)*.07);shape([[-1,-2],[-10,5],[-5,13],[4,5]],'#80583d');ctx.restore();
+    } else if(kind==='rabbit'){
+      ctx.save();ctx.translate(11,-38);ctx.rotate(Math.sin(gait*.5)*.06);shape([[-3,0],[-7,-20],[-1,-28],[4,0]],'#d3b7ae');shape([[7,0],[5,-19],[12,-25],[14,1]],'#cdb0a8');shape([[-1,-2],[-3,-16],[0,-22],[3,-2]],'#e9b8b9');shape([[9,-2],[8,-15],[12,-20],[12,-1]],'#e9b8b9');ctx.restore();
+    } else if(kind==='giraffe'){
+      ell(17,hy-1,10,8,body);ell(25,hy+2,7,5,'#d5a54f');stroke(9,hy-5,7,hy-13,dark,2);stroke(20,hy-7,21,hy-14,dark,2);ell(7,hy-14,2.4,2.8,dark);ell(21,hy-15,2.4,2.8,dark);
+    } else if(kind==='elephant'){
+      ell(19,-34,17,18,'#78898a');ell(21,-36,15,16,body);ell(27,-41,6,6,'#bac4c2');
+      ctx.strokeStyle='#657779';ctx.lineWidth=7.5;ctx.beginPath();ctx.moveTo(31,-29);ctx.bezierCurveTo(38,-23,36+Math.sin(time*.002+animal.phase)*2,-15,33,-8);ctx.quadraticCurveTo(31,-3,36,-4);ctx.stroke();
+      ctx.strokeStyle='#bdc7c3';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(30,-29);ctx.bezierCurveTo(36,-22,34,-15,31,-9);ctx.stroke();
+    } else if(kind==='crocodile'){
+      ell(19,-28,8,8,body);ell(39,-23,19,6,'#91aa78');ell(21,-31,2.2,2.2,'#222c27');stroke(29,-17,48,-17,'#456345',.8);
+    } else if(kind==='swan'||kind==='flamingo'){
+      const sway=Math.sin(time*.0011+animal.phase)*1.3;ell(30+sway,-49,7,5,body);shape([[35+sway,-49],[44+sway,-48],[36+sway,-46]],kind==='swan'?'#d68d43':'#ad5145');
+    } else if(kind==='horse'||kind==='deer'||kind==='moose'||kind==='wolf'||kind==='hyena'){
+      shape([[9,hy-4],[7,hy-16],[16,hy-3]],dark);shape([[19,hy-3],[23,hy-15],[28,hy-1]],dark);
+      if(kind==='deer'||kind==='moose'){ctx.strokeStyle='#60432f';ctx.lineWidth=kind==='moose'?2.5:1.5;ctx.beginPath();ctx.moveTo(11,hy-8);ctx.quadraticCurveTo(3,hy-20,-2,hy-20);ctx.lineTo(-9,hy-26);ctx.moveTo(5,hy-17);ctx.lineTo(1,hy-23);ctx.moveTo(22,hy-8);ctx.quadraticCurveTo(30,hy-21,37,hy-19);ctx.lineTo(43,hy-25);ctx.stroke();}
+    } else if(['bear','polarBear','panda','koala','redPanda'].includes(kind)){
+      const ear=kind==='panda'?'#292b2b':kind==='koala'?'#989c98':dark;ell(8,hy-9,kind==='koala'?8:5,kind==='koala'?8:5,ear);ell(26,hy-9,kind==='koala'?8:5,kind==='koala'?8:5,ear);
+      if(kind==='koala'){ell(8,hy-9,4,4,'#d4b5aa');ell(26,hy-9,4,4,'#d4b5aa');}
+      if(kind==='panda'){ell(12,hy-2,4,5,dark,-.4);ell(23,hy-2,4,5,dark,.4);}
+    } else if(kind==='alpaca'||kind==='sheep'){
+      ell(18,hy-1,8,10,body);ell(9,hy-39,3.5,5,dark);ell(28,hy-39,3.5,5,dark);
+    } else if(kind==='sloth'||kind==='hedgehog'||kind==='squirrel'||kind==='beaver'||kind==='skunk'||kind==='meerkat'||kind==='capybara'||kind==='kangaroo'||kind==='mole'){
+      const e=kind==='mole'?'#8e6f60':dark;ell(10,hy-8,4,4,e);ell(25,hy-8,4,4,e);
+      if(kind==='sloth'){ell(13,hy-1,4,4,'#d8c7a8');ell(22,hy-1,4,4,'#d8c7a8');}
+      if(kind==='hedgehog')for(let i=0;i<8;i++)stroke(7+i*2.4,hy-10,6+i*2.4,hy-16-(i%3),dark,.8);
+    }
+    // Soft muzzle, nostrils, eye glints and species-specific facial markings.
+    if(['duck','penguin','peacock'].includes(kind)){
+      shape([[25,hy+1],[35,hy-1],[37,hy+2],[26,hy+4]],kind==='penguin'?'#e69b48':kind==='duck'?'#d6a33d':'#e1bd59');
+    } else if(kind!=='crocodile'&&kind!=='elephant'&&kind!=='swan'&&kind!=='flamingo'){
+      const muzzle=['horse','deer','moose'].includes(kind)?[21,hy+5,7,4.5]:kind==='bear'||kind==='polarBear'?[24,hy+3,7,5]:kind==='panda'?[24,hy+3,7,5]:kind==='wolf'||kind==='hyena'?[23,hy+3,8,5]:kind==='cow'?[24,-28,7,5]:[24,hy+3,6,4];
+      ell(...muzzle,kind==='cow'?'#e6a1a0':kind==='panda'?'#f1ece1':kind==='polarBear'?'#dedbd2':'#e5d2b6');
+      ell(muzzle[0]+3,muzzle[1]-1,1.8,1.5,kind==='cow'?'#88595a':'#473a32');
+    }
+    if(kind==='crocodile'){ctx.strokeStyle='#262b25';ctx.lineWidth=1;ctx.beginPath();ctx.arc(20,-31,1.6,0,TAU);ctx.fillStyle='#262b25';ctx.fill();}
+    else if(kind!=='elephant'){
+      const ex=kind==='cow'||kind==='dog'||kind==='fox'?20:18;
+      const ey=kind==='giraffe'?hy-1:kind==='swan'||kind==='flamingo'?-50:kind==='penguin'?-37:hy-2;
+      ell(ex,ey,2.2,2.4,'#f3eadb');ell(ex+.5,ey,1.2,1.5,'#282a27');ell(ex+.9,ey-.7,.45,.55,'#fff');
+      if(['cat','rabbit','fox'].includes(kind)){ell(13,hy-1,2,2,'#282a27');ell(22,hy-1,2,2,'#282a27');}
+    }
+    if(kind==='tiger')for(let i=0;i<3;i++)stroke(9+i*7,-40,13+i*6,-34,dark,1.7);
+    if(kind==='cheetah')for(let i=0;i<18;i++)ell(-20+(i%7)*6.2,-28+Math.floor(i/7)*7,1,1.25,'#49392e');
+    if(kind==='raccoon'){shape([[7,-36],[28,-36],[28,-29],[7,-29]],'#4c4d4b');}
+    if(kind==='cat'){stroke(10,-43,16,-39,'#666b6b',1);stroke(20,-39,25,-44,'#666b6b',1);}
+    if(kind==='cow'){ctx.beginPath();ctx.moveTo(15,-23);ctx.quadraticCurveTo(18,-20,22,-23);ctx.strokeStyle='#9b625d';ctx.lineWidth=1;ctx.stroke();ell(0,-2,3,3,'#d8ae50');stroke(0,-15,0,-3,'#8a7444',.9);}
+    if(kind==='lion'){ell(17,-30,6,7,'#f0d2a0');ell(28,-30,5,5,'#e9c78d');}
+    if(kind==='fox'){shape([[8,-28],[22,-23],[15,-18],[7,-21]],'#f0e7d7');}
+    if(kind==='zebra')for(let i=0;i<3;i++)stroke(9+i*6,-43,13+i*5,-25,'#343b3d',1.6);
+    if(kind==='otter'){ell(21,-30,3,2.1,'#49372f');for(let i=0;i<3;i++)stroke(25,-26+i*2,31,-27+i*2,'#5f5549',.6);}
+    if(kind==='puma')ell(20,-27,7,5,'#d4b996');
+    if(kind==='dog'){ell(25,-29,2.3,1.8,'#332a25');if(animal.action==='pee'){ctx.strokeStyle='rgba(226,194,116,.8)';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-12,-4);ctx.quadraticCurveTo(-15,3,-13,4);ctx.stroke();}}
+    if(kind==='rabbit'){ell(23,-30,1.5,1.3,'#bd777c');ell(-24,-15,3,3,'#f5efeb');}
+    if(kind==='cow'&&animal.accessory) { /* retain small accessories without obscuring the face */ }
+    if(kind==='elephant'&&water){ctx.strokeStyle='rgba(104,191,226,.8)';ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(36,-4);ctx.quadraticCurveTo(41,-1,45,-8);ctx.stroke();for(let i=0;i<4;i++)ell(42+i*2,-9-(i%2)*4,1,1,'#7bc5e2');}
+    if(kind==='cat'&&animal.action==='tap'){stroke(14,-19,24,-28,light,3);ell(25,-29,2.5,2,light);}
+    if(kind==='alpaca'&&animal.action==='spit')for(let i=0;i<3;i++)ell(29+i*6,-27+i*2,1.5,1.5,'#a9bd83');
+    if(animal.accessory)drawAccessory(animal,ell,stroke,kind==='giraffe'?-50-(neck-1)*44:0);
+    ctx.restore();
+
+    function drawLeg(leg){
+      const progress=(cycle+leg.phase)%1, stride=kind==='elephant'?4.6:kind==='crocodile'?3:4;
+      let swing=0,lift=0;
+      if(progress<.64)swing=stride*(1-progress/.64*2);else{const t=(progress-.64)/.36;swing=-stride+stride*2*t;lift=Math.sin(Math.PI*t)*(kind==='elephant'?1.3:2.3);}
+      const top=birdsOnGround?-11:-17;
+      ctx.save();ctx.globalAlpha=leg.front?1:.68;ctx.strokeStyle=leg.front?dark:'#62645d';
+      ctx.lineWidth=kind==='elephant'?7:kind==='giraffe'||kind==='deer'||kind==='moose'||kind==='flamingo'?2.8:kind==='bear'||kind==='polarBear'?5:3.5;
+      ctx.beginPath();ctx.moveTo(leg.x,top);ctx.quadraticCurveTo(leg.x+swing*.12,(top-17)*.52,leg.x+swing*.48,-8-lift*.2);ctx.quadraticCurveTo(leg.x+swing,-4-lift,leg.x+swing,-1-lift);ctx.stroke();
+      if(birdsOnGround){stroke(leg.x+swing,-2-lift,leg.x+swing+4,-2-lift,kind==='flamingo'?'#c97764':'#c08e4d',1.3);}
+      else ell(leg.x+swing+1,-1-lift,kind==='elephant'?5.5:2.3,kind==='elephant'?2.8:1.3,kind==='elephant'?'#77898a':dark);
+      if(kind==='mole'&&leg.front)for(let i=0;i<3;i++)stroke(leg.x+swing+2,-1+i*.3,leg.x+swing+4.5,-.5+i*.3,'#d4b19c',.7);
       ctx.restore();
     }
-
-    // Tail silhouette and its species-specific texture.
-    ctx.strokeStyle = dark; ctx.lineWidth = kind === 'crocodile' ? 7 : kind === 'elephant' ? 2 : kind === 'otter' ? 6 : 2.8;
-    ctx.beginPath(); ctx.moveTo(-21, -21);
-    if (kind === 'lion') { ctx.quadraticCurveTo(-35, -31 + step * 2, -41, -17); ctx.stroke(); ellipse(-42, -15, 4, 5, '#4a382b'); }
-    else if (kind === 'cow') { ctx.quadraticCurveTo(-30, -34 + step * 2, -31, -47); ctx.stroke(); ellipse(-31, -48, 2, 3.5, '#493b35'); }
-    else if (kind === 'crocodile') { ctx.quadraticCurveTo(-43, -22 + step, -54, -12); ctx.lineTo(-64, -5); ctx.stroke(); }
-    else if (kind === 'elephant') { ctx.quadraticCurveTo(-29, -12 + step, -32, -5); ctx.stroke(); line(-32, -6, -34, -2, dark, 1.2); line(-32, -6, -30, -2, dark, 1.2); }
-    else if (kind === 'otter') { ctx.quadraticCurveTo(-39, -13 + step * 1.5, -47, -4); ctx.stroke(); }
-    else if (kind === 'beaver') { ctx.quadraticCurveTo(-37, -18 + step, -52, -12); ctx.stroke(); ctx.fillStyle = '#594335'; ctx.beginPath(); ctx.ellipse(-53, -10, 10, 5, -.28, 0, TAU); ctx.fill(); }
-    else if (kind === 'horse') { ctx.quadraticCurveTo(-34, -28 + step * 3, -43, -14 + step * 4); ctx.stroke(); ellipse(-43, -14 + step * 4, 2, 4, '#3c2c25'); }
-    else if (kind === 'kangaroo') { ctx.quadraticCurveTo(-34, -12 + step, -53, -3); ctx.stroke(); }
-    else if (kind === 'squirrel' || kind === 'redPanda' || kind === 'skunk' || kind === 'fox' || kind === 'raccoon') {
-      const tailX = kind === 'squirrel' || kind === 'redPanda' ? -48 : -47;
-      ctx.quadraticCurveTo(-36, -38 + step * 2, tailX, -25 + step * 3); ctx.stroke();
-      ellipse(tailX, -25 + step * 3, kind === 'squirrel' ? 12 : 9, kind === 'skunk' ? 7 : 8, kind === 'fox' ? '#f0e7d7' : kind === 'skunk' ? '#25292a' : body);
-      if (kind === 'skunk') { ctx.strokeStyle = '#e8e5dc'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-54, -25 + step * 3); ctx.quadraticCurveTo(-48, -31 + step * 3, -40, -27 + step * 3); ctx.stroke(); }
-      if (kind === 'redPanda' || kind === 'raccoon') for (let i = 0; i < 3; i++) line(tailX - 7 + i * 4, -28 + step * 3, tailX - 5 + i * 4, -22 + step * 3, '#e4d9c9', 1.7);
-    }
-    else if (kind === 'peacock') { ctx.quadraticCurveTo(-36, -33 + step, -49, -22); ctx.stroke(); }
-    else { ctx.quadraticCurveTo(-33, -29 + step * 2, -41, -23 + step * 4); ctx.stroke(); }
-
-    // Body silhouette, coat shading and species markings.
-    if (kind === 'elephant') {
-      const ear = Math.sin(time * .0018 + animal.phase) * .12;
-      ctx.save(); ctx.translate(7, -34); ctx.rotate(ear);
-      path(() => { ctx.moveTo(4, -11); ctx.bezierCurveTo(-3, -22, -23, -21, -25, -7); ctx.bezierCurveTo(-27, 5, -17, 14, -5, 10); ctx.quadraticCurveTo(4, 6, 4, -11); }, '#778889');
-      path(() => { ctx.moveTo(1, -8); ctx.bezierCurveTo(-6, -17, -19, -16, -21, -6); ctx.bezierCurveTo(-21, 2, -14, 9, -7, 7); ctx.quadraticCurveTo(1, 4, 1, -8); }, '#b5c0bd'); ctx.restore();
-      ellipse(-4, -22, 29, 19, '#78898a'); ellipse(-3, -23, 26, 17, coat);
-      ellipse(19, -34, 17, 18, '#748687'); ellipse(21, -36, 15, 16, coat);
-      ellipse(27, -41, 6, 6, '#a6b3b2');
-    } else if (kind === 'giraffe') {
-      roundedBox(8, giraffeTop, 14, giraffeNeckHeight, 6); ctx.fillStyle = coat; ctx.fill();
-      ellipse(14, giraffeTop + Math.sin(time * .0018 + animal.phase) * 1.2, 9, 8, coat);
-      ellipse(-2, -19, 26, 14, coat);
-      for (let i = 0; i < 7; i++) {
-        const y = -17 - i * (giraffeNeckHeight - 6) / 7;
-        const x = i % 2 ? 10 : 17;
-        path(() => { ctx.moveTo(x - 2.5, y - 2); ctx.quadraticCurveTo(x, y - 4, x + 2.8, y - 1); ctx.lineTo(x + 2, y + 2); ctx.quadraticCurveTo(x, y + 4, x - 2.8, y + 1); }, '#9b6a34');
-      }
-    } else if (kind === 'swan' || kind === 'flamingo') {
-      ellipse(-5, -20, 27, 15, coat); ellipse(-20, -22, 10, 7, kind === 'swan' ? '#fbfaf4' : '#f2b0a0');
-      const neckSwing = Math.sin(time * .0012 + animal.phase) * 1.5;
-      ctx.strokeStyle = body; ctx.lineWidth = kind === 'flamingo' ? 7 : 8; ctx.beginPath();
-      ctx.moveTo(13, -20); ctx.bezierCurveTo(24, -29, 25 + neckSwing, -43, 29 + neckSwing, -48); ctx.stroke();
-      ellipse(30 + neckSwing, -49, 7, 5, coat);
-      if (kind === 'flamingo') { line(34 + neckSwing, -48, 42 + neckSwing, -47, '#a84f43', 2); }
-    } else if (kind === 'penguin') {
-      ellipse(-3, -21, 23, 24, '#202a31'); ellipse(3, -20, 15, 21, '#f2eee4');
-      const flipper = Math.sin(gait) * .07; ctx.save(); ctx.translate(-18, -27); ctx.rotate(flipper);
-      path(() => { ctx.moveTo(0, 0); ctx.quadraticCurveTo(-10, 8, -4, 21); ctx.quadraticCurveTo(3, 19, 5, 5); }, '#29343b'); ctx.restore();
-    } else if (kind === 'duck') {
-      ellipse(-3, -20, 25, 14, coat); ellipse(-15, -17, 13, 8, '#e5d2a0');
-      path(() => { ctx.moveTo(-1, -28); ctx.quadraticCurveTo(5, -36, 10, -28); }, '#2c5544');
-    } else if (kind === 'peacock') {
-      ellipse(-4, -20, 23, 16, coat); ellipse(-18, -21, 10, 7, '#4a9b89');
-      for (let i = 0; i < 7; i++) { const x = -34 + i * 5.4; line(x, -36, x - 4, -51 + Math.abs(3 - i) * 2, '#276b70', 2.4); ellipse(x - 4, -50 + Math.abs(3 - i) * 2, 2.3, 3, i % 2 ? '#ddb96e' : '#419a8c'); }
-    } else if (kind === 'frog') {
-      ellipse(-4, -20, 21, 13, coat); ellipse(-16, -17, 12, 9, '#a7c475');
-      ellipse(-22, -12, 9, 8, '#7d9e54');
-    } else if (kind === 'crocodile') {
-      ellipse(-8, -17, 35, 12, coat); roundedBox(12, -25, 41, 13, 6); ctx.fillStyle = coat; ctx.fill();
-      path(() => { ctx.moveTo(20, -24); ctx.quadraticCurveTo(42, -27, 56, -20); ctx.quadraticCurveTo(47, -14, 20, -15); }, '#8ba574');
-      for (let i = 0; i < 8; i++) path(() => { const x = -25 + i * 7; ctx.moveTo(x, -26); ctx.lineTo(x + 3, -31); ctx.lineTo(x + 6, -26); }, '#526f52');
-      for (let i = 0; i < 7; i++) path(() => { const x = 24 + i * 3.8; ctx.moveTo(x, -24); ctx.lineTo(x + 1.8, -27); ctx.lineTo(x + 3.5, -24); }, '#efe8d5');
-      line(29, -16, 48, -17, '#4e684f', .8);
-    } else {
-      const torsoWidth = ['zebra', 'otter'].includes(kind) ? 26 : kind === 'rabbit' ? 24 : 23;
-      ellipse(-3, -19, torsoWidth, 14, coat);
-      ellipse(-17, -20, kind === 'rabbit' ? 12 : 10, 11, coat);
-      ellipse(10, -21, 11, 11, coat);
-      ellipse(-2, -11, 15, 4, kind === 'fox' || kind === 'tiger' || kind === 'cat' ? '#eee4d5' : highlight);
-      if (kind === 'cow') {
-        path(() => { ctx.moveTo(-18, -28); ctx.quadraticCurveTo(-10, -34, -3, -27); ctx.lineTo(-7, -20); ctx.quadraticCurveTo(-13, -17, -20, -21); }, '#795b4d');
-        path(() => { ctx.moveTo(2, -17); ctx.quadraticCurveTo(9, -22, 17, -17); ctx.lineTo(14, -11); ctx.quadraticCurveTo(5, -11, 2, -17); }, '#795b4d');
-      }
-      if (kind === 'tiger' || kind === 'zebra') {
-        const count = kind === 'zebra' ? 8 : 6;
-        for (let i = 0; i < count; i++) {
-          const x = -24 + i * (kind === 'zebra' ? 6.2 : 8);
-          ctx.beginPath(); ctx.moveTo(x, -31); ctx.quadraticCurveTo(x + 4, -24, x + 2, -13);
-          ctx.strokeStyle = dark; ctx.lineWidth = kind === 'zebra' ? 2.4 : 2; ctx.stroke();
-        }
-      }
-      if (kind === 'deer') for (let i = 0; i < 9; i++) ellipse(-24 + (i % 5) * 9, -29 + Math.floor(i / 5) * 8, 1.3, 1.5, '#f7e5c1');
-      if (kind === 'hyena') for (let i = 0; i < 14; i++) ellipse(-28 + (i % 7) * 8, -29 + Math.floor(i / 7) * 11, 1.3, 1.4, '#574432');
-      if (kind === 'skunk') {
-        ctx.strokeStyle = '#eeece3'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-28, -29); ctx.quadraticCurveTo(-8, -36, 7, -29); ctx.stroke();
-      }
-      if (kind === 'panda') { ellipse(-21, -27, 6, 8, '#292b2a'); ellipse(7, -15, 6, 8, '#292b2a'); }
-      if (kind === 'horse') {
-        ctx.strokeStyle = '#3c2c25'; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(8, -31); ctx.quadraticCurveTo(0, -40, 13, -43); ctx.stroke();
-        for (let i = 0; i < 6; i++) line(-28 + i * 5, -30, -31 + i * 5, -22, '#3c2c25', 1.2);
-      }
-      if (kind === 'beaver') { ellipse(19, -18, 9, 6, '#b9916d'); line(23, -20, 27, -20, '#f0dfb9', 1.5); }
-      if (kind === 'mole') { ellipse(-19, -16, 16, 10, '#897263'); ellipse(20, -17, 12, 9, '#917b6a'); }
-      if (kind === 'frog') {
-        ellipse(-18, -15, 9, 8, '#7d9e55');
-        ctx.strokeStyle = '#627e49'; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(-23, -7); ctx.quadraticCurveTo(-33, -2, -37, -7); ctx.moveTo(-19, -8); ctx.quadraticCurveTo(-28, 1, -33, 0); ctx.stroke();
-      }
-      if (kind === 'penguin') {
-        ellipse(-3, -18, 12, 19, '#f6f2e9');
-        ctx.save(); ctx.translate(-21, -25); ctx.rotate(Math.sin(gait) * .06); ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(-8, 8, -3, 17); ctx.quadraticCurveTo(3, 16, 5, 5); ctx.fillStyle = '#242d33'; ctx.fill(); ctx.restore();
-      }
-      if (kind === 'duck') { ellipse(-4, -20, 12, 8, '#e0c578'); ellipse(7, -25, 10, 7, '#496c4c'); }
-      if (kind === 'capybara') { ellipse(16, -17, 10, 7, '#c5a17b'); ellipse(-17, -22, 7, 6, '#bd9871'); }
-      if (kind === 'kangaroo') {
-        ellipse(-14, -20, 13, 12, coat); ellipse(7, -19, 9, 11, coat);
-        path(() => { ctx.moveTo(-11, -14); ctx.quadraticCurveTo(0, -22, 10, -15); ctx.lineTo(8, -9); ctx.quadraticCurveTo(-2, -8, -10, -11); }, '#dbaf89');
-        line(8, -19, 12 + step * 2, -10, dark, 2.6); line(14, -19, 19 - step * 2, -9, body, 2.6);
-      }
-      if (kind === 'peacock') {
-        for (let i = 0; i < 5; i++) { const x = -30 + i * 5.5; line(x, -34, x - 2, -47 + Math.abs(2 - i) * 2, '#276b70', 1.4); ellipse(x - 2, -47 + Math.abs(2 - i) * 2, 2, 2.6, i % 2 ? '#c7a65b' : '#3e9b8e'); }
-      }
-      if (kind === 'redPanda') { ellipse(-11, -18, 14, 7, '#eadcc9'); }
-      if (kind === 'sloth') { ellipse(-16, -21, 9, 10, '#b9a481'); }
-      if (kind === 'hedgehog') {
-        for (let i = 0; i < 14; i++) { const x = -27 + i * 4.2; line(x, -27 - (i % 3), x - 1, -35 - (i % 2) * 2, '#796143', 1); }
-      }
-      if (kind === 'cheetah') for (let i = 0; i < 19; i++) ellipse(-20 + (i % 7) * 6.2, -28 + Math.floor(i / 7) * 7, 1, 1.25, '#49392e');
-      if (kind === 'raccoon') {
-        ctx.save(); ctx.translate(-44, -28); ctx.rotate(step * .08);
-        ellipse(-2, 0, 10, 5, '#514e49'); ellipse(-2, -6, 8, 4, '#8c8980'); ellipse(-2, 6, 8, 4, '#b5b1a5'); ctx.restore();
-      }
-      if (kind === 'fox') { ellipse(-6, -16, 17, 8, '#f3e8d5'); }
-      if (kind === 'otter') { ellipse(1, -14, 17, 7, '#d8c2a6'); }
-      if (kind === 'horse') {
-        ellipse(10, -20, 12, 14, coat);
-        ctx.strokeStyle = '#382a25'; ctx.lineWidth = 3.8; ctx.beginPath(); ctx.moveTo(5, -30); ctx.quadraticCurveTo(1, -39, 17, -42); ctx.stroke();
-        for (let i = 0; i < 5; i++) line(2 + i * 3, -30 - i * .5, 1 + i * 3, -25, '#3c2c25', 1.2);
-      }
-      if (kind === 'bear' || kind === 'polarBear') { ellipse(-15, -27, 13, 10, coat); ellipse(7, -24, 13, 12, coat); }
-      if (kind === 'panda') { ellipse(-23, -23, 8, 8, '#292b2b'); ellipse(7, -15, 8, 9, '#30312e'); }
-      if (kind === 'redPanda') { ellipse(-9, -15, 15, 6, '#e8d9c8'); }
-      if (kind === 'sloth') {
-        // Sloths hang their long forelimbs low and move them in slow opposing arcs.
-        const reach = Math.sin(gait * .48) * 2.4;
-        line(8, -23, 13 + reach, -2, '#967c5c', 5); line(16, -21, 21 - reach, -2, '#a48a68', 4.5);
-        for (let i = 0; i < 2; i++) line(13 + i * 6 + (i ? -reach : reach), -3, 15 + i * 6 + (i ? -reach : reach), 1, '#514438', 1.2);
-        ellipse(-14, -21, 8, 9, '#b7a17e');
-      }
-      if (kind === 'hedgehog') {
-        for (let i = 0; i < 11; i++) { const x = -27 + i * 4.2; line(x, -27 - (i % 3), x - 2, -35 - (i % 2) * 2, '#786044', 1.1); }
-        ellipse(16, -18, 8, 7, '#d5b89c');
-      }
-      if (kind === 'meerkat') { ellipse(-4, -18, 17, 14, coat); ellipse(-14, -18, 6, 8, '#dfc08d'); }
-      if (kind === 'capybara') { ellipse(13, -18, 13, 8, coat); ellipse(-15, -17, 11, 9, '#b89470'); }
-      if (kind === 'kangaroo') {
-        ellipse(-15, -21, 15, 13, coat); ellipse(4, -20, 10, 11, coat);
-        line(8, -22, 12 + Math.sin(gait) * 2, -11, dark, 3); line(14, -22, 18 - Math.sin(gait) * 2, -11, body, 3);
-        path(() => { ctx.moveTo(-12, -15); ctx.quadraticCurveTo(-1, -23, 9, -17); ctx.lineTo(5, -10); ctx.quadraticCurveTo(-3, -9, -10, -12); }, '#d9b294');
-      }
-      if (kind === 'wolf' || kind === 'hyena') {
-        ellipse(-18, -19, kind === 'hyena' ? 14 : 10, 9, kind === 'hyena' ? '#a98257' : '#b3b2a8');
-        if (kind === 'hyena') for (let i = 0; i < 12; i++) ellipse(-26 + (i % 6) * 7, -26 + Math.floor(i / 6) * 9, 1.1, 1.2, '#594433');
-      }
-      if (kind === 'mole') { ellipse(-16, -19, 9, 8, '#917867'); ellipse(7, -17, 10, 8, '#8a7160'); }
-      if (kind === 'deer' || kind === 'moose') {
-        ellipse(12, -16, 10, 9, kind === 'moose' ? '#9b704f' : '#d7b27e');
-        if (kind === 'deer') for (let i = 0; i < 7; i++) ellipse(-22 + (i % 4) * 10, -29 + Math.floor(i / 4) * 7, 1.4, 1.5, '#f7e6be');
-      }
-      if (kind === 'duck') { ellipse(-4, -24, 8, 6, '#557653'); ellipse(-4, -18, 9, 7, '#d7bf70'); }
-      if (kind === 'frog') { ellipse(-13, -21, 5, 5, '#bad18c'); ellipse(2, -23, 5, 5, '#bad18c'); }
-      if (kind === 'mole') { ellipse(24, -30, 5, 4, '#a78977'); }
-      if (kind === 'sheep' || kind === 'alpaca') {
-        const curls = kind === 'sheep' ? 15 : 12;
-        for (let i = 0; i < curls; i++) {
-          const a = i * TAU / curls, cx = -3 + Math.cos(a) * 18, cy = -20 + Math.sin(a) * 10;
-          ellipse(cx, cy, kind === 'sheep' ? 5.4 : 5.8, kind === 'sheep' ? 5.2 : 5.6, i % 3 === 0 ? highlight : coat);
-        }
-        ellipse(-3, -19, 17, 10, coat);
-      }
-      if (kind === 'lion') {
-        ellipse(11, -29, 21, 21, '#a96d32');
-        for (let i = 0; i < 12; i++) { const a = i * TAU / 12; ellipse(11 + Math.cos(a) * 18, -29 + Math.sin(a) * 17, 5, 7, i % 2 ? '#c68c3c' : '#9e632e', a); }
-        ellipse(15, -29, 13, 14, '#e8bd74');
-      }
-      if (kind === 'elephant') ellipse(-15, -14, 8, 4, '#bac3c1');
-    }
-
-    // Head, ears and muzzle vary by species; small eyes and shaded muzzles avoid toy-like faces.
-    const headY = kind === 'giraffe' ? giraffeTop + 1 : kind === 'elephant' ? -36 : kind === 'crocodile' ? -26 : kind === 'alpaca' ? -39 : kind === 'swan' || kind === 'flamingo' ? -49 : kind === 'horse' || kind === 'deer' || kind === 'moose' ? -38 : -33;
-    const headX = kind === 'swan' || kind === 'flamingo' ? 30 : kind === 'horse' ? 20 : 17;
-    if (!['giraffe', 'elephant', 'crocodile', 'swan', 'flamingo'].includes(kind)) ellipse(headX, headY, kind === 'lion' ? 12 : kind === 'dog' || kind === 'bear' || kind === 'polarBear' ? 12 : 11, kind === 'rabbit' ? 9 : 10, coat);
-    if (kind === 'cat' || kind === 'fox' || kind === 'raccoon' || kind === 'puma' || kind === 'cheetah' || kind === 'tiger') {
-      const earColor = kind === 'cat' ? '#aaa9a3' : kind === 'fox' ? '#b65f37' : kind === 'tiger' ? '#bd742e' : dark;
-      path(() => { ctx.moveTo(8, -37); ctx.lineTo(8, -49); ctx.quadraticCurveTo(15, -46, 17, -37); }, earColor);
-      path(() => { ctx.moveTo(19, -37); ctx.lineTo(24, -48); ctx.quadraticCurveTo(29, -42, 27, -34); }, earColor);
-      if (kind === 'cat' || kind === 'fox') { ellipse(11.5, -41, 2.2, 5, '#d9a8a4', -.2); ellipse(23, -40, 2, 4, '#d9a8a4', .2); }
-    } else if (kind === 'cow') {
-      path(() => { ctx.moveTo(7, -37); ctx.quadraticCurveTo(1, -39, 2, -34); ctx.quadraticCurveTo(6, -31, 11, -34); }, '#c89b83');
-      path(() => { ctx.moveTo(22, -37); ctx.quadraticCurveTo(30, -39, 32, -34); ctx.quadraticCurveTo(27, -31, 22, -34); }, '#c89b83');
-      ellipse(10, -42, 2.2, 3.5, '#e7d7bc'); ellipse(24, -42, 2.2, 3.5, '#e7d7bc');
-      path(() => { ctx.moveTo(12, -41); ctx.lineTo(10, -46); ctx.quadraticCurveTo(15, -44, 16, -41); }, '#a88d68');
-      path(() => { ctx.moveTo(19, -41); ctx.lineTo(22, -46); ctx.quadraticCurveTo(17, -44, 16, -41); }, '#a88d68');
-    } else if (kind === 'dog') {
-      ctx.save(); ctx.translate(8, -37); ctx.rotate(Math.sin(gait + .4) * .07);
-      path(() => { ctx.moveTo(-1, -3); ctx.quadraticCurveTo(-10, 4, -5, 14); ctx.quadraticCurveTo(1, 16, 4, 5); }, '#80583d'); ctx.restore();
-      ellipse(25, -29, 8, 6, '#d5b991');
-    } else if (kind === 'rabbit') {
-      ctx.save(); ctx.translate(11, -38); ctx.rotate(Math.sin(gait * .5) * .06);
-      path(() => { ctx.moveTo(-3, 0); ctx.quadraticCurveTo(-7, -18, -1, -27); ctx.quadraticCurveTo(6, -21, 4, 0); }, '#d3b7ae');
-      path(() => { ctx.moveTo(7, 0); ctx.quadraticCurveTo(5, -18, 12, -24); ctx.quadraticCurveTo(18, -17, 14, 1); }, '#cdb0a8');
-      path(() => { ctx.moveTo(-1, -2); ctx.quadraticCurveTo(-3, -15, 0, -22); ctx.quadraticCurveTo(4, -15, 3, -2); }, '#e9b8b9');
-      path(() => { ctx.moveTo(9, -2); ctx.quadraticCurveTo(8, -14, 12, -20); ctx.quadraticCurveTo(15, -12, 12, -1); }, '#e9b8b9'); ctx.restore();
-    } else if (kind === 'sheep' || kind === 'alpaca') {
-      ellipse(18, headY - 1, kind === 'alpaca' ? 9 : 8, kind === 'alpaca' ? 12 : 10, kind === 'sheep' ? '#e8dfcf' : coat);
-      if (kind === 'sheep') { ellipse(8, -39, 3.5, 5, '#594f49'); ellipse(28, -39, 3.5, 5, '#594f49'); }
-      else { ellipse(9, -42, 3.2, 7, '#b79768', -.3); ellipse(26, -42, 3.2, 7, '#b79768', .3); }
-    } else if (kind === 'giraffe') {
-      ellipse(17, headY - 1, 10, 8, coat); ellipse(25, headY + 2, 7, 5, '#d5a54f');
-      line(9, headY - 5, 7, headY - 13, dark, 2); line(20, headY - 7, 21, headY - 14, dark, 2);
-      ellipse(7, headY - 14, 2.4, 2.8, '#805b32'); ellipse(21, headY - 15, 2.4, 2.8, '#805b32');
-      ellipse(17, headY + 3, 2.4, 1.5, '#4b3e31');
-    } else if (kind === 'crocodile') {
-      ellipse(19, -28, 8, 8, coat); ellipse(39, -23, 19, 6, '#91aa78');
-      path(() => { ctx.moveTo(22, -20); ctx.lineTo(51, -19); ctx.lineTo(49, -16); ctx.lineTo(26, -17); }, '#d4d0b4');
-      ellipse(21, -31, 2, 2, '#222c27');
-    } else if (kind === 'elephant') {
-      ellipse(19, -34, 17, 18, '#78898a'); ellipse(21, -36, 15, 16, coat); ellipse(27, -41, 6, 6, '#bac4c2');
-      ellipse(26, -41, 2, 2.4, '#f4eee1'); ellipse(26.6, -41, 1, 1.4, '#252e2e');
-      path(() => { ctx.moveTo(27, -27); ctx.quadraticCurveTo(34, -25, 36, -17); ctx.quadraticCurveTo(31, -18, 27, -23); }, '#eee4cd');
-      ctx.strokeStyle = '#657779'; ctx.lineWidth = 7.5; ctx.beginPath(); ctx.moveTo(31, -29); ctx.bezierCurveTo(38, -23, 36 + trunkSway, -15, 33 + trunkSway, -8); ctx.quadraticCurveTo(31 + trunkSway, -3, 36 + trunkSway, -4); ctx.stroke();
-      ctx.strokeStyle = '#bdc7c3'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(30, -29); ctx.bezierCurveTo(36, -22, 34 + trunkSway, -15, 31 + trunkSway, -9); ctx.stroke();
-      ctx.strokeStyle = '#718183'; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(29, -21); ctx.quadraticCurveTo(30, -19, 30, -17); ctx.moveTo(31, -14); ctx.quadraticCurveTo(31, -12, 30, -10); ctx.stroke();
-    } else if (kind === 'horse' || kind === 'deer' || kind === 'moose' || kind === 'wolf' || kind === 'hyena') {
-      const ear = kind === 'horse' ? '#6b4937' : dark;
-      path(() => { ctx.moveTo(9, headY - 3); ctx.lineTo(7, headY - 16); ctx.quadraticCurveTo(15, headY - 12, 16, headY - 2); }, ear);
-      path(() => { ctx.moveTo(19, headY - 3); ctx.lineTo(23, headY - 15); ctx.quadraticCurveTo(29, headY - 9, 27, headY - 1); }, ear);
-      if (kind === 'deer') {
-        ctx.strokeStyle = '#6a4931'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(11, headY - 9); ctx.quadraticCurveTo(4, headY - 20, -1, headY - 20); ctx.moveTo(5, headY - 17); ctx.lineTo(1, headY - 23); ctx.moveTo(22, headY - 9); ctx.quadraticCurveTo(27, headY - 19, 33, headY - 18); ctx.moveTo(29, headY - 16); ctx.lineTo(34, headY - 22); ctx.stroke();
-      }
-      if (kind === 'moose') {
-        ctx.strokeStyle = '#60432f'; ctx.lineWidth = 2.5; ctx.beginPath();
-        ctx.moveTo(10, headY - 8); ctx.quadraticCurveTo(2, headY - 20, -4, headY - 20); ctx.lineTo(-10, headY - 26); ctx.moveTo(-4, headY - 20); ctx.lineTo(-12, headY - 18);
-        ctx.moveTo(22, headY - 8); ctx.quadraticCurveTo(30, headY - 21, 37, headY - 19); ctx.lineTo(43, headY - 25); ctx.moveTo(36, headY - 19); ctx.lineTo(44, headY - 16); ctx.stroke();
-      }
-      if (kind === 'horse') { line(8, headY - 10, 5, headY - 17, '#3a2b25', 1.4); line(12, headY - 10, 11, headY - 18, '#3a2b25', 1.2); }
-    } else if (kind === 'bear' || kind === 'polarBear' || kind === 'panda' || kind === 'koala' || kind === 'redPanda') {
-      const earColor = kind === 'panda' ? '#292b2b' : kind === 'koala' ? '#989c98' : dark;
-      ellipse(8, headY - 9, kind === 'koala' ? 8 : 4.8, kind === 'koala' ? 8 : 4.8, earColor);
-      ellipse(26, headY - 9, kind === 'koala' ? 8 : 4.8, kind === 'koala' ? 8 : 4.8, earColor);
-      if (kind === 'koala') { ellipse(8, headY - 9, 4, 4, '#d4b5aa'); ellipse(26, headY - 9, 4, 4, '#d4b5aa'); }
-      if (kind === 'panda') { ellipse(12, headY - 2, 4, 5, '#252626', -.45); ellipse(23, headY - 2, 4, 5, '#252626', .45); }
-      if (kind === 'redPanda') { ellipse(11, headY - 2, 4, 4, '#f0e4cf'); ellipse(23, headY - 2, 4, 4, '#f0e4cf'); }
-    } else if (kind === 'sloth' || kind === 'hedgehog' || kind === 'squirrel' || kind === 'beaver' || kind === 'skunk' || kind === 'meerkat' || kind === 'capybara' || kind === 'kangaroo' || kind === 'mole') {
-      const ear = kind === 'mole' ? '#8e6f60' : kind === 'squirrel' ? '#a96737' : dark;
-      if (kind === 'squirrel' || kind === 'kangaroo' || kind === 'meerkat' || kind === 'wolf' || kind === 'hyena') {
-        path(() => { ctx.moveTo(8, headY - 5); ctx.lineTo(8, headY - 16); ctx.quadraticCurveTo(16, headY - 12, 17, headY - 3); }, ear);
-        path(() => { ctx.moveTo(19, headY - 4); ctx.lineTo(24, headY - 15); ctx.quadraticCurveTo(29, headY - 8, 27, headY - 1); }, ear);
-      } else { ellipse(10, headY - 8, 4, 4, ear); ellipse(25, headY - 8, 4, 4, ear); }
-      if (kind === 'sloth') { ellipse(13, headY - 1, 4, 4, '#d8c7a8'); ellipse(22, headY - 1, 4, 4, '#d8c7a8'); }
-      if (kind === 'hedgehog') { for (let i = 0; i < 9; i++) line(7 + i * 2.3, headY - 9 - (i % 2), 6 + i * 2.3, headY - 15 - (i % 3), '#806345', .8); }
-    } else if (kind === 'duck' || kind === 'penguin' || kind === 'peacock') {
-      if (kind === 'penguin') { ellipse(11, headY - 8, 3.5, 4, '#20272d'); ellipse(25, headY - 8, 3.5, 4, '#20272d'); }
-      else if (kind === 'peacock') { ellipse(11, headY - 2, 3, 4, '#26777a'); ellipse(25, headY - 2, 3, 4, '#26777a'); line(18, headY - 12, 18, headY - 18, '#55a99c', 1.2); ellipse(18, headY - 19, 2, 2, '#d2ae57'); }
-      else { ellipse(11, headY - 8, 3, 3, '#2d5243'); ellipse(25, headY - 8, 3, 3, '#2d5243'); }
-    } else if (kind === 'frog') {
-      ellipse(10, headY - 9, 5, 5, '#bfd58f'); ellipse(25, headY - 9, 5, 5, '#bfd58f');
-    } else if (kind === 'swan' || kind === 'flamingo') {
-      ellipse(headX, headY, 8, 6, coat);
-      path(() => { ctx.moveTo(headX + 6, headY); ctx.quadraticCurveTo(headX + 12, headY - 2, headX + 15, headY + 1); ctx.lineTo(headX + 7, headY + 3); }, kind === 'swan' ? '#d68d43' : '#ad5145');
-      if (kind === 'swan') line(headX + 5, headY - 1, headX + 9, headY - 1, '#302e2a', 1);
-    } else if (kind === 'horse' || kind === 'deer' || kind === 'moose') {
-      ellipse(21, headY + 5, kind === 'horse' ? 8 : 7, 4.5, kind === 'deer' ? '#d6b484' : '#c3a07c');
-      if (kind === 'horse') { ellipse(27, headY + 5, 1.5, 1.2, '#3b2c25'); line(11, headY - 1, 13, headY - 8, '#3a2b25', 1); }
-      else { ellipse(24, headY + 4, 2, 1.5, kind === 'moose' ? '#4e392c' : '#5d4534'); }
-    } else if (kind === 'bear' || kind === 'polarBear') {
-      ellipse(24, headY + 3, 7, 5, kind === 'polarBear' ? '#dedbd2' : '#bd9876');
-      ellipse(28, headY + 2, 2, 1.8, '#3e322c');
-    } else if (kind === 'panda') {
-      ellipse(27, headY + 3, 7, 5, '#f1ece1'); ellipse(28, headY + 2, 2, 1.6, '#262827');
-    } else if (kind === 'redPanda') {
-      ellipse(24, headY + 2, 7, 5, '#eadbc6'); ellipse(28, headY + 2, 1.8, 1.5, '#47332b');
-    } else if (kind === 'koala') {
-      ellipse(25, headY + 1, 5.5, 6, '#4b5556'); ellipse(26, headY + .4, 3.2, 4, '#3a4142');
-    } else if (kind === 'sloth') {
-      ellipse(12, headY - 2, 5, 7, '#d1bf9e'); ellipse(22, headY - 2, 5, 7, '#d1bf9e');
-      ellipse(12, headY - 2, 1.5, 1.8, '#342f28'); ellipse(22, headY - 2, 1.5, 1.8, '#342f28');
-    } else if (kind === 'hedgehog' || kind === 'mole') {
-      ellipse(25, headY + 2, 6, 4, kind === 'mole' ? '#a28775' : '#d9b69a');
-      ellipse(29, headY + 1, 1.8, 1.5, kind === 'mole' ? '#d59d91' : '#46362d');
-    } else if (kind === 'squirrel' || kind === 'meerkat' || kind === 'capybara') {
-      ellipse(24, headY + 4, kind === 'capybara' ? 8 : 6, 4, kind === 'capybara' ? '#c09a73' : '#d7ae7f');
-      ellipse(28, headY + 3, 1.8, 1.5, '#49352b');
-    } else if (kind === 'beaver') {
-      ellipse(25, headY + 3, 7, 5, '#b78b65'); ellipse(29, headY + 2, 2, 1.7, '#342a25');
-      ctx.fillStyle = '#efe3c6'; roundedBox(25, headY + 5, 3, 4, .8); ctx.fill();
-    } else if (kind === 'skunk') {
-      ellipse(25, headY + 2, 6, 4.5, '#ebe8df'); ellipse(29, headY + 1, 1.8, 1.5, '#292b2b');
-    } else if (kind === 'kangaroo') {
-      ellipse(24, headY + 4, 6, 4, '#c99670'); ellipse(28, headY + 3, 1.8, 1.5, '#443126');
-    } else if (kind === 'duck' || kind === 'penguin' || kind === 'peacock') {
-      const billColor = kind === 'penguin' ? '#e69b48' : kind === 'duck' ? '#d6a33d' : '#e1bd59';
-      path(() => { ctx.moveTo(25, headY + 1); ctx.quadraticCurveTo(34, headY - 1, 37, headY + 2); ctx.quadraticCurveTo(34, headY + 5, 25, headY + 4); }, billColor);
-    } else if (kind === 'wolf' || kind === 'hyena') {
-      ellipse(23, headY + 3, 8, 5, kind === 'hyena' ? '#b58b5d' : '#b9b8ad'); ellipse(29, headY + 2, 1.8, 1.5, '#302d29');
-    } else if (kind === 'frog') {
-      ctx.beginPath(); ctx.moveTo(10, headY + 5); ctx.quadraticCurveTo(18, headY + 10, 26, headY + 5); ctx.strokeStyle = '#526c43'; ctx.lineWidth = 1; ctx.stroke();
-    }
-
-    // Species-specific coats and faces.
-    if (kind === 'tiger') for (let i = 0; i < 3; i++) line(9 + i * 7, -40, 13 + i * 6, -34, dark, 1.7);
-    if (kind === 'cat') { line(10, -43, 16, -39, '#666b6b', 1); line(20, -39, 25, -44, '#666b6b', 1); }
-    if (kind === 'raccoon') { roundedBox(7, -36, 21, 7, 3); ctx.fillStyle = '#4c4d4b'; ctx.fill(); }
-    if (kind === 'lion') { ellipse(17, -30, 6, 7, '#f0d2a0'); ellipse(28, -30, 5, 5, '#e9c78d'); }
-    if (kind === 'fox') { path(() => { ctx.moveTo(8, -28); ctx.lineTo(22, -23); ctx.lineTo(15, -18); ctx.lineTo(7, -21); }, '#f0e7d7'); ellipse(28, -27, 7, 4, '#f5ead7'); }
-    if (kind === 'zebra') { for (let i = 0; i < 3; i++) line(9 + i * 6, -43, 13 + i * 5, -25, '#343b3d', 1.6); }
-    if (kind === 'cheetah') { line(13, -35, 11, -27, '#554237', 1.3); line(22, -35, 25, -27, '#554237', 1.3); }
-    if (kind === 'otter') { ellipse(21, -30, 3, 2.1, '#49372f'); for (let i = 0; i < 3; i++) line(25, -26 + i * 2, 31, -27 + i * 2, '#5f5549', .6); }
-    if (kind === 'puma') { ellipse(20, -27, 7, 5, '#d4b996'); }
-    if (kind === 'dog') { ellipse(25, -29, 2.3, 1.8, '#332a25'); line(20, -24, 25, -24, '#704d3c', .8); }
-    if (kind === 'rabbit') { ellipse(23, -30, 1.5, 1.3, '#bd777c'); line(20, -26, 25, -26, '#ad8281', .7); }
-    if (kind === 'cow') { ellipse(25, -28, 7, 5, '#e6a1a0'); ellipse(23, -28, 1, 1.2, '#88595a'); ellipse(27, -28, 1, 1.2, '#88595a'); }
-    if (kind === 'alpaca') { ellipse(21, -29, 2, 1.6, '#5e4d3d'); for (let i = 0; i < 8; i++) ellipse(9 + (i % 4) * 5, -47 - Math.floor(i / 4) * 3, 3.2, 3.6, i % 2 ? highlight : coat); }
-    if (kind === 'crocodile') line(29, -17, 48, -17, '#456345', .8);
-    if (kind !== 'elephant' && kind !== 'crocodile') {
-      const eyeX = ['dog', 'fox', 'lion', 'cow'].includes(kind) ? 20 : 18;
-    const eyeY = kind === 'giraffe' ? giraffeTop - 1 : kind === 'alpaca' ? -42 : kind === 'swan' || kind === 'flamingo' ? -50 : kind === 'penguin' ? -37 : -35;
-      ellipse(eyeX, eyeY, 2.1, 2.3, '#f3eadb'); ellipse(eyeX + .5, eyeY, 1.15, 1.55, '#282a27'); ellipse(eyeX + .85, eyeY - .6, .45, .55, '#fff');
-    }
-    if (kind === 'cat' || kind === 'rabbit' || kind === 'fox') {
-      ellipse(13, -34, 2.2, 2, '#282a27'); ellipse(22, -34, 2.2, 2, '#282a27');
-      if (kind === 'cat') for (let i = 0; i < 3; i++) line(9, -29 + i * 2, 3, -28 + i * 3, '#938b7f', .6);
-      if (kind === 'fox') { ellipse(26, -27, 5, 3.5, '#f3e8d7'); ellipse(29, -28, 1.6, 1.3, '#392e28'); }
-    }
-    if (kind === 'elephant') { ctx.beginPath(); ctx.moveTo(20, -24); ctx.quadraticCurveTo(23, -22, 25, -24); ctx.strokeStyle = '#4b5f60'; ctx.lineWidth = 1; ctx.stroke(); }
-    if (kind === 'cow') {
-      ctx.beginPath(); ctx.moveTo(15, -23); ctx.quadraticCurveTo(18, -20, 22, -23); ctx.strokeStyle = '#9b625d'; ctx.lineWidth = 1; ctx.stroke();
-      path(() => { ctx.moveTo(7, -40); ctx.lineTo(3, -45); ctx.lineTo(12, -44); }, '#ef8d91');
-      path(() => { ctx.moveTo(13, -42); ctx.lineTo(19, -46); ctx.lineTo(18, -39); }, '#ef8d91'); ellipse(12, -42, 2, 2, '#d96f7a');
-      ellipse(0, -2, 3, 3, '#d8ae50'); line(0, -15, 0, -3, '#8a7444', .9);
-    }
-    if (kind === 'dog' && animal.action === 'pee') { ctx.strokeStyle = 'rgba(226,194,116,.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-12, -4); ctx.quadraticCurveTo(-15, 3, -13, 4); ctx.stroke(); }
-    if (kind === 'elephant' && animal.action === 'spray') {
-      ctx.strokeStyle = 'rgba(104,191,226,.8)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(36 + trunkSway, -4); ctx.quadraticCurveTo(41 + trunkSway, -1, 45 + trunkSway, -8); ctx.stroke();
-      for (let i = 0; i < 4; i++) ellipse(42 + trunkSway + i * 2, -9 - (i % 2) * 4, 1, 1, '#7bc5e2');
-    }
-    if (kind === 'alpaca' && animal.action === 'spit') for (let i = 0; i < 3; i++) ellipse(29 + i * 6, -27 + i * 2, 1.5, 1.5, '#a9bd83');
-    if (kind === 'cat' && animal.action === 'tap') { line(14, -19, 24, -28, highlight, 3); ellipse(25, -29, 2.5, 2, highlight); }
-    if (kind === 'rabbit') { ellipse(-24, -15, 3, 3, '#f5efeb'); }
-    if (animal.accessory) drawAccessory(animal, ellipse, line, giraffeTop);
-    ctx.restore();
   }
 
   function drawAccessory(animal, ellipse, line, giraffeTop) {
