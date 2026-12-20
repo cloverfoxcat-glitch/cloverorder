@@ -13,7 +13,6 @@
   const VIDEO_CHARACTERS = [
     { id: '꼬마', speciesKind: 'cat', mode: 'ground', src: './assets/animal-kkoma.webm' },
     { id: '아기 젖소', speciesKind: 'cow', mode: 'ground', src: './assets/animal-cow.webm' },
-    { id: '강아지', speciesKind: 'dog', mode: 'ground', src: './assets/animal-dog.webm' },
     { id: '기린', speciesKind: 'giraffe', mode: 'ground', src: './assets/animal-giraffe.webm' },
     { id: '코끼리', speciesKind: 'elephant', mode: 'ground', src: './assets/animal-elephant.webm' },
     { id: '사자', speciesKind: 'lion', mode: 'ground', src: './assets/animal-lion.webm' }
@@ -280,7 +279,7 @@
 
   function drawActor() {
     if (!actor?.videoReady || !actor.video || actor.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-    const imageWidth = actor.info.mode === 'flight' ? 64 : actor.info.speciesKind === 'giraffe' ? 142 : actor.info.speciesKind === 'elephant' ? 132 : actor.info.speciesKind === 'dog' ? 124 : 112;
+    const imageWidth = actor.info.mode === 'flight' ? 64 : actor.info.speciesKind === 'giraffe' ? 142 : actor.info.speciesKind === 'elephant' ? 132 : 112;
     const imageHeight = imageWidth * actor.video.videoHeight / actor.video.videoWidth;
     const gait = actor.info.mode === 'flight' ? Math.sin(logicalNow * .001 + actor.phase) * 12 : Math.sin(logicalNow * .008 + actor.phase) * 1.2;
     ctx.save();
