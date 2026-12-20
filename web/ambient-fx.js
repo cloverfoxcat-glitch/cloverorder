@@ -75,18 +75,8 @@
   // Rows in the approved transparent sheet have variable animal heights.
   // Use each sprite's actual vertical bounds instead of cutting the sheet into
   // ten equal-height strips (which clipped tall animals and showed fragments).
-  const SPRITE_Y_BOUNDS = [
-    [[15, 138], [13, 140], [6, 141], [15, 140], [17, 138]],
-    [[155, 279], [163, 279], [154, 282], [140, 283], [148, 279]],
-    [[296, 463], [332, 451], [318, 454], [296, 451], [303, 454]],
-    [[507, 613], [468, 623], [472, 623], [473, 624], [468, 624]],
-    [[637, 768], [642, 766], [659, 763], [643, 767], [651, 769]],
-    [[805, 904], [783, 903], [795, 904], [785, 904], [782, 904]],
-    [[927, 1043], [916, 1043], [919, 1043], [927, 1045], [918, 1045]],
-    [[1050, 1166], [1079, 1166], [1067, 1166], [1051, 1167], [1060, 1166]],
-    [[1177, 1275], [1189, 1272], [1174, 1275], [1185, 1275], [1185, 1275]],
-    [[1285, 1385], [1282, 1385], [1284, 1385], [1283, 1385], [1284, 1385]]
-  ];
+  const SPRITE_ROW_BOUNDS = [[0, 146], [146, 287], [287, 460], [460, 630], [630, 775],
+    [775, 910], [910, 1047], [1047, 1170], [1170, 1278], [1278, 1385]];
   const smallAnimalNames = new Set(ANIMALS.filter(animal => animal.small).map(animal => animal.id));
   const predatorNames = new Set(ANIMALS.filter(animal => animal.predator).map(animal => animal.id));
   const ACCESSORIES = ['flower', 'leaf', 'maple', 'scarf'];
@@ -234,7 +224,7 @@
     const cellWidth = characterSheet.naturalWidth / 5;
     const column = info.spriteIndex % 5;
     const row = Math.floor(info.spriteIndex / 5);
-    const [sourceTop, sourceBottom] = SPRITE_Y_BOUNDS[row][column];
+    const [sourceTop, sourceBottom] = SPRITE_ROW_BOUNDS[row];
     const sourceHeight = Math.min(sourceBottom, characterSheet.naturalHeight) - sourceTop;
     // The approved art is a walking pose. Keep its motion continuous and subtle
     // while making the travel across the ground visibly readable.
@@ -408,7 +398,7 @@
       const cellWidth = characterSheet.naturalWidth / 5;
       const column = info.spriteIndex % 5;
       const row = Math.floor(info.spriteIndex / 5);
-      const [sourceTop, sourceBottom] = SPRITE_Y_BOUNDS[row][column];
+      const [sourceTop, sourceBottom] = SPRITE_ROW_BOUNDS[row];
       const sourceHeight = Math.min(sourceBottom, characterSheet.naturalHeight) - sourceTop;
       const imageWidth = 92, imageHeight = imageWidth * sourceHeight / cellWidth;
       ctx.save(); ctx.translate(bird.x, bird.y); ctx.scale(bird.direction * info.scale, info.scale);
