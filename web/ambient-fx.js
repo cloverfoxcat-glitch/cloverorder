@@ -220,11 +220,14 @@
     const cellHeight = characterSheet.naturalHeight / 10;
     const column = info.spriteIndex % 5;
     const row = Math.floor(info.spriteIndex / 5);
-    const gait = Math.sin(time * .003 + animal.phase) * .55;
+    // The approved art is a walking pose. Keep its motion continuous and subtle
+    // while making the travel across the ground visibly readable.
+    const gait = Math.sin(time * .008 + animal.phase) * 1.15;
     const imageWidth = 96;
     const imageHeight = imageWidth * cellHeight / cellWidth;
     ctx.save();
     ctx.translate(animal.x, animal.y + gait * animal.scale);
+    ctx.rotate(Math.sin(time * .008 + animal.phase) * .012);
     ctx.scale(animal.direction * animal.scale, animal.scale);
     ctx.drawImage(characterSheet, column * cellWidth, row * cellHeight, cellWidth, cellHeight,
       -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
@@ -351,8 +354,7 @@
     bursts = [];
     mouseTraces = [];
     if (!animals.length) {
-      const count = Math.random() < .35 ? 2 : 1;
-      for (let i = 0; i < count; i++) addAnimal(logicalNow, true);
+      addAnimal(logicalNow, true);
       nextAnimalAt = logicalNow + rand(9000, 16500);
     }
     if (!birds.length) {
@@ -482,14 +484,20 @@
   }
 
   function addAnimal(now, spawnVisible = false) {
-    if (animals.length >= 2) return;
+    // One complete character at a time keeps the sprite readable and prevents
+    // adjacent animals from covering or clipping one another.
+    if (animals.length >= 1) return;
     const info = takeAnimal(), fromLeft = Math.random() < .5;
     const scale = rand(.78, 1.06);
     const minY = height * .67, maxY = Math.max(minY, height - 24);
     const y = rand(minY, maxY);
+    const safeX = Math.min(58, Math.max(1, width / 2 - 1));
+    const startX = spawnVisible
+      ? rand(safeX, Math.max(safeX, width - safeX))
+      : fromLeft ? safeX : width - safeX;
     const accessory = Math.random() < .07 ? ACCESSORIES[Math.floor(Math.random() * ACCESSORIES.length)] : '';
-    const animal = { info, x: spawnVisible ? rand(width * .12, width * .88) : fromLeft ? -72 : width + 72, y, scale, direction: fromLeft ? 1 : -1,
-      speed: rand(.014, .026), phase: rand(0, TAU), born: now, action: '', accessory,
+    const animal = { info, x: startX, y, scale, direction: fromLeft ? 1 : -1,
+      speed: rand(.045, .065), phase: rand(0, TAU), born: now, action: '', accessory,
       actionAt: now + (info.kind === 'giraffe' ? rand(18000, 35000) : rand(4200, 9500)), fleeUntil: 0, eventAt: 0 };
     animals.push(animal);
     if (Math.random() < .52) sayForAnimal(animal, now, rand(1200, 3500));
@@ -572,12 +580,13 @@
 
   function updateAnimals(dt, now) {
     for (const animal of animals) {
-      if (animal.fleeUntil && now > animal.fleeUntil) { animal.speed = rand(.014, .026); animal.fleeUntil = 0; }
+      if (animal.fleeUntil && now > animal.fleeUntil) { animal.speed = rand(.045, .065); animal.fleeUntil = 0; }
       animal.x += animal.direction * animal.speed * dt;
     }
-    animals = animals.filter(a => a.x > -110 && a.x < width + 110);
+    const safeX = Math.min(58, Math.max(1, width / 2 - 1));
+    animals = animals.filter(a => a.x >= safeX && a.x <= width - safeX);
     maybeInteractions(now);
-    if (animals.length < 2 && now >= nextAnimalAt) {
+    if (animals.length < 1 && now >= nextAnimalAt) {
       addAnimal(now); nextAnimalAt = now + rand(9000, 16500);
     }
   }
@@ -609,7 +618,7 @@
       }
     }
     birds = birds.filter(b => b.perched || now - b.born < b.duration + 500);
-    if (birds.length < 2 && now >= nextBirdAt) { addBird(now); nextBirdAt = now + rand(15000, 26000); }
+    if (birds.length < 1 && now >= nextBirdAt) { addBird(now); nextBirdAt = now + rand(15000, 26000); }
   }
 
   function updateAndDrawClovers(now) {
