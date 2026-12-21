@@ -539,7 +539,7 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .vendor-cart-summary-line.cart-view-toggle.active .amount.is-zero{color:#a2aaa3}
 
 /* Compact product cards with inline price edit and quantity stepper */
-.cart-order-row{grid-template-columns:minmax(0,1fr) 76px 24px;grid-template-areas:"name name name" "supplier supplier supplier" ". quantity delete";gap:5px 6px}
+.cart-order-row{grid-template-columns:minmax(0,1fr) minmax(0,2fr) 24px;grid-template-areas:"name name name" "supplier quantity delete";gap:5px 6px}
 .cart-order-heading{align-items:flex-start;overflow:visible}
 .cart-order-heading strong{display:-webkit-box;flex:1 1 0;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-overflow:ellipsis;white-space:normal}
 .cart-order-pack{max-width:72px;line-height:1.25}
