@@ -323,7 +323,7 @@ body:not([data-device-mode="mobile"]) .desktop-barcode-entry{position:relative;d
 .review-orders-dialog .review-column-head{margin-top:4px}
 .review-orders-dialog .review-order-list{max-height:min(62dvh,660px);overflow:auto;padding:0 2px 4px}
 .review-orders-dialog .review-order-row{min-width:680px}
-.review-orders-dialog .review-order-row{height:96px;min-height:96px;align-items:center}
+.review-orders-dialog .review-order-row{height:96px;min-height:96px;align-items:end}
 .review-orders-dialog .review-product{grid-template-rows:16px 12px 40px;gap:4px;align-content:center;min-height:76px}
 .review-orders-dialog .review-product-title{height:16px;gap:5px;overflow:hidden;white-space:nowrap}
 .review-orders-dialog .review-product-title strong{flex:0 1 auto;max-width:48%;min-width:0}
