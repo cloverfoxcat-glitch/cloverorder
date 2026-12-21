@@ -548,7 +548,9 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .vendor-cart-summary-line.cart-view-toggle.active .amount.is-zero{color:#a2aaa3}
 
 /* Compact product cards with inline price edit and quantity stepper */
-.cart-order-row{grid-template-columns:minmax(0,1fr) minmax(0,2fr) 24px;grid-template-areas:"name name name" "supplier quantity delete";gap:5px 6px}
+.cart-order-row{grid-template-columns:minmax(0,1.4fr) minmax(0,1.6fr) 24px;grid-template-areas:"name name name" "supplier quantity delete";gap:4px 6px}
+.cart-order-name{grid-template-rows:auto auto auto;gap:2px}
+.cart-order-name small:empty{display:none;height:0}
 .cart-order-heading{align-items:flex-start;overflow:visible}
 .cart-order-heading strong{display:-webkit-box;flex:1 1 0;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-overflow:ellipsis;white-space:normal}
 .cart-order-pack{max-width:72px;line-height:1.25}
@@ -566,7 +568,7 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .cart-quantity-stepper button{display:grid;place-items:center;width:20px;height:23px;padding:0;border:0;background:#f1f6f1;color:#176849;font:inherit;font-size:14px;font-weight:700;line-height:1;cursor:pointer}
 .cart-quantity-stepper button:disabled{opacity:.4;cursor:not-allowed}
 .cart-quantity-stepper button:hover{background:#e2efe5}
-.cart-order-quantity{width:100%;min-width:0;height:23px;padding:1px;border:0;border-radius:0;background:transparent;text-align:center;font-size:10px;font-weight:700}
+.cart-order-quantity{grid-area:auto;width:100%;min-width:0;height:23px;padding:1px;border:0;border-radius:0;background:transparent;text-align:center;font-size:10px;font-weight:700}
 .cart-order-quantity:focus{outline:2px solid #82ae90;outline-offset:-1px}
 .cart-order-row .delete-row{width:24px;height:24px;min-width:24px;min-height:24px;border-radius:7px;color:#9b4c40}
 .vendor-completed-empty{display:flex;min-height:88px;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:18px}
@@ -600,18 +602,23 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .history-toolbar>label.history-search{flex:1 1 220px;min-width:220px}
 @media(max-width:600px){.history-toolbar>label.history-search{flex:1 1 100%;min-width:100%}}
 
-/* Supplier tabs: identity and counts above aligned monthly and daily totals. */
-.supplier-tab-label{display:grid;width:100%;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto;grid-template-areas:"name progress" "month estimate";align-items:center;justify-items:stretch;column-gap:8px;row-gap:5px;text-align:left;white-space:normal;line-height:1.15;font-size:13px}
-.supplier-tab-label .supplier-identity{display:contents}
-.supplier-tab-label .supplier-name{display:inline-flex;align-items:center;gap:6px;justify-self:start;white-space:nowrap;font-size:1.12em;font-weight:800}
-.supplier-tab-label .supplier-name{grid-area:name}
-.supplier-tab-label .supplier-month-total{grid-area:month;min-width:0;padding:3px 5px 1px 0;color:#68786c;font-size:11px;font-weight:700;line-height:16px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+/* Supplier tabs: name/month, pending/completed counts, then their amounts. */
+.supplier-tab-label{display:grid;width:100%;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto;grid-template-areas:"identity" "progress" "amounts";align-items:center;justify-items:stretch;row-gap:4px;text-align:left;white-space:normal;line-height:1.15;font-size:11px}
+.supplier-tab-label .supplier-identity{grid-area:identity;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;padding-bottom:4px;border-bottom:1px solid #dce5dc}
+.supplier-tab-label .supplier-name{display:inline-flex;align-items:center;gap:6px;justify-self:start;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1.12em;font-weight:800}
+.supplier-tab-label .supplier-month-total{flex:0 1 auto;min-width:0;color:#68786c;font-size:10px;font-weight:700;line-height:1.2;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .supplier-tab-label .supplier-month-total.is-zero{color:#a2aaa3}
-.supplier-tab-label .supplier-progress{grid-area:progress;justify-self:end;align-self:end;gap:5px}
-.supplier-tab-label .supplier-progress>.supplier-metric{min-height:19px;padding:2px 5px;font-size:11px}
-.supplier-tab-label .supplier-estimate{grid-area:estimate;justify-self:stretch;align-self:center;min-width:0;padding:3px 0 1px 8px;border-top:0;border-left:1px solid #dce5dc;color:#26382f;font-size:11px;font-weight:700;line-height:16px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
-.vendor-supplier-option{min-height:70px;padding:7px 9px}
-.vendor-supplier-option.active .supplier-tab-label .supplier-estimate{color:#26382f}
+.supplier-tab-label .supplier-progress,.supplier-tab-label .supplier-estimates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));justify-self:stretch;width:100%;gap:0}
+.supplier-tab-label .supplier-progress{grid-area:progress}
+.supplier-tab-label .supplier-estimates{grid-area:amounts}
+.supplier-tab-label .supplier-metric,.supplier-tab-label .supplier-estimate{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0;padding:0 4px;font-size:10px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
+.supplier-tab-label .supplier-metric:first-child,.supplier-tab-label .supplier-estimate:first-child{padding-left:0;padding-right:5px;border-right:1px solid #dce5dc}
+.supplier-tab-label .supplier-metric:last-child,.supplier-tab-label .supplier-estimate:last-child{padding-right:0;padding-left:5px}
+.supplier-tab-label .supplier-metric small,.supplier-tab-label .supplier-estimate small{flex:0 0 auto;font-size:9px;color:#69776d;font-weight:500;white-space:nowrap}
+.supplier-tab-label .supplier-metric strong,.supplier-tab-label .supplier-estimate strong{min-width:0;color:#26382f;font-size:10px;font-weight:800;white-space:nowrap}
+.supplier-tab-label .supplier-estimate.is-zero strong{color:#a2aaa3}
+.vendor-supplier-option{min-height:72px;padding:7px 9px}
+.vendor-supplier-option.active .supplier-tab-label .supplier-estimate strong{color:#26382f}
 .vendor-cart-title{gap:7px 10px}
 .vendor-cart-summary-line{font-size:13px}
 .vendor-cart-summary-line strong,.vendor-cart-summary-line>span{font-size:13px;line-height:1.3}
@@ -622,3 +629,4 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .vendor-cart-summary-line.cart-view-toggle{font-size:13px}
 .vendor-header-actions .cart-sort-option,.vendor-header-actions .cart-sort-fixed,.vendor-header-actions .bulk-delete,.vendor-header-actions .vendor-send{font-size:13px;line-height:1.3}
 @media(max-width:760px){.supplier-tab-label{column-gap:6px}.supplier-tab-label .supplier-progress>.supplier-metric{font-size:10px}.supplier-tab-label .supplier-month-total{font-size:11px}.vendor-cart-summary-line{font-size:12px}.vendor-cart-summary-line strong,.vendor-cart-summary-line>span{font-size:12px}}
+.supplier-tab-label .supplier-progress>.supplier-metric{min-height:0;padding:0 4px;border-radius:0;background:transparent;color:#617268;font-size:10px}
