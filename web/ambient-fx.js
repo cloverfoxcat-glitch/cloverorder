@@ -13,7 +13,6 @@
   const VIDEO_CHARACTERS = [
     { id: '꼬마', speciesKind: 'cat', mode: 'ground', src: './assets/animal-kkoma.webm' },
     { id: '아기 젖소', speciesKind: 'cow', mode: 'ground', src: './assets/animal-cow.webm' },
-    { id: '아기 젖소', speciesKind: 'cow', mode: 'ground', src: './assets/animal-cow.webm' },
     { id: '기린', speciesKind: 'giraffe', mode: 'ground', src: './assets/animal-giraffe.webm' },
     { id: '코끼리', speciesKind: 'elephant', mode: 'ground', src: './assets/animal-elephant.webm' },
     { id: '사자', speciesKind: 'lion', mode: 'ground', src: './assets/animal-lion.webm' }
@@ -157,7 +156,7 @@
     if (target.video !== video || target.videoCleanup) return;
     target.roarFailed = true;
     stopRoarAudio(target);
-    video.volume = .125;
+    video.volume = .0625;
     video.muted = false;
     requestVideoPlayback(target, video);
   }
@@ -167,7 +166,7 @@
     const audio = new Audio('./assets/lion_roar.mp3');
     target.roarAudio = audio;
     audio.preload = 'auto';
-    audio.volume = .125;
+    audio.volume = .0625;
     const fallback = () => { if (target.roarAudio === audio && target.video) fallbackToVideoAudio(target, target.video); };
     audio.addEventListener('error', fallback, { once: true });
     const attemptPlay = () => {
@@ -218,7 +217,7 @@
 
   function requestVideoPlayback(target, video) {
     if (!target || target.video !== video || target.videoCleanup || target.playPending || !video.paused || isMuted || document.hidden || !target.startOffsetApplied) return;
-    video.volume = .125;
+    video.volume = .0625;
     video.muted = !target.soundEnabled || target.forceMutedFallback || (target.info.speciesKind === 'lion' && !target.roarFailed);
     let playback;
     target.playPending = true;
@@ -247,7 +246,7 @@
     target.videoCleanup = false;
     video.loop = true;
     video.muted = !target.soundEnabled || (target.info.speciesKind === 'lion' && !target.roarFailed);
-    video.volume = .125;
+    video.volume = .0625;
     video.playsInline = true;
     video.preload = 'none';
     video.setAttribute('aria-hidden', 'true');
@@ -392,7 +391,7 @@
       if (!actor.video) startActorVideo(actor);
       else if (allowAudio) {
         actor.forceMutedFallback = false;
-        actor.video.volume = .125;
+        actor.video.volume = .0625;
         if (actor.info.speciesKind === 'lion') { actor.roarFailed = false; actor.video.muted = true; startLionRoar(actor); }
         else {
           actor.video.muted = false;
