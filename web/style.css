@@ -539,6 +539,7 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .cart-order-pack{max-width:72px;line-height:1.25}
 .cart-order-price-editor{height:20px;gap:5px;font-size:9px}
 .cart-price-label{color:#849087}
+.cart-order-price-editor .cart-price-currency{color:#344d3d;font-size:10px;font-weight:700;line-height:1}
 .cart-unit-price-display{max-width:100%;overflow:hidden;padding:0;border:0;background:transparent;color:#344d3d;font:inherit;font-size:10px;font-weight:700;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
 .cart-unit-price-display:hover:not(:disabled){color:#176849;text-decoration:underline}
 .cart-unit-price-display:disabled{color:#a2aaa3;cursor:not-allowed}
@@ -604,4 +605,5 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .vendor-cart-summary-line .month-total{color:#68786c}
 .vendor-cart-summary-line .amount{font-size:13px;font-weight:800}
 .vendor-cart-summary-line.cart-view-toggle{font-size:13px}
+.vendor-header-actions .cart-sort-option,.vendor-header-actions .cart-sort-fixed,.vendor-header-actions .bulk-delete,.vendor-header-actions .vendor-send{font-size:13px;line-height:1.3}
 @media(max-width:760px){.supplier-tab-label{column-gap:6px}.supplier-tab-label .supplier-progress>.supplier-metric{font-size:10px}.supplier-tab-label .supplier-month-total{font-size:11px}.vendor-cart-summary-line{font-size:12px}.vendor-cart-summary-line strong,.vendor-cart-summary-line>span{font-size:12px}}
