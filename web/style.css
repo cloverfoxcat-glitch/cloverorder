@@ -572,6 +572,8 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .cart-quantity-stepper button:disabled{opacity:.4;cursor:not-allowed}
 .cart-quantity-stepper button:hover{background:#e2efe5}
 .cart-order-quantity{grid-area:auto;width:100%;min-width:0;height:23px;padding:1px;border:0;border-radius:0;background:transparent;text-align:center;font-size:10px;font-weight:700}
+.cart-order-quantity{appearance:textfield;-moz-appearance:textfield}
+.cart-order-quantity::-webkit-inner-spin-button,.cart-order-quantity::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .cart-order-quantity:focus{outline:2px solid #82ae90;outline-offset:-1px}
 .cart-order-row .delete-row{width:24px;height:24px;min-width:24px;min-height:24px;border-radius:7px;color:#9b4c40}
 .vendor-completed-empty{display:flex;min-height:88px;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:18px}
