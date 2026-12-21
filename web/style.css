@@ -283,6 +283,9 @@ input,select,textarea{font-size:16px}
 .cart-stage-heading-main{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
 .cart-stage-heading-main h3{flex:0 0 auto}
 .cart-stage .bottom-order-actions{display:flex;flex:0 0 auto;width:auto;margin-left:auto}
+.monthly-order-total{display:flex;align-items:center;gap:7px;min-height:36px;margin-right:auto;padding:6px 10px;border:1px solid #bad3c1;border-radius:9px;background:#edf6ef;color:#53695a;white-space:nowrap;font-size:10px;font-weight:600}
+.monthly-order-total strong{color:#176849;font-size:13px;font-weight:800;font-variant-numeric:tabular-nums}
+.monthly-order-total small{color:#78887c;font-size:9px;font-weight:500}
 .cart-stage #clear-all-cart-orders{width:auto;min-height:36px;padding:7px 10px;font-size:11px;white-space:nowrap}
 .cart-stage #send-cart-orders{width:auto;min-height:36px;padding:8px 12px;font-size:12px;white-space:nowrap}
 body:not([data-device-mode="mobile"]){padding-bottom:0!important}
