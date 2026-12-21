@@ -764,20 +764,27 @@ function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, c =>
 function toast(message) { const el = $('toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove('show'), 2800); }
 function canonical(value) { return String(value || '').toLocaleLowerCase('ko').replace(/[\s\-_,./()\[\]]/g, ''); }
 function medicineNameVariants(value) { const original=String(value||'').trim();if(!original)return[];const variants=new Set([original]),add=(pattern,replacement)=>{for(const name of [...variants]){const next=name.replace(pattern,replacement);if(next!==name)variants.add(next);}};add(/([가-힣])엠(?=[가-힣\d\s]|$)/g,'$1M');add(/([가-힣])M(?=[가-힣\d\s]|$)/gi,'$1엠');add(/에스알/gi,'SR');add(/sr/gi,'에스알');add(/연질캡슐(?=$|\s|\d)/i,'연질C');add(/연질c(?=$|\s|\d)/i,'연질캡슐');return[...variants]; }
+function medicineNameKeys(values) { return [...new Set((Array.isArray(values)?values:[values]).flatMap(medicineNameVariants).map(canonical).filter(Boolean))]; }
+function medicineNamesStartCompatible(leftValues,rightValues) {
+  const left=medicineNameKeys(leftValues),right=medicineNameKeys(rightValues);
+  return left.some(a=>right.some(b=>{const shared=[...a].reduce((count,char,index)=>count===index&&char===b[index]?count+1:count,0),shorter=Math.min([...a].length,[...b].length);return (a===b||a.startsWith(b)||b.startsWith(a))&&shorter>=3||shared>=Math.min(4,shorter)&&shorter>=3;}));
+}
 function findProduct(item) {
   return resolveProductMatch(item).product;
 }
 function resolveProductMatch(item) {
-  const code=canonical(item.code),names=medicineNameVariants(item.name).map(canonical).filter(Boolean);
+  const code=canonical(item.code),names=medicineNameKeys(item.name),hasCode=!!code;
+  const productNames=product=>[product.name,...(product.aliases||[])];
   const byCode=code?state.master.find(product=>canonical(product.code)===code):null;
-  if(byCode)return{product:byCode,candidates:[],matchNeedsReview:false,source:'code'};
+  if(byCode){if(!names.length||medicineNamesStartCompatible(item.name,productNames(byCode)))return{product:byCode,candidates:[],matchNeedsReview:false,source:'code'};return{product:null,candidates:[],matchNeedsReview:true,source:'code-name-mismatch'};}
   if(!names.length)return{product:null,candidates:[],matchNeedsReview:false,source:'none'};
-  const terms=product=>[...medicineNameVariants(product.name),...(product.aliases||[]).flatMap(medicineNameVariants),product.code,...product.barcodes].map(canonical).filter(Boolean);
+  const terms=product=>medicineNameKeys(productNames(product));
   const exact=state.master.filter(product=>terms(product).some(term=>names.includes(term)));
-  if(exact.length===1)return{product:exact[0],candidates:[],matchNeedsReview:false,source:'exact'};
+  if(exact.length===1){if(hasCode)return{product:null,candidates:[{product:exact[0],score:100,reason:'보험코드와 약품명 불일치'}],matchNeedsReview:true,source:'code-name-mismatch'};return{product:exact[0],candidates:[],matchNeedsReview:false,source:'exact'};}
   if(exact.length>1)return{product:null,candidates:exact.slice(0,5).map(product=>({product,score:100,reason:'정확한 이름 중복'})),matchNeedsReview:true,source:'ambiguous'};
   if(names.every(name=>name.length<2))return{product:null,candidates:[],matchNeedsReview:false,source:'none'};
-  const included=state.master.filter(product=>terms(product).some(term=>names.some(name=>term.includes(name))));
+  const included=state.master.filter(product=>medicineNamesStartCompatible(item.name,productNames(product))&&terms(product).some(term=>names.some(name=>term.includes(name))));
+  if(included.length===1&&hasCode)return{product:null,candidates:[{product:included[0],score:80,reason:'보험코드와 약품명 불일치'}],matchNeedsReview:true,source:'code-name-mismatch'};
   if(included.length===1)return{product:included[0],candidates:[],matchNeedsReview:false,source:'included'};
   if(included.length>1)return{product:null,candidates:included.slice(0,5).map(product=>({product,score:80,reason:'약품명 부분 일치'})),matchNeedsReview:true,source:'ambiguous'};
   return{product:null,candidates:[],matchNeedsReview:false,source:'none'};
