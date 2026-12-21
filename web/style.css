@@ -263,7 +263,7 @@ input,select,textarea{font-size:16px}
 .vendor-send{min-height:38px;padding:8px 12px}.vendor-cart-list{padding:4px 10px}
 .cart-order-row{display:grid;grid-template-columns:minmax(140px,1fr) minmax(110px,.7fr) 70px 38px;gap:10px;align-items:center;padding:8px 2px;border-bottom:1px solid #e8ede8}
 .cart-order-row:last-child{border-bottom:0}.cart-order-name{display:grid;gap:4px;min-width:0}.cart-order-pack{font-size:11px;color:#58675d}.cart-order-quantity{text-align:center;font-size:11px;font-weight:700}.vendor-empty,.list-empty{padding:12px 8px;color:#89948c;font-size:11px;text-align:center}
-.cart-stage{margin-top:14px}
+.cart-stage{margin-top:8px;padding:8px 14px}
 .vendor-estimate-amount{color:#c62828;font-size:2em;font-weight:800;line-height:1;vertical-align:baseline}
 .cart-stage-title{display:grid;gap:3px;flex:0 0 auto}.cart-stage-title h3{margin:0}.cart-estimate-summary,.vendor-estimate-summary{margin:0;color:#617268;font-size:10px;line-height:1.3;white-space:nowrap}.cart-estimate-summary strong{color:#c62828;font-size:2em;font-weight:800;line-height:1;vertical-align:middle}.cart-estimate-summary small{font-size:10px}.vendor-cart-group h4+.vendor-estimate-summary{margin-top:3px}
 .supplier-tab-label{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}.supplier-tab-label .supplier-estimate{color:#53675a;font-size:9px;font-weight:500}.vendor-supplier-option.active .supplier-estimate{color:#155e43}
@@ -280,7 +280,7 @@ input,select,textarea{font-size:16px}
 .bulk-delete{white-space:nowrap;padding:7px 10px;font-size:10px}
 .vendor-header-actions,.list-heading,.rules-heading{display:flex;align-items:center;gap:8px}
 .order-stage-heading>button{margin-left:auto}
-.cart-stage .order-stage-heading{gap:12px}
+.cart-stage .order-stage-heading{gap:12px;margin-bottom:6px}
 .cart-stage-heading-main{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
 .cart-stage-heading-main h3{flex:0 0 auto}
 .cart-stage .bottom-order-actions{display:flex;flex:0 0 auto;width:auto;margin-left:auto}
