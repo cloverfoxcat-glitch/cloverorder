@@ -458,7 +458,7 @@ function replaceOrderRows(rows,localChangesAfter=Date.now()) {
   for(const row of rows||[]){if(!row?.id||tombstones.has(row.id)||!row.drug_name||!isTodayOrderDate(row.work_date))continue;byId.set(row.id,remoteOrder(row));}
   for(const order of state.orders){if(tombstones.has(order.id)||!isTodayOrderDate(order.workDate)||!state.syncPendingOrders.has(order.id)||Date.parse(order.updatedAt||0)<localChangesAfter)continue;byId.set(order.id,order);}
   const known=existingIds.filter(id=>byId.has(id)),knownSet=new Set(known),newOrders=[...byId.values()].filter(order=>!knownSet.has(order.id)).sort(compareIncomingOrderPlacement);
-  state.orders=[...newOrders,...known.map(id=>byId.get(id))];applySupplierRulesToOrders();cacheOrders();refreshOrders();
+  state.orders=[...newOrders,...known.map(id=>byId.get(id))];applySupplierRulesToOrders();cacheOrders();cleanupPreviousCompletedOnce();refreshOrders();
 }
 let syncClientSignature='';
 async function fetchAllSupabaseRows(buildQuery,pageSize=1000) {
@@ -766,7 +766,7 @@ function saveSyncConfig() {
 }
 function initializeSync() {
   $('supabase-url').value=state.syncConfig.url;$('supabase-key').value=state.syncConfig.anonKey;$('supabase-room').value=state.syncConfig.roomKey;
-  if(state.syncConfig.anonKey)syncNow();else syncStatus('Offline · Supabase Key를 입력하세요.');
+  if(state.syncConfig.anonKey)syncNow().then(ok=>{if(!ok){cleanupPreviousCompletedOnce();refreshOrders();}});else{cleanupPreviousCompletedOnce();refreshOrders();syncStatus('Offline · Supabase Key를 입력하세요.');}
 }
 function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function toast(message) { const el = $('toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove('show'), 2800); }
@@ -1139,15 +1139,25 @@ function handleOrderAction(action,id) {
     refreshOrders();return;
   }
 }
-function deleteOrdersByIds(orders,label) {
+function deleteOrdersByIds(orders,label,{confirmDeletion=true,refresh=true,notify=true}={}) {
   const ids=[...new Set(orders.map(order=>order.id))];if(!ids.length)return toast('삭제할 주문 항목이 없습니다.');
-  if(!confirm(`${label} ${ids.length}개 주문 항목을 모두 삭제할까요?`))return;
-  const removed=new Set(ids);ids.forEach(id=>reviewOrderDrafts.delete(id));state.orders=state.orders.filter(order=>!removed.has(order.id));const syncResult=saveOrders([],ids);refreshOrders();toast(`${ids.length}개 주문 항목을 삭제했습니다.`);
+  if(confirmDeletion&&!confirm(`${label} ${ids.length}개 주문 항목을 모두 삭제할까요?`))return;
+  const removed=new Set(ids);ids.forEach(id=>reviewOrderDrafts.delete(id));state.orders=state.orders.filter(order=>!removed.has(order.id));const syncResult=saveOrders([],ids);if(refresh)refreshOrders();if(notify)toast(`${ids.length}개 주문 항목을 삭제했습니다.`);
   syncResult?.then(ok=>{if(!ok)toast('이 기기에서는 삭제했지만 Supabase 삭제에 실패했습니다. 동기화 설정과 권한을 확인해주세요.');});
 }
 function clearReviewOrders() { deleteOrdersByIds(reviewOrders(visibleOrders()),'확인 필요 항목'); }
 function clearVendorOrders(supplier) { deleteOrdersByIds(ordersForSupplier(supplier,readyCartOrders(visibleOrders())),`${supplier} 장바구니 항목`); }
 function clearCompletedVendorOrders() { deleteOrdersByIds(readyCartOrders(visibleOrders()).filter(order=>completedBeforeTwoPm(order)),'오후 2시 이전 완료'); }
+function cleanupPreviousCompletedOnce() {
+  const key=`cloverorder.previous-completed-cleanup.v1:${state.syncConfig.roomKey}`;
+  if(localStorage.getItem(key)==='1')return 0;
+  const now=Date.now(),cutoff=new Date(now);cutoff.setHours(14,0,0,0);
+  if(now<cutoff.getTime())return 0;
+  const previous=readyCartOrders(visibleOrders()).filter(order=>{if(!order.cartedAt)return false;const completedAt=Date.parse(order.updatedAt||'');return Number.isFinite(completedAt)&&completedAt<cutoff.getTime();});
+  localStorage.setItem(key,'1');
+  if(previous.length){deleteOrdersByIds(previous,'오후 2시 이전 완료',{confirmDeletion:false,refresh:false,notify:false});toast(`오후 2시 이전 완료 항목 ${previous.length}개를 이번에 정리했습니다.`);}
+  return previous.length;
+}
 
 function renderProductNameOptions(query) {
   const target=$('product-name-options');if(!target)return;
