@@ -15,6 +15,18 @@
     activeDialogCapture.messages.push(message);activeDialogCapture.resolve(message);
   });
   const normalize = value => String(value || '').toLocaleLowerCase('ko').replace(/[\s\-_,./()[\]]/g, '');
+  function medicineNameVariants(value) {
+    const original=String(value||'').trim();if(!original)return [];
+    const variants=new Set([original]);
+    const add=(pattern,replacement)=>{for(const name of [...variants]){const next=name.replace(pattern,replacement);if(next!==name)variants.add(next);}};
+    add(/([가-힣])엠(?=[가-힣\d\s]|$)/g,'$1M');add(/([가-힣])M(?=[가-힣\d\s]|$)/gi,'$1엠');
+    add(/에스알/gi,'SR');add(/sr/gi,'에스알');
+    add(/연질캡슐(?=$|\s|\d)/i,'연질C');add(/연질c(?=$|\s|\d)/i,'연질캡슐');
+    return [...variants];
+  }
+  function orderNameTerms(order) {
+    return [...new Set([order?.name,...(order?.aliases||[])].flatMap(medicineNameVariants).map(normalize).filter(name=>name.length>=2))];
+  }
   const normalizeInsuranceCode = value => String(value||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,'');
   function query(selector, root = document) {
     if (!selector) return null;
@@ -59,7 +71,7 @@
     return {get changed(){return changed;},disconnect(){observer?.disconnect();}};
   }
   function drugNameSearchTerms(name) {
-    const names=typeof name==='object'&&name?[name.name,...(name.aliases||[])]:[name],terms=[];
+    const names=(typeof name==='object'&&name?[name.name,...(name.aliases||[])]:[name]).flatMap(medicineNameVariants),terms=[];
     const formPattern=/(?:캡슐제|캡슐|정제|정|산제|산|시럽|액제|액|주사제|주사|주|연고|크림|패치)$/i;
     const pronunciations=[['HCT','에이치씨티'],['DUO','듀오'],['LC','엘씨'],['D','디'],['B','비']];
     for(const value of names){
@@ -71,7 +83,7 @@
       const koreanCore=cleanCore.replace(/(?:에이치씨티|엘씨|듀오|디|비|[A-Z0-9]+)$/i,'').replace(formPattern,'');
       terms.push(original,compact,withoutStrength,cleanCore,translated,latin,koreanCore);
     }
-    return [...new Set(terms.map(term=>String(term||'').trim()).filter(term=>Array.from(term).length>=2))];
+    return [...new Set(terms.flatMap(medicineNameVariants).map(term=>String(term||'').trim()).filter(term=>Array.from(term).length>=2))];
   }
   async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[]}={}) {
     const codeTerms=codeFirst&&String(order.code||'').trim()?[String(order.code).trim()]:[];
@@ -250,7 +262,7 @@
   }
   function tjpNameScore(productName,order) {
     const product=normalize(productName);if(!product)return 0;
-    const names=[order.name,...(order.aliases||[])].map(normalize).filter(name=>name.length>=2);
+    const names=orderNameTerms(order);
     return names.reduce((best,name)=>{
       if(name===product)return 1;
       if(name.includes(product)||product.includes(name))return Math.max(best,.9*Math.min(name.length,product.length)/Math.max(name.length,product.length));
@@ -455,7 +467,7 @@
   function baekjeRowMatchesOrder(row,order) {
     const text=normalize(row.innerText||row.textContent||''),wantedCode=normalize(order.code);
     if(wantedCode&&text.includes(wantedCode))return true;
-    const wantedNames=[order.name,...(order.aliases||[])].map(normalize).filter(Boolean);
+    const wantedNames=orderNameTerms(order);
     return wantedNames.some(wanted=>wanted.length>=2&&text.includes(wanted));
   }
   function baekjeColumnCell(row,key,classSelector) {
@@ -540,7 +552,7 @@
     const leftRows=baekjeRows(),leftTables=new Set(leftRows.map(row=>row.closest('table')).filter(Boolean));
     const tables=[...baekjeActiveDocument.querySelectorAll('table')].filter(table=>visible(table)&&table!==searchTable&&!leftTables.has(table));
     const rows=tables.flatMap(table=>[...table.querySelectorAll('tbody tr')].filter(row=>visible(row)&&!row.hidden));
-    const code=normalize(order.code),names=[order.name,...(order.aliases||[])].map(normalize).filter(Boolean);
+    const code=normalize(order.code),names=orderNameTerms(order);
     const matching=rows.some(row=>{
       const text=normalize(row.innerText||row.textContent||'');
       return !!code&&text.includes(code)||names.some(name=>name.length>=2&&text.includes(name));
@@ -591,7 +603,7 @@
   function chungoneSignature() { return chungoneRows().map(row=>(row.innerText||row.textContent||'').trim()).join('\n'); }
   function chungoneRowsMatchOrder(rows,order) {
     const code=normalizeInsuranceCode(order.code);
-    const names=[order.name,...(order.aliases||[])].map(normalize).filter(Boolean);
+    const names=orderNameTerms(order);
     return rows.some(row=>{
       const cells=[...row.querySelectorAll('td')],rowCode=(textOf(cells[2]).match(/\d+/g)||[]).join('');
       if(code&&rowCode===code)return true;
@@ -932,7 +944,7 @@
     const cells=[...row.querySelectorAll(':scope > td')];if(cells.length<3)return false;
     const code=normalizeInsuranceCode(textOf(cells[0])),wantedCode=normalizeInsuranceCode(order.code);
     if(wantedCode)return code===wantedCode;
-    const name=normalize(textOf(cells[2])),wantedNames=[order.name,...(order.aliases||[])].map(normalize).filter(Boolean);
+    const name=normalize(textOf(cells[2])),wantedNames=orderNameTerms(order);
     return wantedNames.some(wanted=>wanted===name||wanted.includes(name)||name.includes(wanted));
   }
   async function waitForUpharmTable(previousSignature, sameQuery, order, timeoutMs = 14000) {
@@ -982,7 +994,7 @@
     const codeIndex = 0, nameIndex = 2, packIndex = 4, stockIndex = 6, quantityIndex = 7;
     const validRows=info.rows.filter(row=>row.querySelectorAll(':scope > td').length>=9);
     const codeRows=order.code?validRows.filter(row=>normalizeInsuranceCode(textOf(row.querySelectorAll(':scope > td')[codeIndex]))===normalizeInsuranceCode(order.code)):[];
-    const nameTerms=[order.name,...(order.aliases||[])].map(normalize).filter(Boolean);
+    const nameTerms=orderNameTerms(order);
     const nameRows=validRows.filter(row=>{const rowName=normalize(textOf(row.querySelectorAll(':scope > td')[nameIndex]));return nameTerms.some(term=>term===rowName||term.includes(rowName)||rowName.includes(term));});
     const nameCandidates=order.code?codeRows:nameRows;
     const stockOf=row=>{const text=textOf(row.querySelector(':scope > td:nth-child(7)')).replace(/,/g,'').trim();return /^-?\d+(?:\.\d+)?$/.test(text)?Number(text):null;};
