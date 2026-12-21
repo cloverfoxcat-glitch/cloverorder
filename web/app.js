@@ -235,6 +235,19 @@ function saveOrderUnitPrice(orderId,value) {
   state.unitPrices={...state.unitPrices,[key]:{price,date:todayLocal(),source:'수동'}};
   persistUnitPrices();renderVendorCartGroups(readyCartOrders());toast(`${order.name} · 단가 저장`);
 }
+function openMissingUnitPricesDialog() {
+  const orders=readyCartOrders(visibleOrders()).filter(order=>!orderPrice(order)),dialog=$('missing-unit-prices-dialog');
+  if(!orders.length)return toast('단가 미확인 품목이 없습니다.');
+  $('missing-unit-prices-count').textContent=orders.length;
+  $('missing-unit-prices-list').innerHTML=orders.map(order=>{const key=normalizeUnitPriceKey(order.code,order.pack);return `<label class="missing-unit-price-row"><span class="missing-unit-price-product"><strong>${escapeHtml(order.name)}</strong><small>${escapeHtml(order.pack||'규격 없음')} · ${escapeHtml(order.supplier||'도매처 없음')} · 수량 ${Number(order.quantity)||1}${order.code?` · Code ${escapeHtml(order.code)}`:' · 보험 Code 없음'}</small>${key?'':'<small class="missing-unit-price-warning">보험 Code와 규격이 있어야 단가를 저장할 수 있습니다.</small>'}</span><span class="missing-unit-price-entry"><span>₩</span><input class="missing-unit-price-value" data-price-code="${escapeHtml(order.code)}" data-price-pack="${escapeHtml(order.pack)}" type="number" min="0" step="1" inputmode="numeric" aria-label="${escapeHtml(order.name)} 단가" placeholder="단가 입력" ${key?'':'disabled'} /></span></label>`;}).join('');
+  dialog.showModal();requestAnimationFrame(()=>$('missing-unit-prices-list').querySelector('.missing-unit-price-value:not(:disabled)')?.focus());
+}
+function saveMissingUnitPricesDialog() {
+  const inputs=[...$('missing-unit-prices-list').querySelectorAll('.missing-unit-price-value')],updates={};
+  for(const input of inputs){const raw=input.value.trim();if(!raw)continue;const key=normalizeUnitPriceKey(input.dataset.priceCode,input.dataset.pricePack),price=Number(raw);if(!key){toast('보험 Code와 규격이 없는 품목은 단가를 저장할 수 없습니다.');return;}if(!Number.isFinite(price)||price<0){toast('단가는 0 이상의 숫자로 입력해주세요.');input.focus();return;}updates[key]={price,date:todayLocal(),source:'수동'};}
+  const count=Object.keys(updates).length;if(!count)return toast('저장할 단가를 입력해주세요.');
+  state.unitPrices={...state.unitPrices,...updates};persistUnitPrices();$('missing-unit-prices-dialog').close();refreshOrders();toast(`${count}개 품목 단가를 저장했습니다.`);
+}
 function productManufacturerKeys(product) { return [`id:${String(product?.id||'').trim()}`,`code:${canonical(product?.code||'')}`].filter(key=>!key.endsWith(':')); }
 function manufacturerFromSettings(product) { const map=normalizeProductManufacturers(state.productManufacturers);for(const key of productManufacturerKeys(product)){if(map[key])return map[key];}return ''; }
 function restoreProductManufacturer(product,overwrite=false) { if(!product)return '';const stored=manufacturerFromSettings(product);if(stored&&(overwrite||!String(product.manufacturer||'').trim()))product.manufacturer=stored;return String(product.manufacturer||'').trim(); }
@@ -1035,7 +1048,7 @@ function renderVendorCartGroups(orders) {
   if(!target)return;
   const groups=enabledSupplierPriority().map(supplier=>({supplier,orders:ordersForSupplier(supplier,orders)}));
   const overall=summarizeOrderPrices(orders),overallSummary=$('cart-estimate-total');
-  if(overallSummary)overallSummary.innerHTML=`<strong class="cart-total-amount ${overall.total>0?'':'is-zero'}">₩${Number(overall.total||0).toLocaleString('ko-KR')}</strong>${overall.unknown?` <small>· 단가 미확인 ${overall.unknown}건</small>`:''}`;
+  if(overallSummary)overallSummary.innerHTML=`<strong class="cart-total-amount ${overall.total>0?'':'is-zero'}">₩${Number(overall.total||0).toLocaleString('ko-KR')}</strong>${overall.unknown?` <button type="button" class="missing-unit-price-trigger" data-open-missing-unit-prices aria-label="단가 미확인 ${overall.unknown}건 입력">· 단가 미확인 ${overall.unknown}건</button>`:''}`;
   if(!ORDER_SUPPLIERS.includes(selectedCartSupplier))selectedCartSupplier=groups.find(group=>group.orders.length)?.supplier||ORDER_SUPPLIERS[0];
   const selected=groups.find(group=>group.supplier===selectedCartSupplier)||groups[0],supplier=selected.supplier,allGroup=[...selected.orders];
   const pendingOrders=allGroup.filter(order=>!order.cartedAt),completedOrders=allGroup.filter(order=>!!order.cartedAt),pendingEstimate=summarizeOrderPrices(pendingOrders),completedEstimate=summarizeOrderPrices(completedOrders);
@@ -1975,6 +1988,7 @@ function bind() {
   $('clear-photo').onclick=async()=>{try{await clearPendingImageQueue();}catch(error){toast(`대기 Image 삭제 실패: ${error.message||'Supabase 연결을 확인하세요.'}`);}};
   $('crop-height').oninput=e=>{state.cropHeight=Number(e.target.value);$('photo-preview').style.clipPath=`inset(0 0 ${100-state.cropHeight}% 0)`;$('photo-preview').style.height=`${350*state.cropHeight/100}px`;};$('reset-crop').onclick=()=>{$('crop-height').value=100;state.cropHeight=100;$('photo-preview').style.clipPath='';$('photo-preview').style.height='';};
   $('analyze-button').onclick=analyze;$('analyze-card-button').onclick=analyze;
+  $('cart-estimate-total').onclick=event=>{if(event.target.closest('[data-open-missing-unit-prices]'))openMissingUnitPricesDialog();};$('missing-unit-prices-save').onclick=saveMissingUnitPricesDialog;
   $('send-cart-orders').onclick=()=>sendCartOrders(readyCartOrders());
   $('clear-all-cart-orders').onclick=clearCompletedVendorOrders;
   window.addEventListener('focus',()=>{if(state.syncClient)syncNow();});
