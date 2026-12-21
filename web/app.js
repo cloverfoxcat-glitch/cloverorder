@@ -76,6 +76,7 @@ let cartOrderSort=localStorage.getItem('cloverorder.cart-order-sort.v1')==='name
 let pendingSupplierMatchReviews=[];
 let editingUnitPriceOrderId='';
 let cartProgressState=null;
+let extensionConnectionCheck=null;
 const SUPPLIER_ORDER_URLS={신덕:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder',지오팜:'https://orderpharm.geo-pharm.com/pharmorder/order.php',티제이팜:'https://www.tjp.co.kr/Order/',백제약품:'https://ibjp.co.kr/dist/comOrd',청원양행:'https://p.chungone.co.kr/order/order_list.asp'};
 
 function applyDeviceMode() {
@@ -935,8 +936,8 @@ function updateBottomBar() {
   if(state.pages.length&&!hasApiKey&&!state.isAnalyzing&&!analyzeStatus.textContent)analyzeStatus.textContent=missingKeyMessage;
   else if(hasApiKey&&analyzeStatus.textContent===missingKeyMessage)analyzeStatus.textContent='';
   setDisabled($('clear-all-cart-orders'),cartOrders.length===0);
-  const sendButton=$('send-cart-orders'),sendDisabled=ready===0||!state.extensionConnected;setDisabled(sendButton,sendDisabled);sendButton.title=!state.extensionConnected?'확장프로그램 연결을 기다리는 중입니다.':ready===0?'담기 가능한 대기 품목이 없습니다.':'전체 도매처의 대기 품목을 담습니다.';sendButton.setAttribute('aria-label',sendButton.title);
-  document.querySelectorAll('[data-send-vendor]').forEach(button=>{const hasPending=ordersForSupplier(button.dataset.sendVendor).some(order=>!order.cartedAt);button.disabled=!state.extensionConnected||!hasPending;button.title=!state.extensionConnected?'확장프로그램 연결을 기다리는 중입니다.':hasPending?`${button.dataset.sendVendor} 대기 품목을 담습니다.`:'담기 대기 품목이 없습니다.';});
+  const sendButton=$('send-cart-orders'),sendDisabled=ready===0;setDisabled(sendButton,sendDisabled);sendButton.title=ready===0?'담기 가능한 대기 품목이 없습니다.':state.extensionConnected?'전체 거래처 장바구니 담기를 시작합니다.':'클릭하면 확장프로그램 연결을 확인합니다.';sendButton.setAttribute('aria-label',sendButton.title);
+  document.querySelectorAll('[data-send-vendor]').forEach(button=>{const hasPending=ordersForSupplier(button.dataset.sendVendor).some(order=>!order.cartedAt);button.disabled=!hasPending;button.title=hasPending?(state.extensionConnected?`${button.dataset.sendVendor} 대기 품목을 담습니다.`:'클릭하면 확장프로그램 연결을 확인합니다.'):'담기 대기 품목이 없습니다.';});
 }
 function refreshOrders(force = false) { renderOrders(force);updateBottomBar(); }
 
@@ -1010,7 +1011,7 @@ function renderVendorCartGroups(orders) {
   const monthlyOrders=[...(state.monthOrders||[]),...state.orders].filter(order=>String(order.workDate||'').startsWith(todayLocal().slice(0,7)));
   const supplierList=groups.map(item=>{const estimate=summarizeOrderPrices(item.orders),monthEstimate=summarizeOrderPrices(monthlyOrders.filter(order=>normalizeOrderSupplier(order.supplier)===item.supplier)),completed=item.orders.filter(order=>!!order.cartedAt).length,pending=item.orders.length-completed,total=item.orders.length,tabState=total===0?'is-empty':pending===0?'is-complete':'has-pending';return `<button type="button" class="vendor-supplier-option ${tabState} ${item.supplier===supplier?'active':''}" data-select-vendor="${item.supplier}" aria-pressed="${item.supplier===supplier}"><span class="supplier-tab-label"><span class="supplier-identity"><strong class="supplier-name">${item.supplier}</strong><span class="supplier-month-total ${monthEstimate.total>0?'':'is-zero'}">${money(monthEstimate.total)}</span></span><span class="supplier-progress" aria-label="대기수량 ${pending}, 완료수량 ${completed}"><span class="supplier-metric pending"><small>대기</small><strong>${pending}</strong></span><span class="supplier-metric complete"><small>완료</small><strong>${completed}</strong></span></span><span class="supplier-estimate ${estimate.total>0?'':'is-zero'}">${money(estimate.total)}</span></span></button>`;}).join('');
   const sortControls=cartListMode==='completed'?'<span class="cart-sort-fixed">가나다순</span>':`<span class="cart-sort-options" role="group" aria-label="주문 정렬"><button type="button" class="cart-sort-option ${cartOrderSort==='entry'?'active':''}" data-cart-sort="entry" aria-pressed="${cartOrderSort==='entry'}">입력순</button><button type="button" class="cart-sort-option ${cartOrderSort==='name'?'active':''}" data-cart-sort="name" aria-pressed="${cartOrderSort==='name'}">가나다순</button></span>`;
-  const sendButton=cartListMode==='pending'?`<button type="button" class="button secondary vendor-send" data-send-vendor="${supplier}" ${!group.length||!state.extensionConnected?'disabled':''}>장바구니 담기</button>`:'';
+  const sendButton=cartListMode==='pending'?`<button type="button" class="button secondary vendor-send" data-send-vendor="${supplier}" ${!group.length?'disabled':''}>장바구니 담기</button>`:'';
   const selectedMonthEstimate=summarizeOrderPrices(monthlyOrders.filter(order=>normalizeOrderSupplier(order.supplier)===supplier));
   target.innerHTML=`<nav class="vendor-cart-supplier-list" aria-label="거래처 선택">${supplierList}</nav><div class="vendor-cart-detail"><section class="vendor-cart-group"><header><div class="vendor-cart-title"><div class="vendor-cart-summary-line"><strong>${supplier}</strong><span class="month-total">${money(selectedMonthEstimate.total)}</span><span class="amount ${selectedEstimate.total>0?'':'is-zero'}">일 ${money(selectedEstimate.total)}</span><span class="cart-numeric">(${allGroup.length}품목)</span></div><button type="button" class="vendor-cart-summary-line cart-view-toggle ${cartListMode==='pending'?'active':''}" data-cart-view="pending" aria-pressed="${cartListMode==='pending'}"><span>대기 (${pendingOrders.length}품목)</span><span class="amount ${pendingEstimate.total>0?'':'is-zero'}">${money(pendingEstimate.total)}</span></button><button type="button" class="vendor-cart-summary-line cart-view-toggle ${cartListMode==='completed'?'active':''}" data-cart-view="completed" aria-pressed="${cartListMode==='completed'}"><span>완료 (${completedOrders.length}품목)</span><span class="amount ${completedEstimate.total>0?'':'is-zero'}">${money(completedEstimate.total)}</span></button></div><div class="vendor-header-actions">${sortControls}<button type="button" class="button danger-quiet bulk-delete" data-delete-vendor="${supplier}">전체 삭제</button>${sendButton}</div></header><div class="vendor-cart-list">${rows}</div>${group.length>pageSize?`<div class="vendor-cart-pagination"><button type="button" class="button secondary" data-cart-page="prev" ${selectedCartPage===0?'disabled':''}>← 이전 50개</button><span>${selectedCartPage*pageSize+1}–${Math.min((selectedCartPage+1)*pageSize,group.length)} / ${group.length}</span><button type="button" class="button secondary" data-cart-page="next" ${selectedCartPage>=pageCount-1?'disabled':''}>다음 50개 →</button></div>`:''}</section></div>`;
   target.querySelectorAll('[data-select-vendor]').forEach(button=>button.onclick=()=>{selectedCartSupplier=button.dataset.selectVendor;cartListMode='pending';selectedCartPage=0;renderVendorCartGroups(orders);});
@@ -1137,10 +1138,25 @@ function renderCartProgress(activeOrder=null,supplier='',detail='') {
   label.textContent=`${currentSupplier} · ${number}/${total} · ${current.name}${detail?` · ${detail}`:''}`;bar.style.width=`${Math.max(4,Math.round(done/total*100))}%`;panel.hidden=false;
 }
 function beginCartProgress(orders) { cartProgressState={orderIds:orders.map(order=>String(order.id)),startedAt:Date.now()};renderCartProgress(orders[0],orders[0]?.supplier); }
-function sendCartOrders(orders,supplier='',{preserveStockOffers=false}={}) {
+function ensureExtensionConnection(timeoutMs=1800) {
+  if(state.extensionConnected&&Date.now()-state.extensionLastSeen<25000)return Promise.resolve(true);
+  if(extensionConnectionCheck)return extensionConnectionCheck;
+  extensionConnectionCheck=new Promise(resolve=>{
+    const deadline=Date.now()+timeoutMs;
+    const check=()=>{
+      pingExtension();
+      if(state.extensionConnected&&Date.now()-state.extensionLastSeen<25000){resolve(true);return;}
+      if(Date.now()>=deadline){resolve(false);return;}
+      setTimeout(check,250);
+    };
+    check();
+  }).finally(()=>{extensionConnectionCheck=null;});
+  return extensionConnectionCheck;
+}
+async function sendCartOrders(orders,supplier='',{preserveStockOffers=false}={}) {
   const ready=orders.filter(order=>orderCanEnterCart(order)&&!order.cartedAt);
   if(!ready.length)return toast(supplier?`${supplier}에 담을 주문이 없습니다.`:'장바구니 대기 주문이 없습니다.');
-  if(!state.extensionConnected)return toast('Extension을 설치한 뒤 다시 시도해주세요.');
+  if(!await ensureExtensionConnection())return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
   if(!preserveStockOffers){let changed=false;for(const order of ready)if(order.stockOffers){delete order.stockOffers;changed=true;}if(changed)saveOrders(ready.map(order=>order.id));}
   const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId),supplier=normalizeOrderSupplier(order.supplier);return{id:order.id,code:order.code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,lowestPriceCompare:!!order.lowestPriceCompare,supplier,fixedSupplier:!!order.fixedSupplier,attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority(),manualMapping:state.supplierMatchMappings[supplierMatchKey(supplier,order.code,order.pack)]||null};})};
   markCartRequests(ready);
