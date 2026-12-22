@@ -75,7 +75,7 @@ async function setGroupFailure(jobId, groupId, error) {
     if(['waiting','searching'].includes(order.status)){order.status='failed';order.message=error;order.retryable=retryable;}
   }
   await writeState(state);
-  if(!group.quoteOnly)for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
+  if(!group.quoteOnly&&!group.comparisonAttempt)for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
 }
 function supplierFallbackReason(detail) {
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
@@ -103,7 +103,7 @@ async function setGroupLoginRequired(jobId, groupId, message) {
   group.status='login_required';group.message=message;
   group.orders.forEach(order=>{if(['waiting','searching'].includes(order.status)){order.status='login_required';order.message=message;}});
   await writeState(state);
-  if(!group.quoteOnly)for(const order of group.orders.filter(item=>item.status==='login_required'))await reportItemToApp(job,order,group.supplier);
+  if(!group.quoteOnly&&!group.comparisonAttempt)for(const order of group.orders.filter(item=>item.status==='login_required'))await reportItemToApp(job,order,group.supplier);
 }
 function isUpharmSimpleOrderTab(tab) {
   try { return new URL(tab.url).pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder'); }
@@ -397,8 +397,23 @@ async function processJob(jobId) {
     }
     if(!quotes.length){order.supplier=priority[0]||'신덕';order.status='manual_review';order.message='5개 도매처의 코드·규격 일치 재고 또는 단가를 확인하지 못했습니다.';await writeState(state);await reportItemToApp(job,order,order.supplier);continue;}
     const rank=new Map(suppliers.map((name,index)=>[name,index]));quotes.sort((a,b)=>a.price-b.price||(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0));
-    const winner=quotes[0];order.supplier=winner.supplier;order.priceComparison={winner:winner.supplier,price:winner.price,offers:quotes.map(quote=>({supplier:quote.supplier,price:quote.price})),summary:quotes.filter(quote=>quote.supplier!==winner.supplier).map(quote=>`${quote.supplier} ${Number(quote.price).toLocaleString('ko-KR')}원`).join(' · ')};
-    const group={id:crypto.randomUUID(),supplier:winner.supplier,vendorKey:winner.supplier,orders:[order],status:'waiting',message:'최저가 거래처에 담는 중'};job.groups.push(group);await writeState(state);await processGroup(job.id,group.id);
+    const seenSuppliers=new Set(),uniqueQuotes=quotes.filter(quote=>{if(seenSuppliers.has(quote.supplier))return false;seenSuppliers.add(quote.supplier);return true;});
+    const attemptDetails=[];let carted=false;
+    order.supplier=uniqueQuotes[0].supplier;
+    order.priceComparison={winner:uniqueQuotes[0].supplier,price:uniqueQuotes[0].price,offers:uniqueQuotes.map(quote=>({supplier:quote.supplier,price:quote.price})),summary:uniqueQuotes.slice(1).map(quote=>`${quote.supplier} ${Number(quote.price).toLocaleString('ko-KR')}원`).join(' · ')};
+    for(const quote of uniqueQuotes){
+      const attemptOrder={...order,supplier:quote.supplier,status:'waiting',message:'',retryable:false};
+      const group={id:crypto.randomUUID(),supplier:quote.supplier,vendorKey:quote.supplier,orders:[attemptOrder],status:'waiting',message:`최저가 순위 ${attemptDetails.length+1}위 장바구니 담는 중`,comparisonAttempt:true};
+      job.groups.push(group);await writeState(state);await processGroup(job.id,group.id);
+      const latest=await readState(),latestJob=latest.jobs.find(item=>item.id===jobId),storedGroup=latestJob?.groups.find(item=>item.id===group.id),result=storedGroup?.orders.find(item=>item.id===order.id);
+      if(latestJob)job.groups=latestJob.groups;
+      if(result?.status==='carted'){
+        order.status='carted';order.message=result.message||'장바구니 담기 완료';order.stockAvailable=result.stockAvailable;order.supplier=quote.supplier;carted=true;
+        await reportItemToApp(latestJob,order,quote.supplier);break;
+      }
+      attemptDetails.push(`${quote.supplier}: ${result?.message||'장바구니 반영을 확인하지 못했습니다.'}`);
+    }
+    if(!carted){order.status='manual_review';order.message=`최저가 후보 거래처에 순서대로 담기를 시도했지만 완료를 확인하지 못했습니다. ${attemptDetails.join(' · ')}`;await writeState(state);await reportItemToApp(job,order,order.supplier);}
   }
   const latest=await readState(),finished=latest.jobs.find(item=>item.id===jobId);
   const reviews=(finished?.groups||[]).flatMap(group=>(group.orders||[]).filter(order=>order.status==='manual_review'&&Array.isArray(order.matchCandidates)&&order.matchCandidates.length).map(order=>({jobId,groupId:group.id,supplier:group.supplier,order:{id:order.id,name:order.name,code:order.code,pack:order.pack,quantity:order.quantity},reason:order.message,candidates:order.matchCandidates})));
@@ -447,7 +462,7 @@ async function updateItemStatus(message, sender) {
         : group.orders.every(x => x.status === 'carted') ? 'carted' : 'searching';
   group.message = group.status === 'carted' ? '장바구니 담기 완료 · 결제하지 않았습니다.' : item.message || '품목 처리 중';
   await writeState(state);
-  await reportItemToApp(job,item,group.supplier);
+  if(!group.comparisonAttempt)await reportItemToApp(job,item,group.supplier);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
