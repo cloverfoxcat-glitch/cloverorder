@@ -119,7 +119,7 @@
       soundEnabled: info.speciesKind === 'cat' || info.speciesKind === 'cow' || allowAudio || Math.random() < .2, videoTimer: 0, playRetryTimer: 0, playRetries: 0,
       playPending: false, forceMutedFallback: false, videoCleanup: false,
       eventAt: now, roarAudio: null, roarFailed: false,
-      startOffset: info.speciesKind === 'cat' ? rand(0, 49.8) : 0, startOffsetApplied: info.speciesKind !== 'cat'
+      startOffset: info.speciesKind === 'cat' ? rand(0, 9.8) : 0, startOffsetApplied: info.speciesKind !== 'cat'
     };
     actor.baseY = actor.y;
     startActorVideo(actor);
