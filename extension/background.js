@@ -263,7 +263,6 @@ async function sendLoginAssistToTab(tab) {
   try {
     if(tab.status!=='complete')tab=await waitForTab(tab.id,45000);
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:['wholesale-content.js']});
-    await new Promise(resolve=>setTimeout(resolve,650));
     await chrome.tabs.sendMessage(tab.id,{type:'RUN_VENDOR_LOGIN_ASSIST'});
   } catch {}
 }

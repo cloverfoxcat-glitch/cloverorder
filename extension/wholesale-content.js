@@ -885,36 +885,56 @@
     return matched||captcha||secondFactor;
   }
   function loginSubmitButton(form) {
-    const controls=[...form.querySelectorAll('button,input[type="submit"],input[type="button"],a[role="button"]')];
-    return controls.find(el=>{
-      if(!visible(el)||el.disabled)return false;
-      const label=String(el.innerText||el.textContent||el.value||el.getAttribute('aria-label')||el.title||'').replace(/\s+/g,'').trim();
-      return /^(?:로그인|로그인하기|login|sign.?in)$/i.test(label);
-    })||null;
+    const controls=[...form.querySelectorAll('button,input[type="submit"],input[type="image"],input[type="button"],a[onclick],a[role="button"]')].filter(el=>visible(el)&&!el.disabled);
+    const labeled=controls.filter(el=>{
+      const details=[el.innerText,el.textContent,el.value,el.getAttribute('alt'),el.getAttribute('aria-label'),el.title,el.className,...[...el.querySelectorAll('img,[class*="sign" i],[class*="login" i]')].flatMap(child=>[child.alt,child.title,child.getAttribute('aria-label'),child.className])].filter(Boolean).join(' ').replace(/\s+/g,'').toLowerCase();
+      const handler=String(el.getAttribute('onclick')||'');
+      return /^(?:로그인|로그인하기|login|loginnow|sign.?in)$/i.test(details)||/(?:btn|button)[-_]?login|fa-sign-in|sign.?in/i.test(details)||/(?:login|sign.?in)/i.test(handler);
+    });
+    if(labeled.length===1)return labeled[0];
+    if(labeled.length>1)return null;
+    const submitters=controls.filter(el=>el.matches('input[type="submit"],input[type="image"],button[type="submit"]'));
+    if(submitters.length===1)return submitters[0];
+    if(submitters.length>1)return null;
+    const defaultButtons=controls.filter(el=>el.tagName==='BUTTON'&&!el.type);
+    return defaultButtons.length===1?defaultButtons[0]:null;
   }
   async function runVendorLoginAssist() {
     if(loginAssistState.started)return;
-    const detected=loginAssistForm();
-    if(!detected)return;
     loginAssistState.started=true;
-    const {form,identity,password}=detected;
-    const challenge=loginAssistChallenge(form);
-    const button=loginSubmitButton(form);
-    if(challenge||!button||!identity){
-      try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
+    let loginSeen=false;
+    for(const delay of [500,1000,1500]){
+      await sleep(delay);
+      const detected=loginAssistForm();
+      if(!detected)continue;
+      loginSeen=true;
+      const {form,identity,password}=detected;
+      if(loginAssistChallenge(form)){
+        try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
+        return;
+      }
+      if(!identity||!password)continue;
+      let saved=null;
+      try{const data=await chrome.storage.local.get(LOCAL_LOGIN_CREDENTIALS_KEY);saved=data[LOCAL_LOGIN_CREDENTIALS_KEY]?.[loginAssistVendorKey()]||null;}catch{}
+      const hasStoredPair=typeof saved?.id==='string'&&!!saved.id.trim()&&typeof saved?.password==='string'&&!!saved.password;
+      if(hasStoredPair){fillLoginInput(identity,saved.id);fillLoginInput(password,saved.password);}
+      if(!loginInputHasValue(identity)||!loginInputHasValue(password))continue;
+      if(loginAssistChallenge(form)){
+        try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
+        return;
+      }
+      const button=loginSubmitButton(form);
+      if(button){button.click();return;}
+      const hasSubmitControls=!!form.querySelector('button[type="submit"],input[type="submit"],input[type="image"]');
+      if(hasSubmitControls)continue;
+      loginAssistState.clicked=true;
+      if(typeof form.requestSubmit==='function'){form.requestSubmit();return;}
+      const view=password.ownerDocument.defaultView,KeyboardCtor=view?.KeyboardEvent||KeyboardEvent;
+      password.dispatchEvent(new KeyboardCtor('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
+      password.dispatchEvent(new KeyboardCtor('keyup',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
       return;
     }
-    let saved=null;
-    try{const data=await chrome.storage.local.get(LOCAL_LOGIN_CREDENTIALS_KEY);saved=data[LOCAL_LOGIN_CREDENTIALS_KEY]?.[loginAssistVendorKey()]||null;}catch{}
-    const hasStoredPair=typeof saved?.id==='string'&&!!saved.id.trim()&&typeof saved?.password==='string'&&!!saved.password;
-    if(hasStoredPair){fillLoginInput(identity,saved.id);fillLoginInput(password,saved.password);}
-    for(let attempt=0;attempt<6&&(!loginInputHasValue(identity)||!loginInputHasValue(password));attempt++)await sleep(200);
-    if(!loginInputHasValue(identity)||!loginInputHasValue(password)){
-      try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
-      return;
-    }
-    // Credentials are read only from extension-local storage and are never sent to the background or app.
-    button.click();
+    if(loginSeen)try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
   }
   function showVendorLoginNotice(vendor) {
     if(loginAssistState.noticeShown)return;

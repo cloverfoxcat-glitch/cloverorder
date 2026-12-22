@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "약국 주문작업대 거래처 장바구니 연결",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "약국 주문작업대의 승인된 수동주문을 도매처별 대기열로 전달합니다.",
   "permissions": ["storage", "tabs", "scripting"],
   "host_permissions": [
     "https://www.upharmmall.co.kr/*",
-    "https://www.tjp.co.kr/Order/*",
-    "https://tjp.co.kr/Order/*",
+    "https://www.tjp.co.kr/*",
+    "https://tjp.co.kr/*",
     "https://ibjp.co.kr/*",
     "https://p.chungone.co.kr/*",
     "https://orderpharm.geo-pharm.com/*"
@@ -34,8 +34,8 @@
     {
       "matches": [
         "https://www.upharmmall.co.kr/*",
-        "https://www.tjp.co.kr/Order/*",
-        "https://tjp.co.kr/Order/*",
+        "https://www.tjp.co.kr/*",
+        "https://tjp.co.kr/*",
         "https://ibjp.co.kr/*",
         "https://p.chungone.co.kr/*",
         "https://orderpharm.geo-pharm.com/*"
