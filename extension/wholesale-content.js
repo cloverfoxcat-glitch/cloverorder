@@ -135,8 +135,8 @@
   }
   function quoteEligible(item,order) {
     const expected=normalizeInsuranceCode(order.code),actual=normalizeInsuranceCode(item.code);
-    const normalizedItemName=normalize(item.name),codeMatches=expected?actual===expected:orderNameTerms(order).some(term=>term===normalizedItemName||(term.length>=4&&(normalizedItemName.includes(term)||term.includes(normalizedItemName))));
-    return codeMatches&&Number(item.stock)>0&&orderPackMatches(item.pack||item.name,order);
+    const normalizedItemName=normalize(item.name),codeMatches=!!expected&&actual===expected,nameMatches=orderNameTerms(order).some(term=>term===normalizedItemName||(term.length>=4&&(normalizedItemName.includes(term)||term.includes(normalizedItemName))));
+    return (codeMatches||nameMatches)&&Number(item.stock)>0&&orderPackMatches(item.pack||item.name,order);
   }
   function extractUnitPrice(row) {
     const nodes=[...row.querySelectorAll('[class*=price i],[id*=price i],[class*=단가],[class*=금액],[data-price]')];
