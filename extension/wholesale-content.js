@@ -831,7 +831,7 @@
     const empty=!document.body||(!rawText.trim()&&!hasControls);
     return {loginRequired:loginUrl||loginCopy||credentialForm||supplierSpecific,empty,ready:document.readyState==='complete',url:location.href};
   }
-  const loginAssistState={started:false,noticeShown:false};
+  const loginAssistState={started:false,noticeShown:false,tjpEntryClicked:false};
   const LOCAL_LOGIN_CREDENTIALS_KEY='cloverorder.extension.localCredentials.v1';
   function loginAssistVendorKey() {
     const host=location.hostname.toLocaleLowerCase('en');
@@ -842,11 +842,8 @@
     if(host==='orderpharm.geo-pharm.com')return 'geopharm';
     return '';
   }
-  function loginAssistSiteName() {
-    return ({upharm:'유팜몰',geopharm:'지오팜',tjp:'티제이팜',baikje:'백제약품',chungone:'청원양행'})[loginAssistVendorKey()]||location.hostname;
-  }
   function logAutoLogin(reason) {
-    console.info('[CloverOrder AutoLogin]',loginAssistSiteName(),String(reason));
+    console.info('[CloverOrder AutoLogin]',location.hostname,String(reason));
   }
   function fillLoginInput(input,value) {
     const view=input.ownerDocument.defaultView,prototype=view?.HTMLInputElement?.prototype,setter=prototype&&Object.getOwnPropertyDescriptor(prototype,'value')?.set;
@@ -911,11 +908,45 @@
     const defaultButtons=controls.filter(el=>el.tagName==='BUTTON'&&!el.type);
     return defaultButtons.length===1?defaultButtons[0]:null;
   }
+  function geopharmLoginSubmitButton(form) {
+    const scoped=loginSubmitButton(form);if(scoped)return scoped;
+    const candidates=[...document.querySelectorAll('button,input[type="submit"],input[type="image"],a,a[onclick],[role="button"],[onclick]')].filter(el=>visible(el)&&!el.disabled);
+    const loginButtons=candidates.filter(el=>{
+      const labels=[el.innerText,el.textContent,el.value,el.getAttribute('alt'),el.getAttribute('aria-label'),el.title,...[...el.querySelectorAll('img,i,svg,[class]')].flatMap(child=>[child.getAttribute('aria-label'),child.getAttribute('title'),child.getAttribute('alt'),child.getAttribute('class')])].filter(Boolean).map(value=>String(value).replace(/\s+/g,'').toLowerCase());
+      const handler=String(el.getAttribute('onclick')||'');
+      return labels.some(label=>/^(?:로그인|login|sign.?in)$/i.test(label)||/(?:btn|button)[-_]?login|fa-sign-in|fa-lock/i.test(label))||/(?:login|sign.?in)/i.test(handler);
+    });
+    const inside=loginButtons.filter(el=>form.contains(el));
+    if(inside.length===1)return inside[0];
+    if(inside.length>1)return null;
+    return loginButtons.length===1?loginButtons[0]:null;
+  }
+  function tjpRootEntry() {
+    if(loginAssistVendorKey()!=='tjp'||location.pathname!=='/')return {screen:false,button:null};
+    const page=normalize(document.body?.innerText||'');
+    if(!['태전약품','티제이팜','광주태전','들어가기'].every(name=>page.includes(normalize(name))))return {screen:false,button:null};
+    const buttons=[...document.querySelectorAll('button,a,[role="button"],input[type="button"],input[type="submit"]')].filter(el=>visible(el)&&!el.disabled&&normalize(textOf(el)).includes(normalize('들어가기')));
+    const matches=[];
+    for(const button of buttons){
+      let card=button.parentElement;
+      for(let depth=0;card&&card!==document.body&&depth<7;depth++,card=card.parentElement){
+        const text=normalize(card.innerText||card.textContent||'');
+        if(text.includes(normalize('티제이팜'))&&!text.includes(normalize('태전약품'))&&!text.includes(normalize('광주태전'))){matches.push(button);break;}
+      }
+    }
+    return {screen:true,button:matches.length===1?matches[0]:null};
+  }
   async function runVendorLoginAssist() {
     if(loginAssistState.started)return;
     loginAssistState.started=true;
-    let loginSeen=false,lastReason='login-form-not-found';
+    let loginSeen=false,entrySeen=false,lastReason='login-form-not-found';
     const checkLogin=async()=>{
+      const tjpEntry=tjpRootEntry();
+      if(tjpEntry.screen){
+        entrySeen=true;
+        if(tjpEntry.button&&!loginAssistState.tjpEntryClicked){loginAssistState.tjpEntryClicked=true;tjpEntry.button.click();return {status:'entry-clicked',reason:'tjp-card-entry-clicked'};}
+        return {status:'retry',reason:loginAssistState.tjpEntryClicked?'tjp-card-transition-pending':'tjp-entry-button-not-found'};
+      }
       const detected=loginAssistForm();
       if(!detected)return {status:'not-login'};
       loginSeen=true;
@@ -928,7 +959,7 @@
       if(hasStoredPair){fillLoginInput(identity,saved.id);fillLoginInput(password,saved.password);}
       if(!loginInputHasValue(identity)||!loginInputHasValue(password))return {status:'retry',reason:hasStoredPair?'stored-credentials-not-applied':'credentials-not-autofilled'};
       if(loginAssistChallenge(form))return {status:'blocked',reason:visibleCaptchaControls().length?'captcha-visible':'two-factor-visible'};
-      const button=loginSubmitButton(form);
+      const button=loginAssistVendorKey()==='geopharm'?geopharmLoginSubmitButton(form):loginSubmitButton(form);
       if(button){button.click();return {status:'submitted',reason:hasStoredPair?'stored-credentials-submitted':'browser-autofill-submitted'};}
       const hasSubmitControls=!!form.querySelector('button[type="submit"],input[type="submit"],input[type="image"]');
       if(hasSubmitControls)return {status:'retry',reason:'login-submit-control-ambiguous'};
@@ -943,7 +974,9 @@
       if(delay)await sleep(delay);
       const result=await checkLogin();
       if(result.status==='not-login')continue;
-      loginSeen=true;lastReason=result.reason||lastReason;
+      lastReason=result.reason||lastReason;
+      if(result.status==='entry-clicked'){entrySeen=true;logAutoLogin(lastReason);continue;}
+      loginSeen=true;
       if(result.status==='submitted'||result.status==='blocked'){
         logAutoLogin(lastReason);
         if(result.status==='blocked')try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
@@ -951,6 +984,7 @@
       }
     }
     if(loginSeen){logAutoLogin(lastReason);try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{};}
+    else if(entrySeen)logAutoLogin(lastReason);
     else if(loginAssistUrl())logAutoLogin('login-form-not-found');
   }
   function showVendorLoginNotice(vendor) {
