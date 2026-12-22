@@ -263,8 +263,28 @@ async function sendLoginAssistToTab(tab) {
   try {
     if(tab.status!=='complete')tab=await waitForTab(tab.id,45000);
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:['wholesale-content.js']});
+    if(new URL(tab.url).hostname.toLocaleLowerCase('en')==='www.upharmmall.co.kr')try{await redirectLoggedInUpharmToShindeok(tab.id);}catch{}
     await chrome.tabs.sendMessage(tab.id,{type:'RUN_VENDOR_LOGIN_ASSIST'});
   } catch {}
+}
+async function redirectLoggedInUpharmToShindeok(tabId) {
+  await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:()=>{
+    if(location.pathname.toLocaleLowerCase('en').startsWith('/wosn/'))return false;
+    const flag='cloverorder.upharm.wos.sd.redirected.v1';
+    try{if(sessionStorage.getItem(flag)==='1')return false;}catch{return false;}
+    const visible=el=>{
+      if(!el||el.offsetParent===null)return false;
+      const style=getComputedStyle(el),rect=el.getBoundingClientRect();
+      return style.visibility!=='hidden'&&style.display!=='none'&&rect.width>0&&rect.height>0;
+    };
+    if([...document.querySelectorAll('input[type="password"]')].some(visible))return false;
+    const logout=[...document.querySelectorAll('button,a,input[type="button"],input[type="submit"],[onclick]')].some(el=>visible(el)&&/로그아웃|log\s*out/i.test(`${el.innerText||el.textContent||''} ${el.value||''} ${el.getAttribute('aria-label')||''} ${el.title||''}`));
+    if(!logout||typeof window.RedirectWos!=='function')return false;
+    try{sessionStorage.setItem(flag,'1');}catch{return false;}
+    window.RedirectWos('SD');
+    console.info('[CloverOrder AutoLogin]',location.hostname,'wos-sd-redirected');
+    return true;
+  }});
 }
 async function focusLoginNotice(tabId,vendor) {
   try {
