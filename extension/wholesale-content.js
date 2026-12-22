@@ -141,6 +141,8 @@
   function extractUnitPrice(row) {
     const nodes=[...row.querySelectorAll('[class*=price i],[id*=price i],[class*=단가],[class*=금액],[data-price]')];
     for(const node of nodes){const text=String(node.getAttribute('data-price')||node.innerText||node.textContent||'').replace(/,/g,'').trim();const match=text.match(/(?:₩\s*)?(\d{2,})(?:\s*원)?/);if(match){const price=Number(match[1]);if(Number.isFinite(price)&&price>0)return price;}}
+    const rowText=String(row.innerText||row.textContent||''),currencyMatch=rowText.match(/(?:₩|￦)\s*([\d,]+)(?:\s*원)?|([\d,]+)\s*원/);
+    const currencyPrice=Number(String(currencyMatch?.[1]||currencyMatch?.[2]||'').replace(/,/g,''));if(Number.isFinite(currencyPrice)&&currencyPrice>0)return currencyPrice;
     return null;
   }
   function reviewCandidates(adapter,rows) {
