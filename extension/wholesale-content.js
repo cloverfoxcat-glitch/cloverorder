@@ -1007,14 +1007,14 @@
   function matchingUpharmRows(info, order) {
     const codeIndex = 0, nameIndex = 2, packIndex = 4, stockIndex = 6, quantityIndex = 7;
     const validRows=info.rows.filter(row=>row.querySelectorAll(':scope > td').length>=9);
-    const codeRows=order.code?validRows.filter(row=>normalizeInsuranceCode(textOf(row.querySelectorAll(':scope > td')[codeIndex]))===normalizeInsuranceCode(order.code)):[];
+    const expectedCode=normalizeInsuranceCode(order.code),hasCode=/^\d{6,}$/.test(expectedCode),codeRows=hasCode?validRows.filter(row=>normalizeInsuranceCode(textOf(row.querySelectorAll(':scope > td')[codeIndex]))===expectedCode):[];
     const nameTerms=orderNameTerms(order);
     const nameRows=validRows.filter(row=>{const rowName=normalize(textOf(row.querySelectorAll(':scope > td')[nameIndex]));return nameTerms.some(term=>term===rowName||term.includes(rowName)||rowName.includes(term));});
     const exactNameRows=validRows.filter(row=>{const rowName=normalize(textOf(row.querySelectorAll(':scope > td')[nameIndex]));return nameTerms.some(term=>term===rowName);});
-    const nameCandidates=order.code?(codeRows.length?codeRows:exactNameRows):nameRows;
+    const nameCandidates=hasCode?(codeRows.length?codeRows:exactNameRows):nameRows;
     const stockOf=row=>{const text=textOf(row.querySelector(':scope > td:nth-child(7)')).replace(/,/g,'').trim();return /^-?\d+(?:\.\d+)?$/.test(text)?Number(text):null;};
     const manualMapping=order.manualMapping;
-    const savedRows=manualMapping?.vendorName&&manualMapping?.vendorPack?validRows.filter(row=>{const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name),code=normalizeInsuranceCode(textOf(cells[codeIndex]));return (!order.code||code===normalizeInsuranceCode(order.code))&&normalize(name)===normalize(manualMapping.vendorName)&&normalize(pack)===normalize(manualMapping.vendorPack)&&orderPackMatches(pack,order);}):[];
+    const savedRows=manualMapping?.vendorName&&manualMapping?.vendorPack?validRows.filter(row=>{const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name),code=normalizeInsuranceCode(textOf(cells[codeIndex]));return (!hasCode||code===expectedCode)&&normalize(name)===normalize(manualMapping.vendorName)&&normalize(pack)===normalize(manualMapping.vendorPack)&&orderPackMatches(pack,order);}):[];
     const matchesRequestedPack=row=>{
       const cells = [...row.querySelectorAll(':scope > td')];
       const name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name),item={code:textOf(cells[codeIndex]),name,pack,stock:stockOf(row)};
@@ -1025,7 +1025,7 @@
       const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name);
       return orderPackMatches(pack,order)||orderPackMatches(name,order);
     });
-    const packMatches=savedRows.length?savedRows:codePackMatches.length?codePackMatches:order.code?exactNamePackMatches:nameCandidates.filter(matchesRequestedPack);
+    const packMatches=savedRows.length?savedRows:codePackMatches.length?codePackMatches:hasCode?exactNamePackMatches:nameCandidates.filter(matchesRequestedPack);
     const matched=packMatches;
     const inStock = matched.filter(row => {
       const stock=stockOf(row);return stock!==null&&stock>0;
@@ -1111,7 +1111,7 @@
         }
         await report(message, order, 'searching', '유팜몰 상품 검색 중');
         let info=null,searchTerm='';
-        for(const term of [...(String(order.code||'').trim()?[String(order.code).trim()]:[]),...drugNameSearchTerms(order)]){
+        for(const term of [...(/^\d{6,}$/.test(normalizeInsuranceCode(order.code))?[String(order.code).trim()]:[]),...drugNameSearchTerms(order)]){
           searchTerm=term;
           const sameQuery=normalize(textOf(area.input))===normalize(term)&&previousQuery===normalize(term);
           const before=tableSignature(findUpharmTable(order));setField(area.input,'');setField(area.input,term);area.button.click();
@@ -1125,14 +1125,14 @@
         const candidates = matchingUpharmRows(info, order);
         if(!candidates.matched.length){
           const reason=info.rows.length
-            ? `일치 행 없음: ${order.code?`보험코드 ${order.code} 또는 `:''}약품명 ${order.name}에 해당하는 상품 행을 찾지 못했습니다.`
+            ? `일치 행 없음: ${/^\d{6,}$/.test(normalizeInsuranceCode(order.code))?`보험코드 ${order.code} 또는 `:''}약품명 ${order.name}에 해당하는 상품 행을 찾지 못했습니다.`
             : `일치 행 없음: 검색 결과가 없습니다. 약품명 ${searchTerm}을 확인하세요.`;
           await report(message,order,info.rows.length?'manual_review':'failed',reason,info.rows.length?reviewCandidates('upharm-wos',info.rows):[]);
           continue;
         }
         if (candidates.stocked.length !== 1&&!candidates.manualUnknown) {
           const productRows = info.rows;
-          const key = order.code ? '보험코드·규격' : '상품명·규격';
+          const key = /^\d{6,}$/.test(normalizeInsuranceCode(order.code)) ? '보험코드·규격' : '상품명·규격';
           if(candidates.matched.length===1&&candidates.zeroStock.length===1){await report(message,order,'failed',`신덕 ${key} 일치 품목 재고 0 · 품절`);continue;}
           const note = candidates.actualPack
             ? packMismatchMessage(candidates.actualPack,order)

@@ -849,7 +849,7 @@ function defaultOrderSupplier(productOrName,explicit='') {
 }
 function isSupplierFixed(productOrName) { const rule=supplierRuleFor(productOrName);return !!(rule?.fixed&&(!productOrName?.supplier||normalizeOrderSupplier(productOrName.supplier)===rule.supplier)); }
 function orderCanEnterCart(order) { return !!(!order.matchNeedsReview&&String(order.pack||'').trim()&&(order.lowestPriceCompare||ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier)))&&Number.isInteger(Number(order.quantity))&&Number(order.quantity)>0); }
-function orderNeedsLowestPriceCompare(order) { return !!(order.lowestPriceCompare||(!String(order.code||'').trim()&&!order.fixedSupplier&&!order.supplierManuallySelected)); }
+function orderNeedsLowestPriceCompare(order) { const digits=String(order.code||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,'');return !!(order.lowestPriceCompare||(!/^\d{6,}$/.test(digits)&&!order.supplierManuallySelected)); }
 function applySupplierRulesToOrders(orders=state.orders) {
   const changed=[];for(const order of orders||[]){if(order.supplierManuallySelected)continue;const product=state.master.find(item=>item.id===order.productId)||findProduct(order),rule=product&&supplierRuleFor(product);if(!rule||normalizeOrderSupplier(order.supplier)===rule.supplier)continue;order.supplier=rule.supplier;order.fixedSupplier=!!rule.fixed;order.status=orderCanEnterCart(order)?'확정':'검토 필요';order.updatedAt=new Date().toISOString();changed.push(order.id);}
   if(changed.length)saveOrders(changed);return changed;

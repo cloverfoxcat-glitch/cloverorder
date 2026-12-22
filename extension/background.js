@@ -29,8 +29,8 @@ function safeOrder(order) {
   const aliases = Array.isArray(order.aliases) ? order.aliases.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
   const packs = Array.isArray(order.packs) ? order.packs.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
   const manualMapping=order.manualMapping&&typeof order.manualMapping==='object'?{vendorCode:String(order.manualMapping.vendorCode||''),vendorName:String(order.manualMapping.vendorName||''),vendorPack:String(order.manualMapping.vendorPack||'')}:null;
-  const code=String(order.code||'').trim(),fixedSupplier=!!order.fixedSupplier,manualSupplierSelection=!!order.manualSupplierSelection;
-  return { id: String(order.id||crypto.randomUUID()), code, name, aliases, pack, packs, quantity, supplier: String(order.supplier || '').trim(), fixedSupplier, manualSupplierSelection, attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).slice(0,5):[], manualMapping, lowestPriceCompare:!!order.lowestPriceCompare||(!code&&!fixedSupplier&&!manualSupplierSelection), status: 'waiting', message: '' };
+  const code=String(order.code||'').trim(),codeDigits=code.normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,''),fixedSupplier=!!order.fixedSupplier,manualSupplierSelection=!!order.manualSupplierSelection;
+  return { id: String(order.id||crypto.randomUUID()), code, name, aliases, pack, packs, quantity, supplier: String(order.supplier || '').trim(), fixedSupplier, manualSupplierSelection, attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).slice(0,5):[], manualMapping, lowestPriceCompare:!!order.lowestPriceCompare||(!/^\d{6,}$/.test(codeDigits)&&!manualSupplierSelection), status: 'waiting', message: '' };
 }
 function vendorFor(vendors, name) {
   const normalized = String(name || '').trim().toLocaleLowerCase('ko');
