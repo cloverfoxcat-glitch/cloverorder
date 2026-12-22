@@ -285,12 +285,11 @@
       if(codeMatches.every(item=>item.stock===0))return {item:codeMatches[0],method:'보험코드·규격',outOfStock:true};
       return {error:'보험코드·규격 일치 후보가 여러 개입니다. 수동으로 상품을 선택하세요.'};
     }
-    if(codeRows.length===1)return {error:packMismatchMessage(codeRows[0].pack,order)};
-    if(code)return {error:`티제이팜 검색 행에서 보험코드 ${order.code} 일치 품목을 찾지 못했습니다.`};
-    const ranked=allItems.map(item=>({...item,score:tjpNameScore(item.name,order)})).sort((a,b)=>b.score-a.score);
+    const namePackMatches=allItems.filter(item=>tjpPackMatches(item.pack,order));
+    const ranked=namePackMatches.map(item=>({...item,score:tjpNameScore(item.name,order)})).sort((a,b)=>b.score-a.score);
+    if(!ranked.length&&codeRows.length===1)return {error:packMismatchMessage(codeRows[0].pack,order)};
     if(!ranked.length||ranked[0].score<=0)return {error:'검색 결과에서 상품명 또는 약어가 일치하는 품목을 찾지 못했습니다. 수동 확인 필요'};
     if(ranked.length>1&&Math.abs(ranked[0].score-ranked[1].score)<.015)return {error:'상품명·약어 유사도가 같은 품목이 여러 개입니다. 수동 확인 필요'};
-    if(!tjpPackMatches(ranked[0].pack,order))return {error:packMismatchMessage(ranked[0].pack,order)};
     return {item:ranked[0],method:'상품명·약어 유사도·규격',outOfStock:ranked[0].stock===0};
   }
   async function waitForTjpSelectedItem(expectedName,timeoutMs=8000) {
@@ -543,11 +542,11 @@
     const code=normalizeInsuranceCode(order.code),codeRows=code?allItems.filter(item=>item.code===code):[],exact=codeRows.filter(item=>orderPackMatches(item.pack,order)||unitPackCodeMatch(item,order,codeRows.length));
     if(exact.length===1)return {item:exact[0],method:'보험코드·규격',outOfStock:exact[0].stock===0};
     if(exact.length>1)return {error:'보험코드와 규격이 일치하는 품목이 여러 개입니다. 수동 확인 필요'};
+    const namePackMatches=allItems.filter(item=>orderPackMatches(item.pack,order));
+    const named=bestNameMatch(namePackMatches,order);
+    if(named.item)return {...named,outOfStock:named.item.stock===0};
     if(codeRows.length===1)return {error:packMismatchMessage(codeRows[0].pack,order)};
-    if(code)return {error:`백제약품 검색 행에서 보험코드 ${order.code} 일치 품목을 찾지 못했습니다.`};
-    const named=bestNameMatch(allItems,order);
-    if(named.item&&!orderPackMatches(named.item.pack,order))return {error:packMismatchMessage(named.item.pack,order)};
-    return named.item?{...named,outOfStock:named.item.stock===0}:named;
+    return named;
   }
   function baekjeCartState(order) {
     const searchTable=baekjeSearchTable()?.table;
@@ -642,10 +641,8 @@
     const saved=savedMatchForOrder(items.map(item=>({...item,pack:preferredPackSpecification(textOf(item.row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),item.name)})),order);if(saved)return {item:saved,method:'저장된 도매상 매칭',outOfStock:saved.stock===0};
     const code=normalizeInsuranceCode(order.code);
     const exact=code?items.filter(item=>item.code===code):[];
-    if(exact.length===1)return orderPackMatches(exact[0].name,order)?{item:exact[0],method:'보험코드/EDI',outOfStock:exact[0].stock===0}:{error:packMismatchMessage(exact[0].name,order)};
+    if(exact.length===1&&orderPackMatches(exact[0].name,order))return {item:exact[0],method:'보험코드/EDI',outOfStock:exact[0].stock===0};
     if(exact.length>1)return {error:'보험코드가 일치하는 상품이 여러 개입니다. 수동 확인 필요'};
-    if(code)return {error:`청원양행 검색 행에서 보험코드 ${order.code} 일치 품목을 찾지 못했습니다.`};
-    const namedAll=bestNameMatch(items,order);if(namedAll.item&&!orderPackMatches(namedAll.item.name,order))return {error:packMismatchMessage(namedAll.item.name,order)};
     const candidates=items.filter(item=>orderPackMatches(item.name,order)),named=bestNameMatch(candidates,order);
     return named.item?{...named,outOfStock:named.item.stock===0}:named;
   }
@@ -760,13 +757,11 @@
     const codeRows=code?allItems.filter(item=>item.code===code):[],exact=codeRows.filter(item=>orderPackMatches(item.pack,order)||unitPackCodeMatch(item,order,codeRows.length));
     if(exact.length===1)return {item:exact[0],method:'EDI(보험코드)·규격',outOfStock:exact[0].stock===0};
     if(exact.length>1)return {error:'보험코드와 규격이 일치하는 지오팜 상품이 여러 개입니다. 수동 확인 필요'};
-    if(codeRows.length===1)return {error:packMismatchMessage(codeRows[0].pack,order)};
-    if(code)return {error:`지오팜 검색 행에서 보험코드 ${order.code} 일치 품목을 찾지 못했습니다.`};
     const items=allItems.filter(item=>orderPackMatches(item.pack,order)||unitPackCodeMatch(item,order,codeRows.length));
     const available=items.filter(item=>item.stock!==null&&item.stock>0);
     const named=bestNameMatch(available,order);
     if(named.item)return named;
-    const allNamed=bestNameMatch(allItems,order);if(allNamed.item&&!orderPackMatches(allNamed.item.pack,order))return {error:packMismatchMessage(allNamed.item.pack,order)};
+    if(!items.length&&codeRows.length===1)return {error:packMismatchMessage(codeRows[0].pack,order)};
     const anyStockKnown=items.filter(item=>item.stock!==null);
     const noStockMatch=bestNameMatch(anyStockKnown,order);
     if(noStockMatch.item&&noStockMatch.item.stock===0)return {item:noStockMatch.item,outOfStock:true,method:'상품명·규격'};
@@ -1011,8 +1006,7 @@
     const expectedCode=normalizeInsuranceCode(order.code),hasCode=/^\d{6,}$/.test(expectedCode),codeRows=hasCode?validRows.filter(row=>normalizeInsuranceCode(textOf(row.querySelectorAll(':scope > td')[codeIndex]))===expectedCode):[];
     const nameTerms=orderNameTerms(order);
     const nameRows=validRows.filter(row=>{const rowName=normalize(textOf(row.querySelectorAll(':scope > td')[nameIndex]));return nameTerms.some(term=>term===rowName||term.includes(rowName)||rowName.includes(term));});
-    const exactNameRows=validRows.filter(row=>{const rowName=normalize(textOf(row.querySelectorAll(':scope > td')[nameIndex]));return nameTerms.some(term=>term===rowName);});
-    const nameCandidates=hasCode?(codeRows.length?codeRows:exactNameRows):nameRows;
+    const nameCandidates=hasCode?(codeRows.length?codeRows:nameRows):nameRows;
     const stockOf=row=>{const text=textOf(row.querySelector(':scope > td:nth-child(7)')).replace(/,/g,'').trim();return /^-?\d+(?:\.\d+)?$/.test(text)?Number(text):null;};
     const manualMapping=order.manualMapping;
     const savedRows=manualMapping?.vendorName&&manualMapping?.vendorPack?validRows.filter(row=>{const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name),code=normalizeInsuranceCode(textOf(cells[codeIndex]));return (!hasCode||code===expectedCode)&&normalize(name)===normalize(manualMapping.vendorName)&&normalize(pack)===normalize(manualMapping.vendorPack)&&orderPackMatches(pack,order);}):[];
@@ -1022,11 +1016,8 @@
       return orderPackMatches(pack,order)||orderPackMatches(name,order)
         || unitPackCodeMatch(item,order,codeRows.length);
     };
-    const codePackMatches=codeRows.filter(matchesRequestedPack),exactNamePackMatches=exactNameRows.filter(row=>{
-      const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name);
-      return orderPackMatches(pack,order)||orderPackMatches(name,order);
-    });
-    const packMatches=savedRows.length?savedRows:codePackMatches.length?codePackMatches:hasCode?exactNamePackMatches:nameCandidates.filter(matchesRequestedPack);
+    const codePackMatches=codeRows.filter(matchesRequestedPack);
+    const packMatches=savedRows.length?savedRows:codePackMatches.length?codePackMatches:nameCandidates.filter(matchesRequestedPack);
     const matched=packMatches;
     const inStock = matched.filter(row => {
       const stock=stockOf(row);return stock!==null&&stock>0;
