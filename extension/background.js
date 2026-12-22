@@ -154,36 +154,82 @@ async function getReusableSupplierTab(matches,preferred) {
   const matching=tabs.filter(matches);
   return matching.find(preferred)||matching[0]||null;
 }
-async function waitForUpharmDestination(tabId, timeoutMs = 20000) {
-  const deadline = Date.now() + timeoutMs;
+function isUpharmDomainTab(tab) {
+  try {
+    const url = new URL(tab.url);
+    return url.protocol === 'https:' && (url.hostname === 'upharmmall.co.kr' || url.hostname.endsWith('.upharmmall.co.kr'));
+  } catch { return false; }
+}
+async function inspectUpharmOrderTable(tab) {
+  if (isUpharmLoginTab(tab)) return { loginRequired: true, tab };
+  if (!isUpharmSimpleOrderTab(tab) || tab.status !== 'complete') return { loginRequired: false, tableReady: false, tab };
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['wholesale-content.js'] });
+  const state = await chrome.tabs.sendMessage(tab.id, { type: 'CHECK_UPHARM_ORDER_TABLE' });
+  return { ...state, tab };
+}
+async function invokeUpharmShindeokMainWorld(tabId) {
+  const results = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: () => {
+    if (typeof window.RedirectWos === 'function') {
+      window.RedirectWos('SD');
+      return true;
+    }
+    const item = [...document.querySelectorAll('.submenu li[onclick],li[onclick]')].find(el => {
+      const handler = String(el.getAttribute('onclick') || ''), label = String(el.innerText || el.textContent || '').replace(/\s+/g, '').trim();
+      return /RedirectWos\s*\(\s*["']SD["']\s*\)/i.test(handler) || label === '신덕약품';
+    });
+    if (item) { item.click(); return true; }
+    return false;
+  } });
+  return results[0]?.result === true;
+}
+async function waitForUpharmDestination(tabId, initialTabIds, timeoutMs = 15000) {
+  const startedAt = Date.now(), deadline = startedAt + timeoutMs;
+  let fallbackAttempted = false;
   while (Date.now() < deadline) {
-    const tab = await chrome.tabs.get(tabId);
-    if (isUpharmSimpleOrderTab(tab) || isUpharmLoginTab(tab)) return tab;
+    const allTabs = await chrome.tabs.query({});
+    const base = allTabs.find(tab => tab.id === tabId);
+    const opened = allTabs.filter(tab => tab.id !== tabId && (!initialTabIds.has(tab.id) || tab.openerTabId === tabId) && (isUpharmDomainTab(tab) || tab.openerTabId === tabId));
+    const upharmCandidates = opened.filter(isUpharmDomainTab);
+    const candidates = [base, ...upharmCandidates].filter(Boolean);
+    for (const candidate of candidates) {
+      if (isUpharmLoginTab(candidate)) return candidate;
+      try {
+        const state = await inspectUpharmOrderTable(candidate);
+        if (state.loginRequired) return { ...candidate, cloverLoginRequired: true };
+        if (state.tableReady) return candidate;
+      } catch {}
+    }
+    if (!fallbackAttempted && Date.now() - startedAt >= 3000) {
+      const target = [...upharmCandidates, base].find(tab => tab && isUpharmDomainTab(tab) && tab.status === 'complete');
+      if (target) {
+        await invokeUpharmShindeokMainWorld(target.id).catch(() => false);
+        fallbackAttempted = true;
+      }
+    }
     await new Promise(resolve => setTimeout(resolve, 300));
   }
-  throw new Error('유팜몰 W.O.S 메뉴를 눌렀지만 간편주문 화면으로 이동하지 않았습니다. 유팜몰 화면과 로그인 상태를 확인하세요.');
+  throw new Error('신덕약품 진입 후 15초 안에 주문 표(#list1 tbody)가 나타나지 않았습니다. 유팜몰 화면을 확인하세요.');
 }
 async function enterUpharmSimpleOrder(tabId) {
   await waitForTab(tabId);
   let tab = await chrome.tabs.get(tabId);
-  if (isUpharmSimpleOrderTab(tab) || isUpharmLoginTab(tab)) return tab;
-  const path = (() => { try { return new URL(tab.url).pathname; } catch { return ''; } })();
-  if (path === '/' || path === '') {
+  if (isUpharmLoginTab(tab)) return tab;
+  const initialTabIds = new Set((await chrome.tabs.query({})).map(item => item.id));
+  let current;
+  try {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['wholesale-content.js'] });
-    const result = await chrome.tabs.sendMessage(tabId, { type: 'OPEN_UPHARM_SIMPLE_ORDER' });
-    if (!result?.ok) throw new Error(result?.error || '메인 화면에서 W.O.S 메뉴를 찾지 못했습니다.');
-    return waitForUpharmDestination(tabId);
+    current = await chrome.tabs.sendMessage(tabId, { type: 'OPEN_UPHARM_SIMPLE_ORDER' });
+  } catch (error) {
+    throw new Error(`유팜몰 신덕약품 메뉴를 실행하지 못했습니다: ${error.message || '확장프로그램 통신 실패'}`);
   }
-  tab = await chrome.tabs.update(tabId, { url: UPHARM_URL, active: true });
-  await waitForTab(tabId);
-  tab = await chrome.tabs.get(tabId);
-  if (isUpharmSimpleOrderTab(tab) || isUpharmLoginTab(tab)) return tab;
-  if (new URL(tab.url).pathname === '/' || new URL(tab.url).pathname === '') {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['wholesale-content.js'] });
-    const result = await chrome.tabs.sendMessage(tabId, { type: 'OPEN_UPHARM_SIMPLE_ORDER' });
-    if (!result?.ok) throw new Error(result?.error || '메인 화면에서 W.O.S 메뉴를 찾지 못했습니다.');
-    return waitForUpharmDestination(tabId);
-  }
+  if (current?.loginRequired) return { ...tab, cloverLoginRequired: true };
+  if (!current?.ok) throw new Error(current?.error || '유팜몰 신덕약품 메뉴를 찾지 못했습니다.');
+  if (!current.tableReady) tab = await waitForUpharmDestination(tabId, initialTabIds, 15000);
+  else tab = await chrome.tabs.get(tabId);
+  if (isUpharmLoginTab(tab)) return tab;
+  if (!isUpharmSimpleOrderTab(tab)) throw new Error(`유팜몰 W.O.S 신덕약품 화면에 도달하지 못했습니다. 현재 주소: ${tab.url || '확인 불가'}`);
+  await chrome.windows.update(tab.windowId, { focused: true });
+  await chrome.tabs.update(tab.id, { active: true });
   return tab;
 }
 async function getReusableUpharmTab() {
@@ -260,7 +306,8 @@ async function preflightOrderSuppliers(orders,state) {
     if(first){try{await chrome.windows.update((await chrome.tabs.get(first.tabId)).windowId,{focused:true});}catch{}try{await chrome.tabs.update(first.tabId,{active:true});}catch{}}
   }
   const messages=[];
-  if(loginRequired.length)messages.push(`로그인 필요: ${loginRequired.map(result=>result.vendor).join(', ')} — 로그인 후 다시 장바구니 담기를 눌러주세요.`);
+  if(loginRequired.some(result=>String(result.vendor||'').includes('신덕')))messages.push('[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.');
+  else if(loginRequired.length)messages.push(`로그인 필요: ${loginRequired.map(result=>result.vendor).join(', ')} — 로그인 후 다시 장바구니 담기를 눌러주세요.`);
   if(issues.length)messages.push(issues.map(result=>result.issue).join(' '));
   return {ok:results.every(result=>result.ready),loginRequired:loginRequired.map(result=>result.vendor),issues:issues.map(result=>result.vendor),error:messages.join(' ')};
 }
@@ -308,8 +355,8 @@ async function processGroup(jobId, groupId) {
       await waitForTab(tab.id);
       if (vendor.adapter === 'upharm-wos') tab = await enterUpharmSimpleOrder(tab.id);
     }
-    if (vendor.adapter === 'upharm-wos' && isUpharmLoginTab(tab)) {
-      return setGroupLoginRequired(jobId, groupId, '유팜몰 로그인 필요 · 로그인 후 다시 실행하세요.');
+    if (vendor.adapter === 'upharm-wos' && (isUpharmLoginTab(tab) || tab.cloverLoginRequired)) {
+      return setGroupLoginRequired(jobId, groupId, '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.');
     }
     if (!isUpharmSimpleOrderTab(tab) && vendor.adapter === 'upharm-wos') {
       throw new Error(`유팜몰 간편주문 화면에 도달하지 못했습니다. 현재 주소: ${tab.url || '확인 불가'}`);
@@ -326,7 +373,7 @@ async function processGroup(jobId, groupId) {
     if(group.quoteOnly)return result.quotes||[];
   } catch (error) {
     const message = error.message || '도매몰 탭 처리 실패';
-    if (/유팜몰 로그인 필요/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
+    if (/유팜몰 로그인 필요|\[신덕\].*로그인이 풀렸습니다/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
     else await setGroupFailure(jobId, groupId, message);
   }
 }

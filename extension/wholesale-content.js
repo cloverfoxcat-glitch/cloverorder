@@ -835,20 +835,28 @@
     return {loginRequired:loginUrl||loginCopy||credentialForm||supplierSpecific,empty,ready:document.readyState==='complete',url:location.href};
   }
   async function ensureUpharmShindeokActive() {
-    let active = query('#noton .menuinner.active');
-    if (active?.dataset.corpid === 'SD') return { ok: true };
-    const shindeok = [...document.querySelectorAll('#noton .menuinner[data-corpid="SD"]')].find(visible);
-    if (!shindeok) {
-      return { ok: false, error: '현재 선택 도매상이 신덕약품(SD)이 아닙니다. 도매상 탭에서 신덕약품을 선택한 뒤 다시 실행하세요.' };
+    if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.' };
+    if (query('#list1 tbody')) return { ok: true };
+    const selected = [...document.querySelectorAll('#noton .menuinner.active')].some(el => el.dataset.corpid === 'SD');
+    if (selected) {
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.' };
+        if (query('#list1 tbody')) return { ok: true };
+        await sleep(200);
+      }
     }
-    shindeok.click();
-    const deadline = Date.now() + 4000;
-    while (Date.now() < deadline) {
-      active = query('#noton .menuinner.active');
-      if (active?.dataset.corpid === 'SD') return { ok: true };
-      await sleep(150);
-    }
-    return { ok: false, error: '신덕약품(SD) 탭을 선택했지만 활성 상태가 확인되지 않았습니다. 도매상을 직접 선택하고 다시 실행하세요.' };
+    return { ok: false, error: '신덕약품 주문 표(#list1 tbody)가 나타나지 않았습니다. W.O.S 신덕약품 화면을 확인한 뒤 다시 실행하세요.' };
+  }
+  function upharmShindeokMenuItem() {
+    return [...document.querySelectorAll('.submenu li[onclick], li[onclick]')].find(el => {
+      const handler = String(el.getAttribute('onclick') || '');
+      const label = normalize(textOf(el));
+      return /RedirectWos\s*\(\s*["']SD["']\s*\)/i.test(handler) || label === normalize('신덕약품');
+    }) || null;
+  }
+  function checkUpharmOrderTable() {
+    return { loginRequired: upharmLoginRequired(), tableReady: !!query('#list1 tbody'), url: location.href };
   }
   function findWosMenu() {
     const candidates = [...document.querySelectorAll('a,button,[role="tab"],[role="menuitem"],[onclick],li,div,span,strong')]
@@ -865,14 +873,14 @@
     return unique.length === 1 ? unique[0] : null;
   }
   async function openUpharmSimpleOrder() {
-    if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '유팜몰 로그인 필요 · 자동 로그인은 실행하지 않았습니다.' };
-    if (location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder')) return { ok: true };
-    const path = location.pathname;
-    if (path !== '/' && path !== '') return { ok: false, error: `유팜몰 메인 화면이 아닙니다(${path}). 간편주문 화면 진입을 확인하세요.` };
-    const menu = findWosMenu();
-    if (!menu) return { ok: false, error: '유팜몰 메인 화면에서 W.O.S 탭/메뉴를 찾지 못했습니다. 화면에서 간편주문 메뉴를 확인하세요.' };
-    menu.click();
-    return { ok: true, navigating: true };
+    if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.' };
+    if (query('#list1 tbody')) return { ok: true, tableReady: true };
+    const shindeok = upharmShindeokMenuItem();
+    if (shindeok) {
+      shindeok.click();
+      return { ok: true, clicked: true, tableReady: !!query('#list1 tbody') };
+    }
+    return { ok: true, needsMainWorld: true, tableReady: false };
   }
   function searchControls(root = document) {
     return [...root.querySelectorAll('button,a,input[type="button"],input[type="submit"],[role="button"]')]
@@ -1064,7 +1072,7 @@
     const quotes=[];
     const orders = message.orders || [];
     if (upharmLoginRequired()) {
-      await upharmReportAll(message, orders, 'login_required', '유팜몰 로그인 필요');
+      await upharmReportAll(message, orders, 'login_required', '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.');
       return;
     }
     if (!location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder')) {
@@ -1073,7 +1081,7 @@
     }
     const vendor = await ensureUpharmShindeokActive();
     if (!vendor.ok) {
-      await upharmReportAll(message, orders, 'manual_review', vendor.error);
+      await upharmReportAll(message, orders, vendor.loginRequired ? 'login_required' : 'manual_review', vendor.error);
       return;
     }
     const area = findUpharmSearchArea();
@@ -1086,7 +1094,7 @@
       const order = orders[index];
       try {
         if (upharmLoginRequired()) {
-          await upharmReportAll(message, orders.slice(index), 'login_required', '유팜몰 로그인 필요');
+          await upharmReportAll(message, orders.slice(index), 'login_required', '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.');
           break;
         }
         await report(message, order, 'searching', '유팜몰 상품 검색 중');
@@ -1165,6 +1173,10 @@
     if (message?.type === 'OPEN_UPHARM_SIMPLE_ORDER') {
       openUpharmSimpleOrder().then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message || 'W.O.S 메뉴 진입 실패' }));
       return true;
+    }
+    if (message?.type === 'CHECK_UPHARM_ORDER_TABLE') {
+      sendResponse(checkUpharmOrderTable());
+      return;
     }
     if (message?.type !== 'RUN_VENDOR_QUEUE') return;
     const runner = message.adapter === 'upharm-wos' ? runUpharmQueue : message.adapter === 'tjp-darami' ? runTjpQueue : message.adapter === 'baikje' ? runBaekjeQueue : message.adapter === 'chungone' ? runChungoneQueue : message.adapter === 'geopharm' ? runGeopharmQueue : runQueue;
