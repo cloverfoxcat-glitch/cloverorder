@@ -520,7 +520,7 @@
     throw new Error(`백제약품 상품 검색 결과를 기다리는 시간이 초과되었습니다. (${debug})`);
   }
   async function searchBaekje(queryText,order) {
-    if(baekjeLoginRequired())throw new Error('백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');
+    if(baekjeLoginRequired())throw new Error('[백제약품] 로그인이 필요합니다.');
     const controls=findBaekjeSearchControls();
     if(!controls)throw new Error('백제약품 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
     const {input,button,doc}=controls;baekjeActiveDocument=doc;
@@ -572,10 +572,10 @@
   }
   async function runBaekjeQueue(message) {
     const quotes=[];
-    if(baekjeLoginRequired()){for(const order of message.orders||[])await report(message,order,'login_required','백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');return;}
+    if(baekjeLoginRequired()){for(const order of message.orders||[])await report(message,order,'login_required','[백제약품] 로그인이 필요합니다.');return;}
     for(const order of message.orders||[]){
       try{
-        if(baekjeLoginRequired()){await report(message,order,'login_required','백제약품 로그인 필요 · 로그인 또는 세션을 확인한 뒤 다시 실행하세요.');continue;}
+        if(baekjeLoginRequired()){await report(message,order,'login_required','[백제약품] 로그인이 필요합니다.');continue;}
         await report(message,order,'searching','백제약품 상품 검색 중');
         const searched=await searchOrderRows(order,term=>searchBaekje(term,order),matchBaekjeRows,{codeFirst:true});
         const results=searched.result,matched=searched.matched;
@@ -831,14 +831,83 @@
     const empty=!document.body||(!rawText.trim()&&!hasControls);
     return {loginRequired:loginUrl||loginCopy||credentialForm||supplierSpecific,empty,ready:document.readyState==='complete',url:location.href};
   }
+  const loginAssistState={started:false,noticeShown:false};
+  function loginAssistForm() {
+    const loginUrl=/(?:login|logon|signin|sign-in|memberlogin|auth|otp|verify)/i.test(`${location.pathname} ${location.search}`);
+    const challengeInputs=[...document.querySelectorAll('input[autocomplete*="one-time-code" i],input[name*="otp" i],input[id*="otp" i],input[name*="verification" i],input[id*="verification" i]')].filter(el=>visible(el)&&!el.disabled);
+    const pageText=normalize(document.body?.innerText||'');
+    const challengeCopy=/(?:2차인증|추가인증|일회용비밀번호|인증번호|보안문자|자동입력방지|captcha|two.?factor|2fa|authenticator)/i.test(pageText);
+    if((loginUrl&&challengeCopy)||challengeInputs.length)return {form:challengeInputs[0]?.form||challengeInputs[0]?.closest('form')||document.querySelector('form')||document.body,identity:null,password:null};
+    const passwords=[...document.querySelectorAll('input[type="password"]')].filter(el=>visible(el)&&!el.disabled);
+    for(const password of passwords){
+      const form=password.form||password.closest('form');
+      if(!form)continue;
+      const pageText=normalize(`${document.body?.innerText||''} ${form.innerText||''}`);
+      const urlLooksLikeLogin=/(?:login|logon|signin|sign-in|memberlogin|auth)/i.test(`${location.pathname} ${location.search}`);
+      if(!urlLooksLikeLogin&&!/(?:로그인|아이디|비밀번호|sign.?in|user.?id|password)/i.test(pageText))continue;
+      const identity=[...form.querySelectorAll('input')].find(el=>{
+        if(!visible(el)||el.disabled||el===password||['password','hidden','submit','button','checkbox','radio','search'].includes(String(el.type||'').toLowerCase()))return false;
+        const hint=`${el.name||''} ${el.id||''} ${el.placeholder||''} ${el.autocomplete||''}`;
+        return /(?:user|login|member|customer|account|email|아이디|아이디|username)/i.test(hint)||['text','email'].includes(String(el.type||'text').toLowerCase());
+      });
+      return {form,identity,password};
+    }
+    return null;
+  }
+  function loginAssistChallenge(form) {
+    const docs=[document];
+    const selectors='iframe[src*="captcha" i],iframe[title*="captcha" i],[id*="captcha" i],[class*="captcha" i],[name*="captcha" i],input[autocomplete*="one-time-code" i],input[name*="otp" i],input[id*="otp" i],input[name*="verification" i],input[id*="verification" i]';
+    const matched=docs.some(doc=>[...doc.querySelectorAll(selectors)].some(el=>visible(el)));
+    const text=normalize(`${document.body?.innerText||''} ${form?.innerText||''}`);
+    const captcha=/captcha|보안문자|자동입력방지|그림문자/.test(text);
+    const secondFactor=/(?:2차인증|추가인증|일회용비밀번호|인증번호|otp|two.?factor|2fa|authenticator)/i.test(text);
+    return matched||captcha||secondFactor;
+  }
+  function loginSubmitButton(form) {
+    const controls=[...form.querySelectorAll('button,input[type="submit"],input[type="button"],a[role="button"]')];
+    return controls.find(el=>{
+      if(!visible(el)||el.disabled)return false;
+      const label=String(el.innerText||el.textContent||el.value||el.getAttribute('aria-label')||el.title||'').replace(/\s+/g,'').trim();
+      return /^(?:로그인|로그인하기|login|sign.?in)$/i.test(label);
+    })||null;
+  }
+  async function runVendorLoginAssist() {
+    if(loginAssistState.started)return;
+    const detected=loginAssistForm();
+    if(!detected)return;
+    loginAssistState.started=true;
+    const {form,identity,password}=detected;
+    const challenge=loginAssistChallenge(form);
+    const button=loginSubmitButton(form);
+    if(challenge||!button||!identity){
+      try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
+      return;
+    }
+    for(let attempt=0;attempt<6&&(!String(identity.value||'').trim()||!String(password.value||''));attempt++)await sleep(200);
+    if(!String(identity.value||'').trim()||!String(password.value||'')){
+      try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
+      return;
+    }
+    // Values are inspected only in-page; credentials are never logged, stored, or sent to the extension.
+    button.click();
+  }
+  function showVendorLoginNotice(vendor) {
+    if(loginAssistState.noticeShown)return;
+    loginAssistState.noticeShown=true;
+    const notice=document.createElement('div');
+    notice.textContent=`${String(vendor||'거래처')} 로그인이 필요합니다.`;
+    Object.assign(notice.style,{position:'fixed',zIndex:'2147483647',top:'12px',left:'50%',transform:'translateX(-50%)',padding:'12px 18px',borderRadius:'9px',background:'#173b2d',color:'#fff',font:'600 14px/1.4 system-ui,sans-serif',boxShadow:'0 3px 14px rgba(0,0,0,.25)'});
+    (document.body||document.documentElement).appendChild(notice);
+    setTimeout(()=>notice.remove(),8000);
+  }
   async function ensureUpharmShindeokActive() {
-    if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.' };
+    if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 필요합니다.' };
     if (query('#list1 tbody')) return { ok: true };
     const selected = [...document.querySelectorAll('#noton .menuinner.active')].some(el => el.dataset.corpid === 'SD');
     if (selected) {
       const deadline = Date.now() + 15000;
       while (Date.now() < deadline) {
-        if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.' };
+        if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 필요합니다.' };
         if (query('#list1 tbody')) return { ok: true };
         await sleep(200);
       }
@@ -876,7 +945,7 @@
     return unique.length === 1 ? unique[0] : null;
   }
   async function openUpharmSimpleOrder() {
-    if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.' };
+    if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 필요합니다.' };
     if (query('#list1 tbody')) return { ok: true, tableReady: true };
     const shindeok = upharmShindeokMenuItem();
     if (shindeok) {
@@ -1076,7 +1145,7 @@
     const quotes=[];
     const orders = message.orders || [];
     if (upharmLoginRequired()) {
-      await upharmReportAll(message, orders, 'login_required', '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.');
+      await upharmReportAll(message, orders, 'login_required', '[신덕] 로그인이 필요합니다.');
       return;
     }
     if (!location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder')) {
@@ -1098,7 +1167,7 @@
       const order = orders[index];
       try {
         if (upharmLoginRequired()) {
-          await upharmReportAll(message, orders.slice(index), 'login_required', '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.');
+          await upharmReportAll(message, orders.slice(index), 'login_required', '[신덕] 로그인이 필요합니다.');
           break;
         }
         await report(message, order, 'searching', '유팜몰 상품 검색 중');
@@ -1170,6 +1239,8 @@
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if(message?.type==='RUN_VENDOR_LOGIN_ASSIST'){runVendorLoginAssist();sendResponse({ok:true});return;}
+    if(message?.type==='SHOW_VENDOR_LOGIN_NOTICE'){showVendorLoginNotice(message.vendor);sendResponse({ok:true});return;}
     if (message?.type === 'CHECK_VENDOR_LOGIN') {
       sendResponse(vendorLoginCheck(message.adapter||''));
       return;

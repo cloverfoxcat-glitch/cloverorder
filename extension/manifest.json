@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "약국 주문작업대 거래처 장바구니 연결",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "약국 주문작업대의 승인된 수동주문을 도매처별 대기열로 전달합니다.",
   "permissions": ["storage", "tabs", "scripting"],
   "host_permissions": [

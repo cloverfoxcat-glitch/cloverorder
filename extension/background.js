@@ -247,6 +247,38 @@ function isLoginUrl(value) {
   try { const url=new URL(value);return /(?:login|logon|signin|sign-in|memberlogin|auth)/i.test(`${url.pathname} ${url.search}`); }
   catch { return false; }
 }
+function loginAssistVendorName(value) {
+  try {
+    const host=new URL(value).hostname.toLocaleLowerCase('en');
+    if(host==='www.upharmmall.co.kr'||host.endsWith('.upharmmall.co.kr'))return '신덕';
+    if(host==='tjp.co.kr'||host.endsWith('.tjp.co.kr'))return '티제이팜';
+    if(host==='ibjp.co.kr'||host.endsWith('.ibjp.co.kr'))return '백제약품';
+    if(host==='p.chungone.co.kr')return '청원양행';
+    if(host==='orderpharm.geo-pharm.com')return '지오팜';
+  } catch {}
+  return '';
+}
+async function sendLoginAssistToTab(tab) {
+  if(!tab?.id||!loginAssistVendorName(tab.url))return;
+  try {
+    if(tab.status!=='complete')tab=await waitForTab(tab.id,45000);
+    await chrome.scripting.executeScript({target:{tabId:tab.id},files:['wholesale-content.js']});
+    await chrome.tabs.sendMessage(tab.id,{type:'RUN_VENDOR_LOGIN_ASSIST'});
+  } catch {}
+}
+async function focusLoginNotice(tabId,vendor) {
+  try {
+    const tab=await chrome.tabs.get(tabId);
+    await chrome.windows.update(tab.windowId,{focused:true});
+    await chrome.tabs.update(tabId,{active:true});
+    await chrome.scripting.executeScript({target:{tabId},files:['wholesale-content.js']});
+    await chrome.tabs.sendMessage(tabId,{type:'SHOW_VENDOR_LOGIN_NOTICE',vendor});
+  } catch {}
+}
+chrome.runtime.onStartup.addListener(async()=>{
+  const tabs=await chrome.tabs.query({});
+  for(const tab of tabs)if(loginAssistVendorName(tab.url))sendLoginAssistToTab(tab);
+});
 function supplierTabKey(vendor) { return String(vendor.adapter||vendor.name||vendor.url); }
 async function findReusableVendorTab(vendor,state) {
   const key=supplierTabKey(vendor),savedId=Number(state.supplierTabIds?.[key]);
@@ -308,11 +340,10 @@ async function preflightOrderSuppliers(orders,state) {
   const loginRequired=results.filter(result=>result.loginRequired),issues=results.filter(result=>result.issue);
   if(loginRequired.length){
     const first=loginRequired.find(result=>result.tabId);
-    if(first){try{await chrome.windows.update((await chrome.tabs.get(first.tabId)).windowId,{focused:true});}catch{}try{await chrome.tabs.update(first.tabId,{active:true});}catch{}}
+    if(first)await focusLoginNotice(first.tabId,first.vendor);
   }
   const messages=[];
-  if(loginRequired.some(result=>String(result.vendor||'').includes('신덕')))messages.push('[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.');
-  else if(loginRequired.length)messages.push(`로그인 필요: ${loginRequired.map(result=>result.vendor).join(', ')} — 로그인 후 다시 장바구니 담기를 눌러주세요.`);
+  for(const result of loginRequired)messages.push(`[${result.vendor}] 로그인이 필요합니다.`);
   if(issues.length)messages.push(issues.map(result=>result.issue).join(' '));
   return {ok:results.every(result=>result.ready),loginRequired:loginRequired.map(result=>result.vendor),issues:issues.map(result=>result.vendor),error:messages.join(' ')};
 }
@@ -361,7 +392,7 @@ async function processGroup(jobId, groupId) {
       if (vendor.adapter === 'upharm-wos') tab = await enterUpharmSimpleOrder(tab.id);
     }
     if (vendor.adapter === 'upharm-wos' && (isUpharmLoginTab(tab) || tab.cloverLoginRequired)) {
-      return setGroupLoginRequired(jobId, groupId, '[신덕] 로그인이 풀렸습니다. 로그인 후 다시 눌러주세요.');
+      return setGroupLoginRequired(jobId, groupId, '[신덕] 로그인이 필요합니다.');
     }
     if (!isUpharmSimpleOrderTab(tab) && vendor.adapter === 'upharm-wos') {
       throw new Error(`유팜몰 간편주문 화면에 도달하지 못했습니다. 현재 주소: ${tab.url || '확인 불가'}`);
@@ -378,7 +409,7 @@ async function processGroup(jobId, groupId) {
     if(group.quoteOnly)return result.quotes||[];
   } catch (error) {
     const message = error.message || '도매몰 탭 처리 실패';
-    if (/유팜몰 로그인 필요|\[신덕\].*로그인이 풀렸습니다/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
+    if (/유팜몰 로그인 필요|\[[^\]]+\] 로그인이 필요합니다\.|(?:백제약품|청원양행|지오팜|티제이팜) 로그인 필요/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
     else await setGroupFailure(jobId, groupId, message);
   }
 }
@@ -467,6 +498,11 @@ async function updateItemStatus(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if(message?.type==='VENDOR_LOGIN_ASSIST_REQUIRED'){
+    const tabId=sender.tab?.id,vendor=loginAssistVendorName(sender.tab?.url);
+    if(tabId&&vendor)focusLoginNotice(tabId,vendor);
+    sendResponse({ok:!!(tabId&&vendor)});return;
+  }
   if (message?.type === 'PING') { sendResponse({ ok: true, version: 1 }); return; }
   if (message?.type === 'QUEUE_APPROVED_ORDERS') {
     if (!trustedAppSender(sender)) { sendResponse({ ok: false, error: '허용된 약국 주문작업대 페이지에서만 주문을 받을 수 있습니다.' }); return; }
