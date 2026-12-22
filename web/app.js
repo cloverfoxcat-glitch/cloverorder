@@ -1230,7 +1230,7 @@ function renderCartProgress(activeOrder=null,supplier='',detail='') {
   label.textContent=`${currentSupplier} · ${number}/${total} · ${current.name}${detail?` · ${detail}`:''}`;bar.style.width=`${Math.max(4,Math.round(done/total*100))}%`;panel.hidden=false;
 }
 function beginCartProgress(orders) { cartProgressState={orderIds:orders.map(order=>String(order.id)),startedAt:Date.now()};renderCartProgress(orders[0],orders[0]?.supplier); }
-function ensureExtensionConnection(timeoutMs=1800) {
+function ensureExtensionConnection(timeoutMs=10000) {
   if(state.extensionConnected&&Date.now()-state.extensionLastSeen<25000)return Promise.resolve(true);
   if(extensionConnectionCheck)return extensionConnectionCheck;
   extensionConnectionCheck=new Promise(resolve=>{
@@ -1239,7 +1239,7 @@ function ensureExtensionConnection(timeoutMs=1800) {
       pingExtension();
       if(state.extensionConnected&&Date.now()-state.extensionLastSeen<25000){resolve(true);return;}
       if(Date.now()>=deadline){resolve(false);return;}
-      setTimeout(check,250);
+      setTimeout(check,500);
     };
     check();
   }).finally(()=>{extensionConnectionCheck=null;});
