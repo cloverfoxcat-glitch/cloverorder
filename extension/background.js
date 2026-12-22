@@ -177,7 +177,11 @@ async function invokeUpharmShindeokMainWorld(tabId) {
       const handler = String(el.getAttribute('onclick') || ''), label = String(el.innerText || el.textContent || '').replace(/\s+/g, '').trim();
       return /RedirectWos\s*\(\s*["']SD["']\s*\)/i.test(handler) || label === '신덕약품';
     });
-    if (item) { item.click(); return true; }
+    if (item) {
+      item.addEventListener('click', event => event.stopPropagation(), { capture: true, once: true });
+      item.click();
+      return true;
+    }
     return false;
   } });
   return results[0]?.result === true;

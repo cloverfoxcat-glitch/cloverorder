@@ -855,6 +855,12 @@
       return /RedirectWos\s*\(\s*["']SD["']\s*\)/i.test(handler) || label === normalize('신덕약품');
     }) || null;
   }
+  function clickUpharmShindeokMenu(item) {
+    if (!item) return false;
+    item.addEventListener('click', event => event.stopPropagation(), { capture: true, once: true });
+    item.click();
+    return true;
+  }
   function checkUpharmOrderTable() {
     return { loginRequired: upharmLoginRequired(), tableReady: !!query('#list1 tbody'), url: location.href };
   }
@@ -877,8 +883,7 @@
     if (query('#list1 tbody')) return { ok: true, tableReady: true };
     const shindeok = upharmShindeokMenuItem();
     if (shindeok) {
-      shindeok.click();
-      return { ok: true, clicked: true, tableReady: !!query('#list1 tbody') };
+      return { ok: true, clicked: clickUpharmShindeokMenu(shindeok), tableReady: !!query('#list1 tbody') };
     }
     return { ok: true, needsMainWorld: true, tableReady: false };
   }
