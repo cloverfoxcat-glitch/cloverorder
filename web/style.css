@@ -643,3 +643,5 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .cart-search-inline{box-sizing:border-box;flex:0 1 145px;width:145px;min-width:108px;height:36px;padding:6px 9px;border:1px solid #dce5dc;border-radius:9px;background:#fff;color:#17382c;font:inherit;font-size:11px}
 .cart-search-inline:focus{outline:2px solid #a9cfb5;outline-offset:1px}
 @media(max-width:760px){.cart-search-inline{flex:0 1 125px;width:125px;min-width:96px;height:30px;padding:4px 7px;font-size:10px}}
+.cart-order-row.has-extension-error .cart-order-name small{height:auto;max-height:54px;overflow:auto;align-content:start;line-height:1.3;white-space:normal;text-overflow:clip}
+.cart-order-row.has-extension-error .retry-error{white-space:normal;overflow-wrap:anywhere}
