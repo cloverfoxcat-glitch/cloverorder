@@ -1,7 +1,32 @@
 const STORAGE_KEY='cloverorder.extension.state.v1';
+const CREDENTIALS_KEY='cloverorder.extension.localCredentials.v1';
+const LOGIN_VENDORS=['upharm','geopharm','tjp','baikje','chungone'];
 const $=id=>document.getElementById(id);
 function patternFor(value){const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('각 도매처 URL은 사용자 정보가 없는 http 또는 https 주소여야 합니다.');return `${url.protocol}//${url.host}/*`;}
-async function load(){const data=await chrome.storage.local.get(STORAGE_KEY);$('vendors').value=JSON.stringify(data[STORAGE_KEY]?.vendors||[],null,2);}
+async function load(){
+  const data=await chrome.storage.local.get([STORAGE_KEY,CREDENTIALS_KEY]);
+  $('vendors').value=JSON.stringify(data[STORAGE_KEY]?.vendors||[],null,2);
+  const credentials=data[CREDENTIALS_KEY]||{};
+  for(const vendor of LOGIN_VENDORS){
+    const row=document.querySelector(`.credential-row[data-vendor="${vendor}"]`),saved=credentials[vendor];
+    row.querySelector('[data-field="id"]').value=typeof saved?.id==='string'?saved.id:'';
+    const password=row.querySelector('[data-field="password"]');password.value='';password.placeholder=saved?.password?'저장된 비밀번호 있음 · 비워두면 삭제':'비밀번호 입력';
+  }
+}
+$('save-credentials').onclick=async()=>{
+  $('credential-status').textContent='';
+  try{
+    const data=await chrome.storage.local.get(CREDENTIALS_KEY),credentials={...(data[CREDENTIALS_KEY]||{})};let savedCount=0;
+    for(const vendor of LOGIN_VENDORS){
+      const row=document.querySelector(`.credential-row[data-vendor="${vendor}"]`),id=row.querySelector('[data-field="id"]').value.trim(),password=row.querySelector('[data-field="password"]').value;
+      if(id&&password){credentials[vendor]={id,password};savedCount++;}
+      else delete credentials[vendor];
+    }
+    await chrome.storage.local.set({[CREDENTIALS_KEY]:credentials});
+    for(const vendor of LOGIN_VENDORS){const row=document.querySelector(`.credential-row[data-vendor="${vendor}"]`),password=row.querySelector('[data-field="password"]');password.value='';password.placeholder=credentials[vendor]?.password?'저장된 비밀번호 있음 · 비워두면 삭제':'비밀번호 입력';}
+    $('credential-status').textContent=`로그인 정보 ${savedCount}곳을 이 브라우저에 저장했습니다. 빈 칸이 있는 거래처의 기존 값은 삭제했습니다.`;
+  }catch(error){$('credential-status').textContent=error.message||'로그인 정보를 저장하지 못했습니다.';}
+};
 $('save').onclick=async()=>{
   $('status').textContent='';
   try{

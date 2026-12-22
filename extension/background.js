@@ -263,6 +263,7 @@ async function sendLoginAssistToTab(tab) {
   try {
     if(tab.status!=='complete')tab=await waitForTab(tab.id,45000);
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:['wholesale-content.js']});
+    await new Promise(resolve=>setTimeout(resolve,650));
     await chrome.tabs.sendMessage(tab.id,{type:'RUN_VENDOR_LOGIN_ASSIST'});
   } catch {}
 }
@@ -278,6 +279,9 @@ async function focusLoginNotice(tabId,vendor) {
 chrome.runtime.onStartup.addListener(async()=>{
   const tabs=await chrome.tabs.query({});
   for(const tab of tabs)if(loginAssistVendorName(tab.url))sendLoginAssistToTab(tab);
+});
+chrome.tabs.onUpdated.addListener((tabId,changeInfo,tab)=>{
+  if(changeInfo.status==='complete'&&loginAssistVendorName(tab.url))sendLoginAssistToTab(tab);
 });
 function supplierTabKey(vendor) { return String(vendor.adapter||vendor.name||vendor.url); }
 async function findReusableVendorTab(vendor,state) {

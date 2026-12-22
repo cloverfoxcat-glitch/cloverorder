@@ -832,6 +832,27 @@
     return {loginRequired:loginUrl||loginCopy||credentialForm||supplierSpecific,empty,ready:document.readyState==='complete',url:location.href};
   }
   const loginAssistState={started:false,noticeShown:false};
+  const LOCAL_LOGIN_CREDENTIALS_KEY='cloverorder.extension.localCredentials.v1';
+  function loginAssistVendorKey() {
+    const host=location.hostname.toLocaleLowerCase('en');
+    if(host==='www.upharmmall.co.kr'||host.endsWith('.upharmmall.co.kr'))return 'upharm';
+    if(host==='tjp.co.kr'||host.endsWith('.tjp.co.kr'))return 'tjp';
+    if(host==='ibjp.co.kr'||host.endsWith('.ibjp.co.kr'))return 'baikje';
+    if(host==='p.chungone.co.kr')return 'chungone';
+    if(host==='orderpharm.geo-pharm.com')return 'geopharm';
+    return '';
+  }
+  function fillLoginInput(input,value) {
+    const view=input.ownerDocument.defaultView,prototype=view?.HTMLInputElement?.prototype,setter=prototype&&Object.getOwnPropertyDescriptor(prototype,'value')?.set;
+    if(setter)setter.call(input,String(value));else input.value=String(value);
+    const EventCtor=view?.Event||Event;
+    input.dispatchEvent(new EventCtor('input',{bubbles:true}));
+    input.dispatchEvent(new EventCtor('change',{bubbles:true}));
+  }
+  function loginInputHasValue(input) {
+    if(String(input?.value||'').trim())return true;
+    try{return input.matches(':-webkit-autofill')||input.matches(':-moz-autofill')||input.matches(':autofill');}catch{return false;}
+  }
   function loginAssistForm() {
     const loginUrl=/(?:login|logon|signin|sign-in|memberlogin|auth|otp|verify)/i.test(`${location.pathname} ${location.search}`);
     const challengeInputs=[...document.querySelectorAll('input[autocomplete*="one-time-code" i],input[name*="otp" i],input[id*="otp" i],input[name*="verification" i],input[id*="verification" i]')].filter(el=>visible(el)&&!el.disabled);
@@ -883,12 +904,16 @@
       try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
       return;
     }
-    for(let attempt=0;attempt<6&&(!String(identity.value||'').trim()||!String(password.value||''));attempt++)await sleep(200);
-    if(!String(identity.value||'').trim()||!String(password.value||'')){
+    let saved=null;
+    try{const data=await chrome.storage.local.get(LOCAL_LOGIN_CREDENTIALS_KEY);saved=data[LOCAL_LOGIN_CREDENTIALS_KEY]?.[loginAssistVendorKey()]||null;}catch{}
+    const hasStoredPair=typeof saved?.id==='string'&&!!saved.id.trim()&&typeof saved?.password==='string'&&!!saved.password;
+    if(hasStoredPair){fillLoginInput(identity,saved.id);fillLoginInput(password,saved.password);}
+    for(let attempt=0;attempt<6&&(!loginInputHasValue(identity)||!loginInputHasValue(password));attempt++)await sleep(200);
+    if(!loginInputHasValue(identity)||!loginInputHasValue(password)){
       try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
       return;
     }
-    // Values are inspected only in-page; credentials are never logged, stored, or sent to the extension.
+    // Credentials are read only from extension-local storage and are never sent to the background or app.
     button.click();
   }
   function showVendorLoginNotice(vendor) {
