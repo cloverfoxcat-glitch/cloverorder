@@ -95,7 +95,7 @@ async function setMainWorldDialogInterception(tabId,active) {
 }
 async function reportItemToApp(job,order,supplier) {
   if(!job?.sourceTabId)return;
-  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:order.supplier||supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null}});}catch{}
+  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:supplier||order.supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null}});}catch{}
 }
 async function setGroupLoginRequired(jobId, groupId, message) {
   const state=await readState();const job=state.jobs.find(x=>x.id===jobId);const group=job?.groups.find(x=>x.id===groupId);if(!group)return;

@@ -135,7 +135,8 @@
   }
   function quoteEligible(item,order) {
     const expected=normalizeInsuranceCode(order.code),actual=normalizeInsuranceCode(item.code);
-    return !!expected&&actual===expected&&Number(item.stock)>0&&orderPackMatches(item.pack||item.name,order);
+    const codeMatches=expected?actual===expected:orderNameTerms(order).includes(normalize(item.name));
+    return codeMatches&&Number(item.stock)>0&&orderPackMatches(item.pack||item.name,order);
   }
   function extractUnitPrice(row) {
     const nodes=[...row.querySelectorAll('[class*=price i],[id*=price i],[class*=단가],[class*=금액],[data-price]')];
