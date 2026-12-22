@@ -1150,7 +1150,7 @@
         }
         const row = candidates.manualUnknown?candidates.matched[0]:candidates.stocked[0];
         if(!message.quoteOnly){const cells=[...row.querySelectorAll(':scope > td')],stockText=textOf(cells[6]).replace(/,/g,'').trim(),stock=/^-?\d+(?:\.\d+)?$/.test(stockText)?Number(stockText):null;const stockShortage=insufficientStockReason('신덕',{stock},order);if(stockShortage){await report(message,order,'failed',stockShortage,[],stock);continue;}}
-        if(message.quoteOnly){const cells=[...row.querySelectorAll(':scope > td')],item={code:textOf(cells[0]),name:textOf(cells[2]),pack:textOf(cells[4]),stock:Number(textOf(row.querySelector(':scope > td:nth-child(7)')))};if(quoteEligible(item,order)){const price=extractUnitPrice(row);quotes.push({supplier:'신덕',price:Number(price)>0?Number(price):null});}continue;}
+        if(message.quoteOnly){const cells=[...row.querySelectorAll(':scope > td')],stockText=textOf(row.querySelector(':scope > td:nth-child(7)')).replace(/,/g,'').trim(),item={code:textOf(cells[0]),name:textOf(cells[2]),pack:textOf(cells[4]),stock:/^-?\d+(?:\.\d+)?$/.test(stockText)?Number(stockText):null};if(quoteEligible(item,order)){const price=extractUnitPrice(row);quotes.push({supplier:'신덕',price:Number(price)>0?Number(price):null});}continue;}
         const quantityInput = [...row.querySelectorAll(':scope > td:nth-child(8) input:not([type="hidden"])')].find(visible);
         const cart = upharmRowCartButton(row);
         if (!cart) {
