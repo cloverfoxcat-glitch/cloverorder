@@ -338,7 +338,7 @@
         const stockShortage=!message.quoteOnly&&insufficientStockReason('티제이팜',matched.item,order);if(stockShortage){await report(message,order,'failed',stockShortage,[],matched.item.stock);continue;}
         if(matched.outOfStock){await report(message,order,'failed','티제이팜 보험코드·규격 일치 품목 재고 0 · 품절');continue;}
         if(matched.item.stock===null&&!manualMappingMatches(order,matched.item)){await report(message,order,'manual_review','티제이팜 일치 품목의 재고를 확인하지 못했습니다. 수동 확인 필요',reviewCandidates('tjp-darami',results.rows));continue;}
-        if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(matched.item.row);if(price)quotes.push({supplier:'티제이팜',price});}continue;}
+        if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(matched.item.row);quotes.push({supplier:'티제이팜',price:Number(price)>0?Number(price):null});}continue;}
         matched.item.row.click();
         const fields=await waitForTjpSelectedItem(matched.item.name);
         const save=query('#btnBasketSave');
@@ -586,7 +586,7 @@
         const stockShortage=!message.quoteOnly&&insufficientStockReason('백제약품',matched.item,order);if(stockShortage){await report(message,order,'failed',stockShortage,[],matched.item.stock);continue;}
         if(matched.outOfStock){await report(message,order,'failed','백제약품 보험코드·규격 일치 품목 재고 0 · 품절');continue;}
         if(matched.item.stock===null&&!manualMappingMatches(order,matched.item)){await report(message,order,'manual_review','백제약품 일치 품목의 재고를 확인하지 못했습니다. 수동 확인 필요',reviewCandidates('baikje',results.rows));continue;}
-        if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(matched.item.row);if(price)quotes.push({supplier:'백제약품',price});}continue;}
+        if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(matched.item.row);quotes.push({supplier:'백제약품',price:Number(price)>0?Number(price):null});}continue;}
         const quantityCell=baekjeColumnCell(matched.item.row,'quantity','td.td-qty');
         const quantity=(quantityCell?query('input',quantityCell):null)||query('td.td-qty input',matched.item.row);
         const addCell=baekjeColumnCell(matched.item.row,'add','td.td-add');
@@ -675,7 +675,7 @@
         const stockShortage=!message.quoteOnly&&insufficientStockReason('청원양행',matched.item,order);if(stockShortage){await report(message,order,'failed',stockShortage,[],matched.item.stock);continue;}
         if(matched.outOfStock){await report(message,order,'failed','청원양행 보험코드/EDI 일치 품목 재고 0 · 품절');continue;}
         if(matched.item.stock===null&&!manualMappingMatches(order,matched.item)){await report(message,order,'manual_review','청원양행 일치 품목의 재고를 확인하지 못했습니다. 수동 확인 필요',reviewCandidates('chungone',rows));continue;}
-        if(message.quoteOnly){if(quoteEligible({...matched.item,pack:matched.item.name},order)){const price=extractUnitPrice(matched.item.row);if(price)quotes.push({supplier:'청원양행',price});}continue;}
+        if(message.quoteOnly){if(quoteEligible({...matched.item,pack:matched.item.name},order)){const price=extractUnitPrice(matched.item.row);quotes.push({supplier:'청원양행',price:Number(price)>0?Number(price):null});}continue;}
         const before=rightSectionSignature(),section=query('#right-section');
         if(!section)throw new Error('청원양행 오른쪽 주문 영역 #right-section을 찾지 못했습니다.');
         let rightUpdated=false;const observer=new MutationObserver(()=>{rightUpdated=true;});
@@ -802,7 +802,7 @@
         const clickTarget=matched.item.row.querySelector('input.item_code')||matched.item.row;
         clickTarget.click();
         const detail=await waitForGeoDetail(detailFrame,beforeDetail,beforeDetailSignature);
-        if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(detail.form);if(price)quotes.push({supplier:'지오팜',price});}continue;}
+        if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(detail.form);quotes.push({supplier:'지오팜',price:Number(price)>0?Number(price):null});}continue;}
         if(detail.add.disabled)throw new Error('#btn_add_cart가 비활성화되어 있어 주문담기를 진행할 수 없습니다.');
         setField(detail.quantity,order.quantity);assertBasketOnlyControl(detail.add);detail.add.click();
         await waitForGeoCartCompletion();
@@ -1150,7 +1150,7 @@
         }
         const row = candidates.manualUnknown?candidates.matched[0]:candidates.stocked[0];
         if(!message.quoteOnly){const cells=[...row.querySelectorAll(':scope > td')],stockText=textOf(cells[6]).replace(/,/g,'').trim(),stock=/^-?\d+(?:\.\d+)?$/.test(stockText)?Number(stockText):null;const stockShortage=insufficientStockReason('신덕',{stock},order);if(stockShortage){await report(message,order,'failed',stockShortage,[],stock);continue;}}
-        if(message.quoteOnly){const cells=[...row.querySelectorAll(':scope > td')],item={code:textOf(cells[0]),name:textOf(cells[2]),pack:textOf(cells[4]),stock:Number(textOf(row.querySelector(':scope > td:nth-child(7)')))};if(quoteEligible(item,order)){const price=extractUnitPrice(row);if(price)quotes.push({supplier:'신덕',price});}continue;}
+        if(message.quoteOnly){const cells=[...row.querySelectorAll(':scope > td')],item={code:textOf(cells[0]),name:textOf(cells[2]),pack:textOf(cells[4]),stock:Number(textOf(row.querySelector(':scope > td:nth-child(7)')))};if(quoteEligible(item,order)){const price=extractUnitPrice(row);quotes.push({supplier:'신덕',price:Number(price)>0?Number(price):null});}continue;}
         const quantityInput = [...row.querySelectorAll(':scope > td:nth-child(8) input:not([type="hidden"])')].find(visible);
         const cart = upharmRowCartButton(row);
         if (!cart) {

@@ -389,26 +389,27 @@ async function processJob(jobId) {
   for (const order of job.compareOrders||[]) {
     const priority=order.supplierPriority.length?order.supplierPriority:['신덕','지오팜','티제이팜','백제약품','청원양행'];
     const suppliers=['신덕','티제이팜','백제약품','청원양행','지오팜'].sort((a,b)=>priority.indexOf(a)-priority.indexOf(b));
-    const quotes=[];
+    const offers=[];
     for(const supplier of suppliers){
       const group={id:crypto.randomUUID(),supplier,vendorKey:supplier,orders:[order],status:'waiting',message:'가격·재고 조회 중',quoteOnly:true};
       job.groups.push(group);await writeState(state);
-      const result=await processGroup(job.id,group.id);quotes.push(...(result||[]).filter(quote=>quote&&Number(quote.price)>0).map(quote=>({...quote,supplier})))
+      const result=await processGroup(job.id,group.id);offers.push(...(result||[]).filter(quote=>quote&&quote.supplier).map(quote=>({...quote,supplier,price:Number(quote.price)>0?Number(quote.price):null})))
     }
-    if(!quotes.length){order.supplier=priority[0]||'신덕';order.status='manual_review';order.message='5개 도매처의 코드·규격 일치 재고 또는 단가를 확인하지 못했습니다.';await writeState(state);await reportItemToApp(job,order,order.supplier);continue;}
-    const rank=new Map(suppliers.map((name,index)=>[name,index]));quotes.sort((a,b)=>a.price-b.price||(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0));
-    const seenSuppliers=new Set(),uniqueQuotes=quotes.filter(quote=>{if(seenSuppliers.has(quote.supplier))return false;seenSuppliers.add(quote.supplier);return true;});
+    const rank=new Map(suppliers.map((name,index)=>[name,index])),bySupplier=new Map();
+    for(const offer of offers){const previous=bySupplier.get(offer.supplier);if(!previous||(offer.price&&(!previous.price||offer.price<previous.price)))bySupplier.set(offer.supplier,offer);}
+    const availableOffers=[...bySupplier.values()],pricedOffers=availableOffers.filter(offer=>offer.price).sort((a,b)=>a.price-b.price||(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0)),unpricedOffers=availableOffers.filter(offer=>!offer.price).sort((a,b)=>(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0)),addCandidates=[...pricedOffers,...unpricedOffers];
+    if(!addCandidates.length){order.supplier=priority[0]||'신덕';order.status='manual_review';order.message='5개 도매처에서 약품명·규격·재고가 함께 맞는 상품을 찾지 못했습니다.';await writeState(state);await reportItemToApp(job,order,order.supplier);continue;}
     const attemptDetails=[];let carted=false;
-    order.supplier=uniqueQuotes[0].supplier;
-    order.priceComparison={winner:uniqueQuotes[0].supplier,price:uniqueQuotes[0].price,offers:uniqueQuotes.map(quote=>({supplier:quote.supplier,price:quote.price})),summary:uniqueQuotes.slice(1).map(quote=>`${quote.supplier} ${Number(quote.price).toLocaleString('ko-KR')}원`).join(' · ')};
-    for(const quote of uniqueQuotes){
+    order.supplier=addCandidates[0].supplier;
+    if(pricedOffers.length)order.priceComparison={winner:pricedOffers[0].supplier,price:pricedOffers[0].price,offers:pricedOffers.map(quote=>({supplier:quote.supplier,price:quote.price})),summary:pricedOffers.slice(1).map(quote=>`${quote.supplier} ${Number(quote.price).toLocaleString('ko-KR')}원`).join(' · ')};else delete order.priceComparison;
+    for(const quote of addCandidates){
       const attemptOrder={...order,supplier:quote.supplier,status:'waiting',message:'',retryable:false};
       const group={id:crypto.randomUUID(),supplier:quote.supplier,vendorKey:quote.supplier,orders:[attemptOrder],status:'waiting',message:`최저가 순위 ${attemptDetails.length+1}위 장바구니 담는 중`,comparisonAttempt:true};
       job.groups.push(group);await writeState(state);await processGroup(job.id,group.id);
       const latest=await readState(),latestJob=latest.jobs.find(item=>item.id===jobId),storedGroup=latestJob?.groups.find(item=>item.id===group.id),result=storedGroup?.orders.find(item=>item.id===order.id);
       if(latestJob)job.groups=latestJob.groups;
       if(result?.status==='carted'){
-        order.status='carted';order.message=result.message||'장바구니 담기 완료';order.stockAvailable=result.stockAvailable;order.supplier=quote.supplier;carted=true;
+        order.status='carted';order.message=quote.price?result.message||'장바구니 담기 완료':`실시간 단가 확인 불가 · 재고 확인 후 우선 거래처에 담았습니다. ${result.message||''}`.trim();order.stockAvailable=result.stockAvailable;order.supplier=quote.supplier;carted=true;
         await reportItemToApp(latestJob,order,quote.supplier);break;
       }
       attemptDetails.push(`${quote.supplier}: ${result?.message||'장바구니 반영을 확인하지 못했습니다.'}`);
