@@ -1009,16 +1009,22 @@
     const codeRows=order.code?validRows.filter(row=>normalizeInsuranceCode(textOf(row.querySelectorAll(':scope > td')[codeIndex]))===normalizeInsuranceCode(order.code)):[];
     const nameTerms=orderNameTerms(order);
     const nameRows=validRows.filter(row=>{const rowName=normalize(textOf(row.querySelectorAll(':scope > td')[nameIndex]));return nameTerms.some(term=>term===rowName||term.includes(rowName)||rowName.includes(term));});
-    const nameCandidates=order.code?codeRows:nameRows;
+    const exactNameRows=validRows.filter(row=>{const rowName=normalize(textOf(row.querySelectorAll(':scope > td')[nameIndex]));return nameTerms.some(term=>term===rowName);});
+    const nameCandidates=order.code?(codeRows.length?codeRows:exactNameRows):nameRows;
     const stockOf=row=>{const text=textOf(row.querySelector(':scope > td:nth-child(7)')).replace(/,/g,'').trim();return /^-?\d+(?:\.\d+)?$/.test(text)?Number(text):null;};
     const manualMapping=order.manualMapping;
     const savedRows=manualMapping?.vendorName&&manualMapping?.vendorPack?validRows.filter(row=>{const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name),code=normalizeInsuranceCode(textOf(cells[codeIndex]));return (!order.code||code===normalizeInsuranceCode(order.code))&&normalize(name)===normalize(manualMapping.vendorName)&&normalize(pack)===normalize(manualMapping.vendorPack)&&orderPackMatches(pack,order);}):[];
-    const packMatches = savedRows.length?savedRows:nameCandidates.filter(row => {
+    const matchesRequestedPack=row=>{
       const cells = [...row.querySelectorAll(':scope > td')];
       const name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name),item={code:textOf(cells[codeIndex]),name,pack,stock:stockOf(row)};
       return orderPackMatches(pack,order)||orderPackMatches(name,order)
         || unitPackCodeMatch(item,order,codeRows.length);
+    };
+    const codePackMatches=codeRows.filter(matchesRequestedPack),exactNamePackMatches=exactNameRows.filter(row=>{
+      const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name);
+      return orderPackMatches(pack,order)||orderPackMatches(name,order);
     });
+    const packMatches=savedRows.length?savedRows:codePackMatches.length?codePackMatches:order.code?exactNamePackMatches:nameCandidates.filter(matchesRequestedPack);
     const matched=packMatches;
     const inStock = matched.filter(row => {
       const stock=stockOf(row);return stock!==null&&stock>0;
