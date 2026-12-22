@@ -45,7 +45,7 @@ function loadOrderTombstones(roomKey) { try { const ids=JSON.parse(localStorage.
 function loadPendingOrderDeletes(roomKey) { try { const ids=JSON.parse(localStorage.getItem(`${ORDER_DELETE_PENDING_PREFIX}${roomKey}`)||'[]');return new Set(Array.isArray(ids)?ids.map(String):[]); } catch { return new Set(); } }
 function loadPendingCartRequests() { try { const requests=JSON.parse(localStorage.getItem(CART_REQUESTS_KEY)||'{}');return requests&&typeof requests==='object'&&!Array.isArray(requests)?requests:{}; } catch { return {}; } }
 function savePendingCartRequests(requests) { localStorage.setItem(CART_REQUESTS_KEY,JSON.stringify(requests)); }
-function markCartRequests(orders) { const now=Date.now(),requests=loadPendingCartRequests();for(const order of orders)requests[order.id]={expiresAt:now+CART_REQUEST_TTL_MS,supplier:normalizeOrderSupplier(order.supplier)};for(const [id,request] of Object.entries(requests))if(!Number.isFinite(Number(request?.expiresAt))||Number(request.expiresAt)<=now)delete requests[id];savePendingCartRequests(requests); }
+function markCartRequests(orders) { const now=Date.now(),requests=loadPendingCartRequests();for(const order of orders)requests[order.id]={expiresAt:now+CART_REQUEST_TTL_MS,supplier:normalizeOrderSupplier(order.supplier),lowestPriceCompare:orderNeedsLowestPriceCompare(order)};for(const [id,request] of Object.entries(requests))if(!Number.isFinite(Number(request?.expiresAt))||Number(request.expiresAt)<=now)delete requests[id];savePendingCartRequests(requests); }
 function pendingCartRequest(orderId) { const requests=loadPendingCartRequests(),request=requests[orderId];if(!request)return null;if(!Number.isFinite(Number(request.expiresAt))||Number(request.expiresAt)<=Date.now()){delete requests[orderId];savePendingCartRequests(requests);return null;}return request; }
 function clearCartRequest(orderId) { const requests=loadPendingCartRequests();if(!Object.hasOwn(requests,orderId))return;delete requests[orderId];savePendingCartRequests(requests); }
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
@@ -849,6 +849,7 @@ function defaultOrderSupplier(productOrName,explicit='') {
 }
 function isSupplierFixed(productOrName) { const rule=supplierRuleFor(productOrName);return !!(rule?.fixed&&(!productOrName?.supplier||normalizeOrderSupplier(productOrName.supplier)===rule.supplier)); }
 function orderCanEnterCart(order) { return !!(!order.matchNeedsReview&&String(order.pack||'').trim()&&(order.lowestPriceCompare||ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier)))&&Number.isInteger(Number(order.quantity))&&Number(order.quantity)>0); }
+function orderNeedsLowestPriceCompare(order) { return !!(order.lowestPriceCompare||(!String(order.code||'').trim()&&!order.fixedSupplier&&!order.supplierManuallySelected)); }
 function applySupplierRulesToOrders(orders=state.orders) {
   const changed=[];for(const order of orders||[]){if(order.supplierManuallySelected)continue;const product=state.master.find(item=>item.id===order.productId)||findProduct(order),rule=product&&supplierRuleFor(product);if(!rule||normalizeOrderSupplier(order.supplier)===rule.supplier)continue;order.supplier=rule.supplier;order.fixedSupplier=!!rule.fixed;order.status=orderCanEnterCart(order)?'확정':'검토 필요';order.updatedAt=new Date().toISOString();changed.push(order.id);}
   if(changed.length)saveOrders(changed);return changed;
@@ -1249,7 +1250,8 @@ async function sendCartOrders(orders,supplier='',{preserveStockOffers=false}={})
   if(!ready.length)return toast(supplier?`${supplier}에 담을 주문이 없습니다.`:'장바구니 대기 주문이 없습니다.');
   if(!await ensureExtensionConnection())return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
   if(!preserveStockOffers){let changed=false;for(const order of ready)if(order.stockOffers){delete order.stockOffers;changed=true;}if(changed)saveOrders(ready.map(order=>order.id));}
-  const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId),supplier=normalizeOrderSupplier(order.supplier);return{id:order.id,code:order.code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,lowestPriceCompare:!!order.lowestPriceCompare,supplier,fixedSupplier:!!order.fixedSupplier,attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority(),manualMapping:state.supplierMatchMappings[supplierMatchKey(supplier,order.code,order.pack)]||null};})};
+  const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId),supplier=normalizeOrderSupplier(order.supplier),lowestPriceCompare=orderNeedsLowestPriceCompare(order);if(lowestPriceCompare&&!order.lowestPriceCompare){order.lowestPriceCompare=true;order.orderType='lowest_price';order.updatedAt=new Date().toISOString();}return{id:order.id,code:order.code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,lowestPriceCompare,supplier,fixedSupplier:!!order.fixedSupplier,manualSupplierSelection:!!order.supplierManuallySelected,attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority(),manualMapping:state.supplierMatchMappings[supplierMatchKey(supplier,order.code,order.pack)]||null};})};
+  saveOrders(ready.map(order=>order.id));
   markCartRequests(ready);
   beginCartProgress(ready);
   updateBottomBar();
@@ -1911,7 +1913,7 @@ function extensionMessage(event) {
     const order=state.orders.find(item=>item.id===data.orderId);if(!order)return;
     const request=pendingCartRequest(order.id);if(!request)return;
     const current=normalizeOrderSupplier(data.supplier||request.supplier||order.supplier);
-    if(!order.lowestPriceCompare&&request.supplier&&current!==request.supplier)return;
+    if(!request.lowestPriceCompare&&request.supplier&&current!==request.supplier)return;
     order.extensionMessage=String(data.message||'');
     renderCartProgress(order,current);
     if(Number.isFinite(data.stockAvailable)&&data.stockAvailable>=0){order.stockOffers={...(order.stockOffers||{}),[current]:Math.floor(data.stockAvailable)};}

@@ -135,7 +135,7 @@
   }
   function quoteEligible(item,order) {
     const expected=normalizeInsuranceCode(order.code),actual=normalizeInsuranceCode(item.code);
-    const codeMatches=expected?actual===expected:orderNameTerms(order).includes(normalize(item.name));
+    const normalizedItemName=normalize(item.name),codeMatches=expected?actual===expected:orderNameTerms(order).some(term=>term===normalizedItemName||(term.length>=4&&(normalizedItemName.includes(term)||term.includes(normalizedItemName))));
     return codeMatches&&Number(item.stock)>0&&orderPackMatches(item.pack||item.name,order);
   }
   function extractUnitPrice(row) {
