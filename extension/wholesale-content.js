@@ -842,6 +842,12 @@
     if(host==='orderpharm.geo-pharm.com')return 'geopharm';
     return '';
   }
+  function loginAssistSiteName() {
+    return ({upharm:'유팜몰',geopharm:'지오팜',tjp:'티제이팜',baikje:'백제약품',chungone:'청원양행'})[loginAssistVendorKey()]||location.hostname;
+  }
+  function logAutoLogin(reason) {
+    console.info('[CloverOrder AutoLogin]',loginAssistSiteName(),String(reason));
+  }
   function fillLoginInput(input,value) {
     const view=input.ownerDocument.defaultView,prototype=view?.HTMLInputElement?.prototype,setter=prototype&&Object.getOwnPropertyDescriptor(prototype,'value')?.set;
     if(setter)setter.call(input,String(value));else input.value=String(value);
@@ -853,12 +859,21 @@
     if(String(input?.value||'').trim())return true;
     try{return input.matches(':-webkit-autofill')||input.matches(':-moz-autofill')||input.matches(':autofill');}catch{return false;}
   }
+  function loginAssistUrl() { return /(?:login|logon|signin|sign-in|memberlogin|auth|otp|verify)/i.test(`${location.pathname} ${location.search}`); }
+  function visibleCaptchaControls() {
+    const selectors='iframe[src*="recaptcha" i],iframe[src*="hcaptcha" i],iframe[title*="captcha" i],input[name*="captcha" i],input[id*="captcha" i],input[class*="captcha" i],input[type="checkbox"][aria-label*="captcha" i],[role="checkbox"][aria-label*="captcha" i]';
+    return [...document.querySelectorAll(selectors)].filter(el=>{
+      const style=el.ownerDocument.defaultView.getComputedStyle(el),rect=el.getBoundingClientRect();
+      return el.offsetParent!==null&&style.display!=='none'&&style.visibility!=='hidden'&&rect.width>0&&rect.height>0;
+    });
+  }
   function loginAssistForm() {
-    const loginUrl=/(?:login|logon|signin|sign-in|memberlogin|auth|otp|verify)/i.test(`${location.pathname} ${location.search}`);
+    const loginUrl=loginAssistUrl();
     const challengeInputs=[...document.querySelectorAll('input[autocomplete*="one-time-code" i],input[name*="otp" i],input[id*="otp" i],input[name*="verification" i],input[id*="verification" i]')].filter(el=>visible(el)&&!el.disabled);
     const pageText=normalize(document.body?.innerText||'');
-    const challengeCopy=/(?:2차인증|추가인증|일회용비밀번호|인증번호|보안문자|자동입력방지|captcha|two.?factor|2fa|authenticator)/i.test(pageText);
-    if((loginUrl&&challengeCopy)||challengeInputs.length)return {form:challengeInputs[0]?.form||challengeInputs[0]?.closest('form')||document.querySelector('form')||document.body,identity:null,password:null};
+    const challengeCopy=/(?:2차인증|추가인증|일회용비밀번호|인증번호|two.?factor|2fa|authenticator)/i.test(pageText);
+    const loginCopy=/(?:로그인|아이디|비밀번호|sign.?in|user.?id|password)/i.test(pageText);
+    if((visibleCaptchaControls().length&&(loginUrl||loginCopy))||challengeInputs.length||(loginUrl&&challengeCopy))return {form:challengeInputs[0]?.form||challengeInputs[0]?.closest('form')||document.querySelector('form')||document.body,identity:null,password:null};
     const passwords=[...document.querySelectorAll('input[type="password"]')].filter(el=>visible(el)&&!el.disabled);
     for(const password of passwords){
       const form=password.form||password.closest('form');
@@ -876,20 +891,17 @@
     return null;
   }
   function loginAssistChallenge(form) {
-    const docs=[document];
-    const selectors='iframe[src*="captcha" i],iframe[title*="captcha" i],[id*="captcha" i],[class*="captcha" i],[name*="captcha" i],input[autocomplete*="one-time-code" i],input[name*="otp" i],input[id*="otp" i],input[name*="verification" i],input[id*="verification" i]';
-    const matched=docs.some(doc=>[...doc.querySelectorAll(selectors)].some(el=>visible(el)));
+    const matched=visibleCaptchaControls().length>0;
     const text=normalize(`${document.body?.innerText||''} ${form?.innerText||''}`);
-    const captcha=/captcha|보안문자|자동입력방지|그림문자/.test(text);
     const secondFactor=/(?:2차인증|추가인증|일회용비밀번호|인증번호|otp|two.?factor|2fa|authenticator)/i.test(text);
-    return matched||captcha||secondFactor;
+    return matched||secondFactor;
   }
   function loginSubmitButton(form) {
     const controls=[...form.querySelectorAll('button,input[type="submit"],input[type="image"],input[type="button"],a[onclick],a[role="button"]')].filter(el=>visible(el)&&!el.disabled);
     const labeled=controls.filter(el=>{
-      const details=[el.innerText,el.textContent,el.value,el.getAttribute('alt'),el.getAttribute('aria-label'),el.title,el.className,...[...el.querySelectorAll('img,[class*="sign" i],[class*="login" i]')].flatMap(child=>[child.alt,child.title,child.getAttribute('aria-label'),child.className])].filter(Boolean).join(' ').replace(/\s+/g,'').toLowerCase();
+      const labels=[el.innerText,el.textContent,el.value,el.getAttribute('alt'),el.getAttribute('aria-label'),el.title,el.className,...[...el.querySelectorAll('img,[class*="sign" i],[class*="login" i]')].flatMap(child=>[child.alt,child.title,child.getAttribute('aria-label'),child.className])].filter(Boolean).map(value=>String(value).replace(/\s+/g,'').toLowerCase());
       const handler=String(el.getAttribute('onclick')||'');
-      return /^(?:로그인|로그인하기|login|loginnow|sign.?in)$/i.test(details)||/(?:btn|button)[-_]?login|fa-sign-in|sign.?in/i.test(details)||/(?:login|sign.?in)/i.test(handler);
+      return labels.some(label=>/^(?:로그인|로그인하기|login|loginnow|sign.?in)$/i.test(label)||/(?:btn|button)[-_]?login|fa-sign-in|sign.?in/i.test(label))||/(?:login|sign.?in)/i.test(handler);
     });
     if(labeled.length===1)return labeled[0];
     if(labeled.length>1)return null;
@@ -902,39 +914,44 @@
   async function runVendorLoginAssist() {
     if(loginAssistState.started)return;
     loginAssistState.started=true;
-    let loginSeen=false;
-    for(const delay of [500,1000,1500]){
-      await sleep(delay);
+    let loginSeen=false,lastReason='login-form-not-found';
+    const checkLogin=async()=>{
       const detected=loginAssistForm();
-      if(!detected)continue;
+      if(!detected)return {status:'not-login'};
       loginSeen=true;
       const {form,identity,password}=detected;
-      if(loginAssistChallenge(form)){
-        try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
-        return;
-      }
-      if(!identity||!password)continue;
+      if(loginAssistChallenge(form))return {status:'blocked',reason:visibleCaptchaControls().length?'captcha-visible':'two-factor-visible'};
+      if(!identity||!password)return {status:'retry',reason:'login-inputs-not-ready'};
       let saved=null;
       try{const data=await chrome.storage.local.get(LOCAL_LOGIN_CREDENTIALS_KEY);saved=data[LOCAL_LOGIN_CREDENTIALS_KEY]?.[loginAssistVendorKey()]||null;}catch{}
       const hasStoredPair=typeof saved?.id==='string'&&!!saved.id.trim()&&typeof saved?.password==='string'&&!!saved.password;
       if(hasStoredPair){fillLoginInput(identity,saved.id);fillLoginInput(password,saved.password);}
-      if(!loginInputHasValue(identity)||!loginInputHasValue(password))continue;
-      if(loginAssistChallenge(form)){
-        try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
-        return;
-      }
+      if(!loginInputHasValue(identity)||!loginInputHasValue(password))return {status:'retry',reason:hasStoredPair?'stored-credentials-not-applied':'credentials-not-autofilled'};
+      if(loginAssistChallenge(form))return {status:'blocked',reason:visibleCaptchaControls().length?'captcha-visible':'two-factor-visible'};
       const button=loginSubmitButton(form);
-      if(button){button.click();return;}
+      if(button){button.click();return {status:'submitted',reason:hasStoredPair?'stored-credentials-submitted':'browser-autofill-submitted'};}
       const hasSubmitControls=!!form.querySelector('button[type="submit"],input[type="submit"],input[type="image"]');
-      if(hasSubmitControls)continue;
+      if(hasSubmitControls)return {status:'retry',reason:'login-submit-control-ambiguous'};
       loginAssistState.clicked=true;
-      if(typeof form.requestSubmit==='function'){form.requestSubmit();return;}
+      if(typeof form.requestSubmit==='function'){form.requestSubmit();return {status:'submitted',reason:hasStoredPair?'stored-credentials-form-submitted':'browser-autofill-form-submitted'};}
       const view=password.ownerDocument.defaultView,KeyboardCtor=view?.KeyboardEvent||KeyboardEvent;
       password.dispatchEvent(new KeyboardCtor('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
       password.dispatchEvent(new KeyboardCtor('keyup',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
-      return;
+      return {status:'submitted',reason:hasStoredPair?'stored-credentials-enter-submitted':'browser-autofill-enter-submitted'};
+    };
+    for(const delay of [0,500,1000,1500]){
+      if(delay)await sleep(delay);
+      const result=await checkLogin();
+      if(result.status==='not-login')continue;
+      loginSeen=true;lastReason=result.reason||lastReason;
+      if(result.status==='submitted'||result.status==='blocked'){
+        logAutoLogin(lastReason);
+        if(result.status==='blocked')try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
+        return;
+      }
     }
-    if(loginSeen)try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
+    if(loginSeen){logAutoLogin(lastReason);try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{};}
+    else if(loginAssistUrl())logAutoLogin('login-form-not-found');
   }
   function showVendorLoginNotice(vendor) {
     if(loginAssistState.noticeShown)return;
