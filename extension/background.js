@@ -464,7 +464,7 @@ async function processJob(jobId) {
     }
     const rank=new Map(suppliers.map((name,index)=>[name,index])),bySupplier=new Map();
     for(const offer of offers){const previous=bySupplier.get(offer.supplier);if(!previous||(offer.price&&(!previous.price||offer.price<previous.price)))bySupplier.set(offer.supplier,offer);}
-    const availableOffers=[...bySupplier.values()],pricedOffers=availableOffers.filter(offer=>offer.price).sort((a,b)=>a.price-b.price||(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0)),unpricedOffers=availableOffers.filter(offer=>!offer.price).sort((a,b)=>(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0)),addCandidates=[...pricedOffers,...unpricedOffers];
+    const supplierRank=supplier=>rank.get(supplier)??Number.MAX_SAFE_INTEGER,availableOffers=[...bySupplier.values()],pricedOffers=availableOffers.filter(offer=>offer.price).sort((a,b)=>a.price-b.price||supplierRank(a.supplier)-supplierRank(b.supplier)),unpricedOffers=availableOffers.filter(offer=>!offer.price).sort((a,b)=>supplierRank(a.supplier)-supplierRank(b.supplier)),addCandidates=[...pricedOffers,...unpricedOffers];
     if(!addCandidates.length){order.supplier=priority[0]||'신덕';order.status='manual_review';const labels={'신덕':'신덕','지오팜':'지오팜','티제이팜':'티제이','백제약품':'백제','청원양행':'청원'};order.message=`최저가 비교 실패 · ${suppliers.map(supplier=>`${labels[supplier]||supplier}:${quoteFailures.get(supplier)||'일치 후보 없음'}`).join(' · ')}`.slice(0,240);await writeState(state);await reportItemToApp(job,order,order.supplier);continue;}
     const attemptDetails=[];let carted=false;
     order.supplier=addCandidates[0].supplier;
