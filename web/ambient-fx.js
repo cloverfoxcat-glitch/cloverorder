@@ -76,6 +76,7 @@
     ratio = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (!particles.length) makeParticles();
   }
@@ -83,24 +84,33 @@
   function drawParticle(p, time) {
     const sway = Math.sin(time * .00045 + p.phase) * p.sway;
     ctx.save();
-    ctx.translate(p.x + sway, p.y);
-    ctx.rotate(p.turn + Math.sin(time * .0006 + p.phase) * .55);
-    ctx.fillStyle = p.color;
-    if (p.kind === '벚꽃') {
-      for (let i = 0; i < 5; i++) {
-        ctx.save(); ctx.rotate(i * TAU / 5); ctx.beginPath(); ctx.ellipse(0, -p.size, p.size * .45, p.size, 0, 0, TAU); ctx.fill(); ctx.restore();
+    try {
+      ctx.translate(p.x + sway, p.y);
+      ctx.rotate(p.turn + Math.sin(time * .0006 + p.phase) * .55);
+      ctx.fillStyle = p.color;
+      if (p.kind === '벚꽃') {
+        for (let i = 0; i < 5; i++) {
+          ctx.save();
+          try { ctx.rotate(i * TAU / 5); ctx.beginPath(); ctx.ellipse(0, -p.size, p.size * .45, p.size, 0, 0, TAU); ctx.fill(); }
+          finally { ctx.restore(); }
+        }
+      } else if (p.kind === '클로버') {
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          try { ctx.rotate(i * Math.PI / 2); ctx.beginPath(); ctx.ellipse(0, -p.size * .6, p.size * .48, p.size * .7, 0, 0, TAU); ctx.fill(); }
+          finally { ctx.restore(); }
+        }
+      } else if (p.kind === '눈꽃') {
+        ctx.lineWidth = .9; ctx.strokeStyle = p.color;
+        for (let i = 0; i < 6; i++) {
+          ctx.save();
+          try { ctx.rotate(i * Math.PI / 3); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -p.size * 1.35); ctx.stroke(); }
+          finally { ctx.restore(); }
+        }
+      } else {
+        ctx.beginPath(); ctx.moveTo(0, -p.size); ctx.quadraticCurveTo(p.size * 1.3, -p.size * .2, 0, p.size); ctx.quadraticCurveTo(-p.size * 1.3, -p.size * .2, 0, -p.size); ctx.fill();
       }
-    } else if (p.kind === '클로버') {
-      for (let i = 0; i < 4; i++) {
-        ctx.save(); ctx.rotate(i * Math.PI / 2); ctx.beginPath(); ctx.ellipse(0, -p.size * .6, p.size * .48, p.size * .7, 0, 0, TAU); ctx.fill(); ctx.restore();
-      }
-    } else if (p.kind === '눈꽃') {
-      ctx.lineWidth = .9; ctx.strokeStyle = p.color;
-      for (let i = 0; i < 6; i++) { ctx.save(); ctx.rotate(i * Math.PI / 3); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -p.size * 1.35); ctx.stroke(); ctx.restore(); }
-    } else {
-      ctx.beginPath(); ctx.moveTo(0, -p.size); ctx.quadraticCurveTo(p.size * 1.3, -p.size * .2, 0, p.size); ctx.quadraticCurveTo(-p.size * 1.3, -p.size * .2, 0, -p.size); ctx.fill();
-    }
-    ctx.restore();
+    } finally { ctx.restore(); }
   }
 
   function addActor(now, visible = false, allowAudio = false) {
@@ -119,7 +129,7 @@
       soundEnabled: info.speciesKind === 'cat' || info.speciesKind === 'cow' || allowAudio || Math.random() < .2, videoTimer: 0, playRetryTimer: 0, playRetries: 0,
       playPending: false, forceMutedFallback: false, videoCleanup: false,
       eventAt: now, roarAudio: null, roarFailed: false,
-      startOffset: info.speciesKind === 'cat' ? rand(0, 9.8) : 0, startOffsetApplied: info.speciesKind !== 'cat'
+      startOffset: info.speciesKind === 'cat' ? rand(0, 9.8) : 0, startOffsetApplied: info.speciesKind !== 'cat', firstFrameRequested: false
     };
     actor.baseY = actor.y;
     startActorVideo(actor);
@@ -249,13 +259,39 @@
     video.volume = .0625;
     video.playsInline = true;
     video.preload = 'none';
+    video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;visibility:hidden;pointer-events:none;';
     video.setAttribute('aria-hidden', 'true');
     const markVideoReady = () => {
       if (actor !== target || target.video !== video || target.videoCleanup || isMuted || document.hidden) { stopActorVideo(target); return; }
-      if (video.seeking || !target.startOffsetApplied) return;
-      if (target.videoTimer) clearTimeout(target.videoTimer);
-      target.videoTimer = 0;
-      target.videoReady = true;
+      if (video.seeking || !target.startOffsetApplied || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return;
+      if (!target.firstFrameRequested) {
+        target.firstFrameRequested = true;
+        const revealAfterFrame = () => {
+          if (actor !== target || target.video !== video || target.videoCleanup || isMuted || document.hidden) { stopActorVideo(target); return; }
+          if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0 || video.seeking) {
+            target.firstFrameRequested = false;
+            return;
+          }
+          if (target.videoTimer) clearTimeout(target.videoTimer);
+          target.videoTimer = 0;
+          target.videoReady = true;
+        };
+        let frameCallbackScheduled = false;
+        if (typeof video.requestVideoFrameCallback === 'function') {
+          try {
+            video.requestVideoFrameCallback(() => {
+              try { video.requestVideoFrameCallback(revealAfterFrame); }
+              catch (_) { requestAnimationFrame(revealAfterFrame); }
+            });
+            frameCallbackScheduled = true;
+          } catch (_) {}
+        }
+        if (!frameCallbackScheduled) {
+          const onPlaying = () => requestAnimationFrame(revealAfterFrame);
+          video.addEventListener('playing', onPlaying, { once: true });
+          if (!video.paused) onPlaying();
+        }
+      }
       if (video.paused) requestVideoPlayback(target, video);
     };
     video.addEventListener('loadedmetadata', () => {
@@ -277,6 +313,7 @@
     target.videoTimer = window.setTimeout(() => { if (target.video === video && !target.videoReady) failActor(target); }, 15000);
     video.src = target.info.src;
     video.load();
+    document.body.appendChild(video);
     startLionRoar(target);
     requestVideoPlayback(target, video);
   }
@@ -293,15 +330,17 @@
   function failActor(target) { finishActor(target, true); }
 
   function drawActor() {
-    if (!actor?.videoReady || !actor.video || actor.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    if (!actor?.videoReady || !actor.video || actor.video.readyState < 2 || actor.video.videoWidth <= 0 || actor.video.videoHeight <= 0) return;
     const imageWidth = actor.info.mode === 'flight' ? 64 : actor.info.speciesKind === 'giraffe' ? 142 : actor.info.speciesKind === 'elephant' ? 132 : 112;
     const imageHeight = imageWidth * actor.video.videoHeight / actor.video.videoWidth;
     const gait = actor.info.mode === 'flight' ? Math.sin(logicalNow * .001 + actor.phase) * 12 : Math.sin(logicalNow * .008 + actor.phase) * 1.2;
+    if (!Number.isFinite(imageHeight) || imageHeight <= 0) return;
     ctx.save();
-    ctx.translate(actor.x, actor.y + gait * actor.scale);
-    ctx.scale(actor.direction * actor.scale, actor.scale);
-    ctx.drawImage(actor.video, -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
-    ctx.restore();
+    try {
+      ctx.translate(actor.x, actor.y + gait * actor.scale);
+      ctx.scale(actor.direction * actor.scale, actor.scale);
+      ctx.drawImage(actor.video, -imageWidth / 2, -imageHeight, imageWidth, imageHeight);
+    } finally { ctx.restore(); }
   }
 
   function drawLionOrderLine(target) {
@@ -313,18 +352,19 @@
     const imageHeight = imageWidth * target.video.videoHeight / target.video.videoWidth;
     const progress = Math.min(1, (mediaTime - 5) / .16, (6.8 - mediaTime) / .3);
     ctx.save();
-    ctx.globalAlpha = Math.max(0, progress);
-    ctx.translate(target.x, target.y - (imageHeight + 16) * target.scale);
-    ctx.font = '800 16px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(255,255,250,.94)';
-    ctx.fillStyle = '#765043';
-    ctx.strokeText('주문~', 0, 0);
-    ctx.fillText('주문~', 0, 0);
-    ctx.restore();
+    try {
+      ctx.globalAlpha = Math.max(0, progress);
+      ctx.translate(target.x, target.y - (imageHeight + 16) * target.scale);
+      ctx.font = '800 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(255,255,250,.94)';
+      ctx.fillStyle = '#765043';
+      ctx.strokeText('주문~', 0, 0);
+      ctx.fillText('주문~', 0, 0);
+    } finally { ctx.restore(); }
   }
 
   function hideForInput(event) {
@@ -423,21 +463,29 @@
   }
 
   function draw(now, dt) {
-    ctx.clearRect(0, 0, width, height);
-    for (const particle of particles) {
-      particle.y += particle.speed * dt;
-      particle.x = particle.baseX + Math.sin(now * .00032 + particle.phase) * particle.sway;
-      if (actor && Math.hypot(particle.x - actor.x, particle.y - actor.y) < 75) particle.baseX += Math.sign(particle.x - actor.x || 1) * .24 * dt;
-      if (particle.y > height + 12) { particle.y = rand(-30, -8); particle.baseX = rand(-20, width + 20); }
-      drawParticle(particle, now);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.save();
+    try {
+      for (const particle of particles) {
+        particle.y += particle.speed * dt;
+        particle.x = particle.baseX + Math.sin(now * .00032 + particle.phase) * particle.sway;
+        if (actor && Math.hypot(particle.x - actor.x, particle.y - actor.y) < 75) particle.baseX += Math.sign(particle.x - actor.x || 1) * .24 * dt;
+        if (particle.y > height + 12) { particle.y = rand(-30, -8); particle.baseX = rand(-20, width + 20); }
+        drawParticle(particle, now);
+      }
+      if (actor) {
+        actor.x += actor.direction * actor.speed * dt;
+        if (actor.info.mode === 'flight') actor.y = actor.baseY + Math.sin(now * .001 + actor.phase) * height * .035;
+        drawActor();
+        drawLionOrderLine(actor);
+        if (actor.x < -90 || actor.x > width + 90) finishActor(actor);
+      } else if (now >= nextAnimalAt) addActor(now);
+    } finally {
+      ctx.restore();
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
-    if (actor) {
-      actor.x += actor.direction * actor.speed * dt;
-      if (actor.info.mode === 'flight') actor.y = actor.baseY + Math.sin(now * .001 + actor.phase) * height * .035;
-      drawActor();
-      drawLionOrderLine(actor);
-      if (actor.x < -90 || actor.x > width + 90) finishActor(actor);
-    } else if (now >= nextAnimalAt) addActor(now);
   }
 
   function tick(time, generation) {
