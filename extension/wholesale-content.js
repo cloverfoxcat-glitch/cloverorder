@@ -846,7 +846,8 @@
     console.info('[CloverOrder AutoLogin]',location.hostname,String(status),String(detail));
   }
   function loginAttemptKey(kind='submit') {
-    return `cloverorder.autologin.${kind}.${loginAssistVendorKey()}.${location.pathname}`;
+    const vendor=loginAssistVendorKey(),scope=vendor==='baikje'?'baikje-v2':vendor;
+    return `cloverorder.autologin.${kind}.${scope}.${location.pathname}`;
   }
   function hasLoginAttempt(kind='submit') {
     try{return sessionStorage.getItem(loginAttemptKey(kind))==='1';}catch{return false;}
@@ -898,6 +899,35 @@
       return {form,identity,password};
     }
     return null;
+  }
+  function baekjeSpaLoginRoute() {
+    return loginAssistVendorKey()==='baikje'&&/^\/dist\/(?:comord|login)\/?$/i.test(location.pathname);
+  }
+  function baekjeVisibleLogout() {
+    return [...document.querySelectorAll('button,a,input[type="button"],input[type="submit"],[onclick]')]
+      .some(el=>visible(el)&&/로그아웃|log\s*out/i.test(`${el.innerText||el.textContent||''} ${el.value||''} ${el.getAttribute('aria-label')||''} ${el.title||''}`));
+  }
+  function waitForBaekjeLoginForm(timeoutMs=15000) {
+    return new Promise(resolve=>{
+      let finished=false,observer=null;
+      const interval=setInterval(check,250);
+      const timeout=setTimeout(()=>finish({timeout:true}),timeoutMs);
+      function finish(result){
+        if(finished)return;
+        finished=true;clearInterval(interval);clearTimeout(timeout);observer?.disconnect();resolve(result);
+      }
+      function check(){
+        const form=loginAssistForm();
+        if(form){finish({form});return;}
+        if(baekjeVisibleLogout()){finish({alreadyLoggedIn:true});}
+      }
+      const Observer=document.defaultView?.MutationObserver;
+      if(Observer&&document.documentElement){
+        observer=new Observer(check);
+        observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true});
+      }
+      check();
+    });
   }
   function loginAssistChallenge(form) {
     const matched=visibleCaptchaControls().length>0;
@@ -954,9 +984,11 @@
     return {screen:true,button:matches.length===1?matches[0]:null};
   }
   async function runVendorLoginAssist() {
-    if(loginAssistState.started){logAutoLogin('skipped','page-already-processed');return;}
+    if(loginAssistState.started){logAutoLogin('skipped',loginAssistState.submitted||hasLoginAttempt()?'page-already-processed':'login-assist-already-running');return;}
+    if(loginAssistState.submitted||hasLoginAttempt()){logAutoLogin('skipped','page-already-processed');return;}
     loginAssistState.started=true;
-    let loginSeen=false,entrySeen=false,lastReason='login-form-not-found';
+    try{
+    let loginSeen=false,entrySeen=false,baekjeWaited=false,lastReason='login-form-not-found';
     const checkLogin=async()=>{
       const tjpEntry=tjpRootEntry();
       if(tjpEntry.screen){
@@ -966,7 +998,15 @@
         if(hasLoginAttempt('tjp-entry'))return {status:'skipped',detail:'tjp-entry-already-attempted'};
         return {status:'retry',detail:'tjp-entry-button-not-found'};
       }
-      const detected=loginAssistForm();
+      let detected=loginAssistForm();
+      if(!detected&&baekjeSpaLoginRoute()){
+        if(baekjeWaited)return {status:'retry',detail:'login-form-not-found'};
+        baekjeWaited=true;
+        const delayed=await waitForBaekjeLoginForm(15000);
+        if(delayed.form)detected=delayed.form;
+        else if(delayed.alreadyLoggedIn)return {status:'already-logged-in',detail:'baekje-authenticated-view'};
+        else return {status:'retry',detail:'login-form-not-found'};
+      }
       if(!detected)return {status:'retry',detail:loginAssistUrl()?'login-form-not-ready':loginAssistVendorKey()==='tjp'&&loginAssistState.tjpEntryClicked&&location.pathname==='/'?'tjp-login-transition-pending':'no-password-field'};
       loginSeen=true;
       const {form,identity,password}=detected;
@@ -1013,8 +1053,11 @@
         try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
         return;
       }
+      if(result.status==='retry'&&result.detail==='login-form-not-found'){
+        logAutoLogin('skipped','login-form-not-found');return;
+      }
       if(result.status==='retry'){
-        if(!['login-form-not-ready','tjp-login-transition-pending','tjp-card-transition-pending','tjp-entry-button-not-found','no-password-field'].includes(result.detail))loginSeen=true;
+        if(!['login-form-not-ready','login-form-not-found','tjp-login-transition-pending','tjp-card-transition-pending','tjp-entry-button-not-found','no-password-field'].includes(result.detail))loginSeen=true;
         logAutoLogin('retry',`check-${attempt+1}; ${result.detail}`);
       }
     }
@@ -1023,10 +1066,12 @@
       logAutoLogin(status,lastReason);
       try{chrome.runtime.sendMessage({type:'VENDOR_LOGIN_ASSIST_REQUIRED'}).catch(()=>{});}catch{}
     }else if(entrySeen)logAutoLogin('skipped',lastReason);
+    else if(lastReason==='login-form-not-found')logAutoLogin('skipped','login-form-not-found');
     else if(loginAssistUrl()){
       const hasPassword=[...document.querySelectorAll('input[type="password"]')].some(el=>visible(el));
       logAutoLogin(hasPassword?'skipped':'already-logged-in',hasPassword?'login-form-not-found':'password-field-absent');
     }else logAutoLogin('already-logged-in','no-password-field');
+    }finally{loginAssistState.started=false;}
   }
   function showVendorLoginNotice(vendor) {
     if(loginAssistState.noticeShown)return;
