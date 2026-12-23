@@ -1915,7 +1915,7 @@ function extensionMessage(event) {
     const current=normalizeOrderSupplier(data.supplier||request.supplier||order.supplier);
     if(!request.lowestPriceCompare&&request.supplier&&current!==request.supplier)return;
     order.extensionMessage=String(data.message||'');
-    renderCartProgress(order,current);
+    renderCartProgress(order,current,order.extensionMessage);
     if(Number.isFinite(data.stockAvailable)&&data.stockAvailable>=0){order.stockOffers={...(order.stockOffers||{}),[current]:Math.floor(data.stockAvailable)};}
     if(data.status==='carted'){appendCartHistory(order,current,cartHistoryStatus(order.extensionMessage,'carted',false,!!order.historySplitBatch),order.extensionMessage||'장바구니 담기 완료',order.quantity);clearCartRequest(order.id);if(data.priceComparison)order.priceComparison=data.priceComparison;order.supplier=current;order.status='장바구니 담기 완료';order.cartedAt=todayLocal();order.cartedSupplier=current;order.pendingDuplicateMerge=false;delete order.retryQuantity;delete order.stockOffers;order.attemptedSuppliers=normalizeAttemptedSuppliers([...(order.attemptedSuppliers||[]),current]);saveOrders([order.id]);refreshOrders();renderCartProgress();toast(`${order.name} · ${current} 장바구니 담기 완료`);return;}
     if(['failed','manual_review','login_required'].includes(data.status)){

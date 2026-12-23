@@ -82,6 +82,17 @@ function supplierFallbackReason(detail) {
     || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(String(detail||''))
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''));
 }
+function compactQuoteFailure(detail) {
+  const text=String(detail||'').replace(/\s+/g,' ').trim();
+  const pack=text.match(/규격 불일치:\s*화면\s*(.*?)\s*\/\s*요청\s*(.*?)(?: ·|$)/i);
+  if(pack)return `규격불일치(${pack[1]}≠${pack[2]})`.slice(0,30);
+  if(/품절|재고\s*(?:0|없|부족)/i.test(text))return '품절/재고부족';
+  if(/검색.*(?:0\s*건|결과가 없|찾지 못)/i.test(text))return '검색0건';
+  if(/재고.*(?:확인하지 못|확인 불가)/i.test(text))return '재고미확인';
+  if(/규격.*(?:일치하지|찾지 못|맞지)/i.test(text))return '규격불일치';
+  if(/상품명|약품명|상품과 규격|일치 행 없음/i.test(text))return '상품명/규격 불일치';
+  return (text||'검색 후보 없음').slice(0,30);
+}
 async function setMainWorldDialogInterception(tabId,active) {
   await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[active],func:(enabled)=>{
     const key='__cloverOrderDialogInterceptionV1';let bridge=window[key];
@@ -429,11 +440,12 @@ async function processGroup(jobId, groupId) {
   try { result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, quoteOnly:!!group.quoteOnly, selectors: vendor.selectors || {} }); }
     finally { await setMainWorldDialogInterception(tab.id,false).catch(()=>{}); }
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
-    if(group.quoteOnly)return result.quotes||[];
+    if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[]};
   } catch (error) {
     const message = error.message || '도매몰 탭 처리 실패';
     if (/유팜몰 로그인 필요|\[[^\]]+\] 로그인이 필요합니다\.|(?:백제약품|청원양행|지오팜|티제이팜) 로그인 필요/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
     else await setGroupFailure(jobId, groupId, message);
+    if(group.quoteOnly)return {quotes:[],diagnostics:[{supplier:group.supplier,status:/로그인/.test(message)?'login_required':'failed',message}]};
   }
 }
 async function processJob(jobId) {
@@ -443,20 +455,22 @@ async function processJob(jobId) {
   for (const order of job.compareOrders||[]) {
     const priority=order.supplierPriority.length?order.supplierPriority:['신덕','지오팜','티제이팜','백제약품','청원양행'];
     const suppliers=['신덕','티제이팜','백제약품','청원양행','지오팜'].sort((a,b)=>priority.indexOf(a)-priority.indexOf(b));
-    const offers=[];
-    for(const supplier of suppliers){
+    const offers=[],quoteFailures=new Map();
+    for(const [supplierIndex,supplier] of suppliers.entries()){
+      order.status='searching';order.message=`${supplier} 가격·재고 확인 중 (${supplierIndex+1}/${suppliers.length})`;await reportItemToApp(job,order,supplier);
       const group={id:crypto.randomUUID(),supplier,vendorKey:supplier,orders:[order],status:'waiting',message:'가격·재고 조회 중',quoteOnly:true};
       job.groups.push(group);await writeState(state);
-      const result=await processGroup(job.id,group.id);offers.push(...(result||[]).filter(quote=>quote&&quote.supplier).map(quote=>({...quote,supplier,price:Number(quote.price)>0?Number(quote.price):null})))
+      const result=await processGroup(job.id,group.id);offers.push(...(result?.quotes||[]).filter(quote=>quote&&quote.supplier).map(quote=>({...quote,supplier,price:Number(quote.price)>0?Number(quote.price):null})));const failure=(result?.diagnostics||[]).find(item=>item.status!=='searching');if(failure)quoteFailures.set(supplier,compactQuoteFailure(failure.message));
     }
     const rank=new Map(suppliers.map((name,index)=>[name,index])),bySupplier=new Map();
     for(const offer of offers){const previous=bySupplier.get(offer.supplier);if(!previous||(offer.price&&(!previous.price||offer.price<previous.price)))bySupplier.set(offer.supplier,offer);}
     const availableOffers=[...bySupplier.values()],pricedOffers=availableOffers.filter(offer=>offer.price).sort((a,b)=>a.price-b.price||(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0)),unpricedOffers=availableOffers.filter(offer=>!offer.price).sort((a,b)=>(rank.get(a.supplier)||0)-(rank.get(b.supplier)||0)),addCandidates=[...pricedOffers,...unpricedOffers];
-    if(!addCandidates.length){order.supplier=priority[0]||'신덕';order.status='manual_review';order.message='5개 도매처에서 약품명·규격·재고가 함께 맞는 상품을 찾지 못했습니다.';await writeState(state);await reportItemToApp(job,order,order.supplier);continue;}
+    if(!addCandidates.length){order.supplier=priority[0]||'신덕';order.status='manual_review';const labels={'신덕':'신덕','지오팜':'지오팜','티제이팜':'티제이','백제약품':'백제','청원양행':'청원'};order.message=`최저가 비교 실패 · ${suppliers.map(supplier=>`${labels[supplier]||supplier}:${quoteFailures.get(supplier)||'일치 후보 없음'}`).join(' · ')}`.slice(0,240);await writeState(state);await reportItemToApp(job,order,order.supplier);continue;}
     const attemptDetails=[];let carted=false;
     order.supplier=addCandidates[0].supplier;
     if(pricedOffers.length)order.priceComparison={winner:pricedOffers[0].supplier,price:pricedOffers[0].price,offers:pricedOffers.map(quote=>({supplier:quote.supplier,price:quote.price})),summary:pricedOffers.slice(1).map(quote=>`${quote.supplier} ${Number(quote.price).toLocaleString('ko-KR')}원`).join(' · ')};else delete order.priceComparison;
-    for(const quote of addCandidates){
+    for(const [candidateIndex,quote] of addCandidates.entries()){
+      order.status='searching';order.message=`${quote.supplier} 최저가 후보 장바구니 담기 시도 중 (${candidateIndex+1}/${addCandidates.length})`;await reportItemToApp(job,order,quote.supplier);
       const attemptOrder={...order,supplier:quote.supplier,status:'waiting',message:'',retryable:false};
       const group={id:crypto.randomUUID(),supplier:quote.supplier,vendorKey:quote.supplier,orders:[attemptOrder],status:'waiting',message:`최저가 순위 ${attemptDetails.length+1}위 장바구니 담는 중`,comparisonAttempt:true};
       job.groups.push(group);await writeState(state);await processGroup(job.id,group.id);

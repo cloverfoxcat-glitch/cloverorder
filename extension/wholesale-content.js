@@ -85,12 +85,28 @@
     }
     return [...new Set(terms.flatMap(medicineNameVariants).map(term=>String(term||'').trim()).filter(term=>Array.from(term).length>=2))];
   }
-  async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[]}={}) {
+  function upharmSearchTerms(order) {
+    const names=[order?.name,...(order?.aliases||[])].flatMap(medicineNameVariants).map(value=>String(value||'').trim()).filter(Boolean);
+    const code=String(order?.code||'').trim(),codeDigits=code.normalize('NFKC').replace(/\D/g,''),codeTerms=/^\d{9}$/.test(codeDigits)?[code]:[];
+    const coreNames=names.map(value=>String(value).normalize('NFKC')
+      .replace(/\d+(?:\.\d+)?\s*(?:mcg|μg|㎍|mg|g|kg|ml|㎖|l|iu|%)(?![a-z가-힣])/gi,' ')
+      .replace(/\d+(?:\.\d+)?\s*(?:정제병|정병|정제|정|캡슐제병|캡슐병|캡슐제|캡슐|시럽|액제|액|산제|산|포|매|t|tabs?|tablets?|c|caps?|capsules?)(?![a-z가-힣])/gi,' ')
+      .replace(/(?:정제병|정병|정제|정|캡슐제병|캡슐병|캡슐제|캡슐|시럽|액제|액|산제|산|주사제|주사|연고|크림|패치)$/i,' ')
+      .replace(/[()[\]／/]+/g,' ').replace(/\s+/g,' ').trim())
+      .filter(value=>Array.from(value).length>=2);
+    return [...new Set([...codeTerms,...names,...coreNames])];
+  }
+  async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
     const codeTerms=codeFirst&&String(order.code||'').trim()?[String(order.code).trim()]:[];
-    const terms=[...codeTerms,...drugNameSearchTerms(order)].filter((term,index,all)=>all.indexOf(term)===index&&(codeTerms.includes(term)||valid(term)));
+    const terms=[...(customTerms||[...codeTerms,...drugNameSearchTerms(order)])].filter((term,index,all)=>all.indexOf(term)===index&&valid(term));
     let result=null,matched=null;
     for(const term of terms){
-      result=await search(term);const rows=rowsOf(result)||[];
+      let retries=0;
+      while(true){
+        try{result=await search(term);break;}
+        catch(error){if(!retrySearchError?.(error)||retries>=maxSearchRetries)throw error;retries++;activeDialogCapture=null;await sleep(searchRetryDelayMs);await onSearchRetry?.(retries,error);}
+      }
+      const rows=rowsOf(result)||[];
       if(!rows.length)continue;
       matched=matchRows(rows,order);
       if(matched?.item)return {result,matched,term};
@@ -162,7 +178,6 @@
     return candidates.slice(0,12);
   }
   async function report(message, order, status, text, candidates=[],stockAvailable) {
-    if(message.quoteOnly)return;
     if(status==='searching'){
       let resolve;const signal=new Promise(done=>{resolve=done;});
       activeDialogCapture={orderId:order.id,messages:[],signal,resolve};
@@ -174,6 +189,7 @@
       }
       activeDialogCapture=null;
     }
+    if(message.quoteOnly){if(status!=='searching'){message.quoteDiagnostics=Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[];message.quoteDiagnostics.push({supplier:String(message.supplier||''),status:String(status||''),message:String(text||'').slice(0,280)});}return;}
     const detail=String(text||'');const retryable=status==='failed'&&supplierFallbackReason(detail);
     const payload={type:'ITEM_STATUS',jobId:message.jobId,groupId:message.groupId,itemId:order.id,status,message:text,retryable,candidates};
     if(stockAvailable!==undefined&&Number.isFinite(Number(stockAvailable)))payload.stockAvailable=Number(stockAvailable);
@@ -225,6 +241,16 @@
   }
   function tjpRows() { return [...(query('#table_id_1 tbody')?.querySelectorAll('tr')||[])]; }
   function tjpTableSignature() { return tjpRows().map(row=>(row.innerText||row.textContent||'').trim()).join('\n'); }
+  async function waitForTjpOverlayClear(timeoutMs=15000) {
+    const deadline=Date.now()+timeoutMs;let clearSince=0;
+    while(Date.now()<deadline){
+      if(visible(query('#overlay_1')))clearSince=0;
+      else if(!clearSince)clearSince=Date.now();
+      else if(Date.now()-clearSince>=500)return;
+      await sleep(100);
+    }
+    throw new Error('#overlay_1 조회중 오버레이가 15초 안에 사라지지 않았습니다.');
+  }
   async function waitForTjpSearch(previousSignature,timeoutMs=15000) {
     const started=Date.now(),deadline=started+timeoutMs;let sawOverlay=false,changed=false,lastSignature=null,stablePasses=0;
     while(Date.now()<deadline){
@@ -241,8 +267,10 @@
   async function searchTjpProducts(queryText) {
     const nameField=query('#search_name_1'),searchField=query('#search_name_2'),searchButton=query('#search_div_1 button');
     if(!nameField||!searchField||!searchButton||!visible(searchField)||!visible(searchButton)||searchButton.disabled)throw new Error('티제이팜 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
+    await waitForTjpOverlayClear();
     setField(nameField,'');setField(searchField,queryText);
     const previousSignature=tjpTableSignature();searchButton.click();await waitForTjpSearch(previousSignature);
+    await waitForTjpOverlayClear();
     const rows=tjpRows();
     const empty=rows.some(row=>row.querySelector('.dataTables_empty'));
     return {rows:empty?[]:rows.filter(row=>row.querySelectorAll(':scope > td').length>=8),empty};
@@ -329,7 +357,7 @@
     for(const order of orders){
       try{
         await report(message,order,'searching','티제이팜 상품 검색 중');
-        const searched=await searchOrderRows(order,searchTjpProducts,matchTjpProduct,{codeFirst:true,valid:validTjpNameQuery});
+        const searched=await searchOrderRows(order,searchTjpProducts,matchTjpProduct,{codeFirst:true,valid:validTjpNameQuery,retrySearchError:error=>/조회중입니다/.test(String(error?.message||'')),maxSearchRetries:2,searchRetryDelayMs:1500,onSearchRetry:retry=>report(message,order,'searching',`티제이팜 '조회중입니다.' 알림 후 재시도 ${retry}/2`)});
         const results=searched.result,matched=searched.matched;
         if(!results||results.empty||results.rows.length===0){await report(message,order,'failed','티제이팜 재검색 후에도 검색 결과가 0건입니다. 보험코드와 약품명을 확인하세요.');continue;}
         if(!matched.item){await report(message,order,'manual_review',matched.error||'상품과 규격을 확실히 매칭하지 못했습니다.',reviewCandidates('tjp-darami',results.rows));continue;}
@@ -383,7 +411,7 @@
   function orderPackMatches(actual,order) {
     const normalizedActual=normalize(actual);
     return requestedPacks(order).some(pack=>{
-      if(!isPackagingSpecification(pack))return false;
+      if(!isPackagingSpecification(pack)&&!/^\s*\d+(?:\.\d+)?\s*$/.test(String(pack||'')))return false;
       const normalizedPack=normalize(pack);
       const extracted=extractPackSpecifications(actual);
       return (isPackagingSpecification(actual)&&normalizedPack===normalizedActual)||packEquivalent(actual,pack)||extracted.some(spec=>packEquivalent(spec,pack));
@@ -827,9 +855,12 @@
     const loginCopy=/(?:로그인이필요|로그인후|로그인해주|로그인해주세요|로그인하여|세션이만료|세션만료|다시로그인|아이디와비밀번호|아이디를입력|비밀번호를입력)/.test(pageText);
     const credentialForm=password&&/(?:로그인|아이디|비밀번호|password|user.?id|sign.?in)/i.test(rawText);
     const supplierSpecific=adapter==='upharm-wos'?upharmLoginRequired():adapter==='baikje'?baekjeLoginRequired():false;
+    // Baekje's authenticated Vue route can retain login-related copy in the page shell.
+    // /dist/comOrd is the protected order screen; treat it as signed in unless a visible password field remains.
+    const baekjeAuthenticatedOrderRoute=adapter==='baikje'&&/^\/dist\/comord(?:\/|$)/i.test(location.pathname)&&!password;
     const hasControls=documents.some(doc=>!!doc.body?.querySelector('iframe,input,button,a,table,form,[role="main"],[role="grid"]'));
     const empty=!document.body||(!rawText.trim()&&!hasControls);
-    return {loginRequired:loginUrl||loginCopy||credentialForm||supplierSpecific,empty,ready:document.readyState==='complete',url:location.href};
+    return {loginRequired:!baekjeAuthenticatedOrderRoute&&(loginUrl||loginCopy||credentialForm||supplierSpecific),empty,ready:document.readyState==='complete',url:location.href};
   }
   const loginAssistState={started:false,submitted:false,noticeShown:false,tjpEntryClicked:false};
   const LOCAL_LOGIN_CREDENTIALS_KEY='cloverorder.extension.localCredentials.v1';
@@ -1285,7 +1316,8 @@
         || unitPackCodeMatch(item,order,codeRows.length);
     };
     const codePackMatches=codeRows.filter(matchesRequestedPack);
-    const packMatches=savedRows.length?savedRows:codePackMatches.length?codePackMatches:nameCandidates.filter(matchesRequestedPack);
+    const codePreferred=codePackMatches.length?codePackMatches:(codeRows.length===1?codeRows:[]);
+    const packMatches=savedRows.length?savedRows:codePreferred.length?codePreferred:nameCandidates.filter(matchesRequestedPack);
     const matched=packMatches;
     const inStock = matched.filter(row => {
       const stock=stockOf(row);return stock!==null&&stock>0;
@@ -1371,7 +1403,7 @@
         }
         await report(message, order, 'searching', '유팜몰 상품 검색 중');
         let info=null,searchTerm='';
-        for(const term of [...(/^\d{6,}$/.test(normalizeInsuranceCode(order.code))?[String(order.code).trim()]:[]),...drugNameSearchTerms(order)]){
+        for(const term of upharmSearchTerms(order)){
           searchTerm=term;
           const sameQuery=normalize(textOf(area.input))===normalize(term)&&previousQuery===normalize(term);
           const before=tableSignature(findUpharmTable(order));setField(area.input,'');setField(area.input,term);area.button.click();
@@ -1454,7 +1486,7 @@
     }
     if (message?.type !== 'RUN_VENDOR_QUEUE') return;
     const runner = message.adapter === 'upharm-wos' ? runUpharmQueue : message.adapter === 'tjp-darami' ? runTjpQueue : message.adapter === 'baikje' ? runBaekjeQueue : message.adapter === 'chungone' ? runChungoneQueue : message.adapter === 'geopharm' ? runGeopharmQueue : runQueue;
-    runner(message).then(quotes=>sendResponse({ ok: true, quotes:Array.isArray(quotes)?quotes:[] })).catch(error=>{console.error('거래처 주문 처리 실패',error);sendResponse({ok:false,error:error.message||'거래처 주문 처리 실패',quotes:[]});});
+    runner(message).then(quotes=>sendResponse({ ok: true, quotes:Array.isArray(quotes)?quotes:[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[] })).catch(error=>{console.error('거래처 주문 처리 실패',error);sendResponse({ok:false,error:error.message||'거래처 주문 처리 실패',quotes:[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[]});});
     return true;
   });
 })();
