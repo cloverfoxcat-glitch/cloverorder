@@ -867,6 +867,14 @@
     try{return input.matches(':-webkit-autofill')||input.matches(':-moz-autofill')||input.matches(':autofill');}catch{return false;}
   }
   function loginAssistUrl() { return /(?:login|logon|signin|sign-in|memberlogin|auth|otp|verify)/i.test(`${location.pathname} ${location.search}`); }
+  function baekjeLoginButton(root=document) {
+    const matches=[...root.querySelectorAll('button')].filter(el=>visible(el)&&!el.disabled&&normalize(textOf(el))===normalize('로그인'));
+    return matches.length===1?matches[0]:null;
+  }
+  function commonLoginContainer(first,second) {
+    for(let ancestor=first?.parentElement;ancestor;ancestor=ancestor.parentElement){if(ancestor.contains(second))return ancestor;}
+    return document;
+  }
   function visiblyPresented(el) {
     if(!el)return false;
     const style=el.ownerDocument.defaultView.getComputedStyle(el),rect=el.getBoundingClientRect();
@@ -887,7 +895,16 @@
     const passwords=[...document.querySelectorAll('input[type="password"]')].filter(el=>visible(el)&&!el.disabled);
     for(const password of passwords){
       const form=password.form||password.closest('form');
-      if(!form)continue;
+      if(!form){
+        if(loginAssistVendorKey()==='baikje'&&loginAssistUrl()){
+          const button=baekjeLoginButton();
+          if(!button)continue;
+          const container=commonLoginContainer(password,button);
+          const identity=[...container.querySelectorAll('input[type="text"][placeholder*="아이디"]')].find(el=>visible(el)&&!el.disabled);
+          if(identity)return {form:container,identity,password,loginButton:button};
+        }
+        continue;
+      }
       const pageText=normalize(`${document.body?.innerText||''} ${form.innerText||''}`);
       const urlLooksLikeLogin=/(?:login|logon|signin|sign-in|memberlogin|auth)/i.test(`${location.pathname} ${location.search}`);
       if(!urlLooksLikeLogin&&!/(?:로그인|아이디|비밀번호|sign.?in|user.?id|password)/i.test(pageText))continue;
@@ -1019,7 +1036,7 @@
       if(!loginInputHasValue(identity)||!loginInputHasValue(password))return {status:'retry',detail:storageReadFailed?'local-storage-unavailable':hasStoredPair?'stored-credentials-not-applied':'no-creds'};
       if(loginAssistChallenge(form))return {status:'skipped',detail:visibleCaptchaControls().length?'visible-captcha':'visible-two-factor'};
       if(loginAssistState.submitted||hasLoginAttempt())return {status:'skipped',detail:'submit-already-attempted'};
-      const button=loginAssistVendorKey()==='geopharm'?geopharmLoginSubmitButton(form):loginSubmitButton(form);
+      const button=detected.loginButton||(loginAssistVendorKey()==='geopharm'?geopharmLoginSubmitButton(form):loginAssistVendorKey()==='baikje'?(baekjeLoginButton(form)||loginSubmitButton(form)):loginSubmitButton(form));
       if(button){loginAssistState.submitted=true;markLoginAttempt();button.click();return {status:'login-clicked',detail:hasStoredPair?'stored-credentials':'browser-autofill'};}
       if([...form.querySelectorAll('button,input[type="submit"],input[type="image"]')].some(isFinalOrderControl))return {status:'skipped',detail:'final-order-control-protected'};
       loginAssistState.submitted=true;
