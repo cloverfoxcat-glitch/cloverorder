@@ -269,7 +269,7 @@ async function sendLoginAssistToTab(tab) {
 }
 async function redirectLoggedInUpharmToShindeok(tabId) {
   await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:()=>{
-    if(location.pathname.toLocaleLowerCase('en').startsWith('/wosn/'))return false;
+    if(location.pathname.toLocaleLowerCase('en').startsWith('/wosn/')&&!/^\/wosn\/shop\/home\/?$/i.test(location.pathname))return false;
     const flag='cloverorder.upharm.wos.sd.redirected.v1';
     try{if(sessionStorage.getItem(flag)==='1')return false;}catch{return false;}
     const visible=el=>{
