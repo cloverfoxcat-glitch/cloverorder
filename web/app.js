@@ -380,6 +380,7 @@ function syncStatus(label, connected=false) {
   if($('local-badge'))$('local-badge').classList.toggle('is-synced',connected);
 }
 function updateMetadataSyncHint() { const target=$('master-metadata-sync-status');if(!target)return;target.textContent=state.metadataSyncAvailable===false?'Barcode 및 거래처 설정은 pharmacy_master와 동기화됩니다.':'Barcode·제약사·거래처 설정은 pharmacy_master와 동기화됩니다.'; }
+function markMetadataTableUnavailable(error) { const missing=error?.code==='PGRST205'||Number(error?.status)===404||/could not find the table ['"]?public\.pharmacy_master_metadata|pharmacy_master_metadata.+(?:schema cache|404|not found)/i.test(String(error?.message||error||''));if(missing){state.metadataSyncAvailable=false;updateMetadataSyncHint();}return missing; }
 function cacheOrders() {
   state.orders=state.orders.filter(order=>!currentOrderTombstones().has(order.id));
   for(const order of state.orders){order.workDate=order.workDate||todayLocal();order.sourceDevice=order.sourceDevice||getDeviceId();}
@@ -486,10 +487,37 @@ async function fetchAllSupabaseRows(buildQuery,pageSize=1000) {
 async function ensureSyncClient(config) {
   const signature=`${config.url}|${config.anonKey}`;
   if(state.syncClient&&syncClientSignature===signature)return state.syncClient;
-  if(state.syncClient&&state.syncChannel){await state.syncClient.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';}
+  if(state.syncClient){const channels=state.syncClient.getChannels?.()||[],oldRoom=state.syncChannelRoom;for(const channel of channels)if(channel===state.syncChannel||oldRoom&&realtimeChannelName(channel)===`pharmacy-room-${oldRoom}`)await state.syncClient.removeChannel(channel);state.syncChannel=null;state.syncChannelRoom='';state.syncChannelHasMetadata=null;}
   const {createClient}=await import('https://esm.sh/@supabase/supabase-js@2');
   state.syncClient=createClient(config.url,config.anonKey,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},realtime:{params:{eventsPerSecond:10}}});
-  syncClientSignature=signature;return state.syncClient;
+  if(syncClientSignature!==signature)state.metadataSyncAvailable=null;syncClientSignature=signature;return state.syncClient;
+}
+function realtimeChannelName(channel) { return String(channel?.topic||'').replace(/^realtime:/,''); }
+function channelIsJoinedOrJoining(channel) { return ['joined','joining'].includes(String(channel?.state||'').toLowerCase()); }
+async function removeRoomChannels(client,roomKey) {
+  if(!client)return;
+  const name=`pharmacy-room-${roomKey}`,channels=new Set(client.getChannels?.()||[]);if(state.syncChannel&&state.syncChannelRoom===roomKey)channels.add(state.syncChannel);
+  for(const channel of channels)if(channel===state.syncChannel&&state.syncChannelRoom===roomKey||realtimeChannelName(channel)===name)await client.removeChannel(channel);
+  if(state.syncChannelRoom===roomKey){state.syncChannel=null;state.syncChannelRoom='';state.syncChannelHasMetadata=null;}
+}
+async function ensureRealtimeChannel(client,roomKey) {
+  const name=`pharmacy-room-${roomKey}`,channels=client.getChannels?.()||[],matching=channels.filter(channel=>realtimeChannelName(channel)===name),wantsMetadata=state.metadataSyncAvailable===true;
+  const referenced=state.syncChannel&&state.syncChannelRoom===roomKey?state.syncChannel:null;
+  const reusable=(referenced&&channelIsJoinedOrJoining(referenced)&&state.syncChannelHasMetadata===wantsMetadata?referenced:matching.find(channel=>channelIsJoinedOrJoining(channel)&&channel!==referenced));
+  if(reusable){for(const channel of matching)if(channel!==reusable)await client.removeChannel(channel);state.syncChannel=reusable;state.syncChannelRoom=roomKey;state.syncChannelHasMetadata=wantsMetadata;return reusable;}
+  for(const channel of matching)await client.removeChannel(channel);
+  if(referenced&&!matching.includes(referenced))await client.removeChannel(referenced);
+  if(state.syncChannel===referenced){state.syncChannel=null;state.syncChannelRoom='';state.syncChannelHasMetadata=null;}
+  let channel=client.channel(name)
+    .on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_master',filter:`room_key=eq.${roomKey}`},applyMasterEvent)
+    .on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_orders',filter:`room_key=eq.${roomKey}`},applyOrderEvent);
+  if(wantsMetadata)channel=channel.on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_master_metadata',filter:`room_key=eq.${roomKey}`},applyMasterMetadataEvent);
+  state.syncChannel=channel;state.syncChannelRoom=roomKey;state.syncChannelHasMetadata=wantsMetadata;
+  channel.subscribe(status=>{
+    if(status==='SUBSCRIBED'){syncStatus('연결됨',true);}
+    else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){if(state.syncChannel===channel){state.syncChannel=null;state.syncChannelRoom='';state.syncChannelHasMetadata=null;}syncStatus('Offline');}
+  });
+  return channel;
 }
 async function syncMasterRows(ids) {
   if(!state.syncClient||!ids.length)return;
@@ -504,7 +532,7 @@ async function syncMasterMetadata(ids) {
   const rows=ids.map(id=>state.master.find(p=>p.id===id)).filter(Boolean).map(product=>({product_id:product.id,room_key:state.syncConfig.roomKey,manufacturer:product.manufacturer||'',aliases:product.aliases||[],barcodes:product.barcodes||[],supplier_source:product.supplierSource||'',supplier_rule_keyword:product.supplierRuleKeyword||'',fixed_supplier:!!product.fixedSupplier,updated_at:product.updatedAt||new Date().toISOString()}));
   if(!rows.length)return;
   const {error}=await state.syncClient.from('pharmacy_master_metadata').upsert(rows,{onConflict:'product_id'});
-  if(error)throw error;
+  if(error){markMetadataTableUnavailable(error);throw error;}
 }
 function isPendingImageMetadata(row) { return row?.supplier_source===PENDING_IMAGE_METADATA_MARKER; }
 function pendingImageDataUrlToBlob(dataUrl) {
@@ -540,14 +568,15 @@ async function uploadPendingImages(pages) {
       const dataUrl=await compressedPendingImage(page);
       return {product_id:productId,room_key:state.syncConfig.roomKey,manufacturer:JSON.stringify({name:page.name||'주문장 Image',dataUrl}),aliases:[],barcodes:[],supplier_source:PENDING_IMAGE_METADATA_MARKER,supplier_rule_keyword:'',fixed_supplier:false,updated_at:new Date().toISOString()};
     }));
-    const {error}=await client.from('pharmacy_master_metadata').upsert(rows,{onConflict:'product_id'});if(error)throw error;
+    const {error}=await client.from('pharmacy_master_metadata').upsert(rows,{onConflict:'product_id'});if(error){markMetadataTableUnavailable(error);throw error;}
     staged.forEach((item,index)=>{item.page.blob=pendingImageDataUrlToBlob(JSON.parse(rows[index].manufacturer).dataUrl);item.page.updatedAt=rows[index].updated_at;});
   }catch(error){staged.filter(item=>!item.wasSynced).forEach(item=>{delete item.page.syncId;});throw error;}
 }
 async function deleteSyncedPendingImages(ids) {
   const unique=[...new Set(ids.map(String).filter(Boolean))];if(!unique.length)return;
+  if(state.metadataSyncAvailable===false)throw Error('pharmacy_master_metadata Table을 사용할 수 없어 PC 대기 Image 동기화가 꺼져 있습니다.');
   if(!state.syncConfig.anonKey)throw Error('Supabase 연결 후 PC 대기 Image를 삭제할 수 있습니다.');
-  const client=await ensureSyncClient(state.syncConfig),{error}=await client.from('pharmacy_master_metadata').delete().in('product_id',unique).eq('room_key',state.syncConfig.roomKey).eq('supplier_source',PENDING_IMAGE_METADATA_MARKER);if(error)throw error;
+  const client=await ensureSyncClient(state.syncConfig),{error}=await client.from('pharmacy_master_metadata').delete().in('product_id',unique).eq('room_key',state.syncConfig.roomKey).eq('supplier_source',PENDING_IMAGE_METADATA_MARKER);if(error){markMetadataTableUnavailable(error);throw error;}
   unique.forEach(removePendingImageById);
 }
 async function clearPendingImageQueue() {
@@ -556,10 +585,10 @@ async function clearPendingImageQueue() {
   state.pages.forEach(page=>URL.revokeObjectURL(page.url));state.pages=[];state.image=null;state.readyToAnalyze=false;state.imageUrl='';$('album-input').value='';updatePhotoQueue();refreshOrders();
 }
 async function loadMasterMetadata() {
-  if(!state.syncClient)return;
+  if(!state.syncClient||state.metadataSyncAvailable===false)return;
   let data;
   try{data=await fetchAllSupabaseRows((from,to)=>state.syncClient.from('pharmacy_master_metadata').select('*').eq('room_key',state.syncConfig.roomKey).order('product_id',{ascending:true}).range(from,to));}
-  catch(error){state.metadataSyncAvailable=false;throw error;}state.metadataSyncAvailable=true;
+  catch(error){markMetadataTableUnavailable(error);throw error;}state.metadataSyncAvailable=true;
   updateMetadataSyncHint();
   let changed=false;const imageRows=data.filter(isPendingImageMetadata),imageIds=new Set(imageRows.map(row=>String(row.product_id)));
   for(const page of [...state.pages])if(page.syncId&&!imageIds.has(page.syncId))removePendingImageById(page.syncId);
@@ -715,14 +744,14 @@ function applyOrderEventNow(payload) {
 async function performSyncNow() {
   while(state.composing||Date.now()<state.compositionQuietUntil)await new Promise(resolve=>setTimeout(resolve,100));
   const config=state.syncConfig;
-  if(!config.url||!config.anonKey||!config.roomKey){if(state.syncClient&&state.syncChannel)await state.syncClient.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';state.syncClient=null;syncClientSignature='';syncStatus('Offline · URL, Key, 동기화 Code를 입력하세요.');return false;}
+  if(!config.url||!config.anonKey||!config.roomKey){if(state.syncClient&&state.syncChannelRoom)await removeRoomChannels(state.syncClient,state.syncChannelRoom);state.syncChannel=null;state.syncChannelRoom='';state.syncChannelHasMetadata=null;state.syncClient=null;syncClientSignature='';syncStatus('Offline · URL, Key, 동기화 Code를 입력하세요.');return false;}
   if(!/^[a-zA-Z0-9_-]{1,64}$/.test(config.roomKey)){syncStatus('Offline · 동기화 Code는 영문·숫자·-_만 사용할 수 있습니다.');return false;}
   state.masterSnapshotReady=false;
   if(!state.syncReady)syncStatus('연결 중…');
   try{
     const client=await ensureSyncClient(config);
     await flushPendingOrderSync();
-    if(state.syncChannel&&state.syncChannelRoom!==config.roomKey){await client.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';}
+    if(state.syncChannelRoom&&state.syncChannelRoom!==config.roomKey)await removeRoomChannels(client,state.syncChannelRoom);
     const localChangesAfter=Date.now(),orderGeneration=state.orderSnapshotGeneration,today=todayLocal(),monthStart=`${today.slice(0,7)}-01`,monthKey=`${config.roomKey}:${today.slice(0,7)}`;
     const monthOrdersRequest=state.monthOrdersKey===monthKey?Promise.resolve(null):today===monthStart?Promise.resolve([]):fetchAllSupabaseRows((from,to)=>client.from('pharmacy_orders').select('*').eq('room_key',config.roomKey).gte('work_date',monthStart).lt('work_date',today).order('work_date',{ascending:true}).range(from,to));
     const [masters,orders,monthOrders]=await Promise.all([
@@ -741,23 +770,12 @@ async function performSyncNow() {
       refreshOrders();
       const metadataWasAvailable=state.metadataSyncAvailable;
       try{await loadMasterMetadata();}catch(error){updateMetadataSyncHint();console.warn('Supabase 약어/Barcode Metadata를 읽을 수 없습니다. pharmacy_master_metadata Table 설정을 확인하세요.',error.message);}
-      if(metadataWasAvailable!==state.metadataSyncAvailable&&state.syncChannel){await client.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';}
+      if(metadataWasAvailable!==state.metadataSyncAvailable&&state.syncChannel){await client.removeChannel(state.syncChannel);state.syncChannel=null;state.syncChannelRoom='';state.syncChannelHasMetadata=null;}
       clearTimeout(state.syncMasterTimer);await flushPendingMasterSync();
       try{await syncMasterMetadata(state.master.map(p=>p.id));}catch(error){console.warn('Supabase 약어/Barcode Metadata를 쓸 수 없습니다. pharmacy_master_metadata Table 설정을 확인하세요.',error.message);}
     }
     cacheOrders();
-    if(!state.syncChannel){
-      let channel=client.channel(`pharmacy-room-${config.roomKey}`)
-        .on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_master',filter:`room_key=eq.${config.roomKey}`},applyMasterEvent)
-        .on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_orders',filter:`room_key=eq.${config.roomKey}`},applyOrderEvent);
-      if(state.metadataSyncAvailable)channel=channel.on('postgres_changes',{event:'*',schema:'public',table:'pharmacy_master_metadata',filter:`room_key=eq.${config.roomKey}`},applyMasterMetadataEvent);
-      state.syncChannel=channel.subscribe(status=>{
-          if(status==='SUBSCRIBED'){syncStatus('연결됨',true);}
-          else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){state.syncChannel=null;state.syncChannelRoom='';syncStatus('Offline');}
-        });
-      state.syncChannelRoom=config.roomKey;
-    }
-    if(!state.syncChannel)syncStatus('연결됨',true);
+    const realtimeChannel=await ensureRealtimeChannel(client,config.roomKey);if(String(realtimeChannel?.state||'').toLowerCase()==='joined')syncStatus('연결됨',true);
     if(state.syncReady)$('sync-status').textContent='연결됨 · 지금 동기화 완료';
     else $('sync-status').textContent='Data 동기화 완료 · 실시간 연결 중';
     return true;
@@ -765,8 +783,8 @@ async function performSyncNow() {
 }
 async function syncNow() {
   if(state.syncInFlight)return state.syncInFlight;
-  state.syncInFlight=performSyncNow();
-  try{return await state.syncInFlight;}finally{state.syncInFlight=null;}
+  const run=Promise.resolve().then(()=>performSyncNow());state.syncInFlight=run;
+  try{return await run;}finally{if(state.syncInFlight===run)state.syncInFlight=null;}
 }
 function saveSyncConfig() {
   const config={url:$('supabase-url').value.trim().replace(/\/$/,''),anonKey:$('supabase-key').value.trim(),roomKey:$('supabase-room').value.trim()||'clover'};
@@ -1294,7 +1312,7 @@ async function clearMaster() {
       const client=await ensureSyncClient(state.syncConfig);
       const {error}=await client.from('pharmacy_master').delete().eq('room_key',state.syncConfig.roomKey).neq('id',SUPPLIER_SETTINGS_PRODUCT_ID);
       if(error)throw error;
-      if(state.metadataSyncAvailable){const metadataResult=await client.from('pharmacy_master_metadata').delete().eq('room_key',state.syncConfig.roomKey).neq('supplier_source',SUPPLIER_SETTINGS_MARKER);if(metadataResult.error)throw metadataResult.error;}
+      if(state.metadataSyncAvailable){const metadataResult=await client.from('pharmacy_master_metadata').delete().eq('room_key',state.syncConfig.roomKey).neq('supplier_source',SUPPLIER_SETTINGS_MARKER);if(metadataResult.error){markMetadataTableUnavailable(metadataResult.error);throw metadataResult.error;}}
       const {data:remaining,error:verifyError}=await client.from('pharmacy_master').select('id').eq('room_key',state.syncConfig.roomKey).neq('id',SUPPLIER_SETTINGS_PRODUCT_ID);
       if(verifyError)throw verifyError;
       if(remaining?.length)throw Error('Supabase에 약품 목록이 남아 있습니다. Table 권한을 확인해주세요.');
@@ -1409,7 +1427,7 @@ function consumeSerialBarcodeText(text) {
     if(character==='\0')continue;
     state.serialBuffer=(state.serialBuffer+character).slice(-256);
     clearTimeout(state.serialFrameTimer);
-    state.serialFrameTimer=setTimeout(()=>{const frame=state.serialBuffer.trim();state.serialBuffer='';state.serialFrameTimer=null;if(frame)processDesktopBarcodeScan(frame);},220);
+    state.serialFrameTimer=setTimeout(()=>{const frame=state.serialBuffer.trim();state.serialBuffer='';state.serialFrameTimer=null;if(frame)processDesktopBarcodeScan(frame);},100);
   }
 }
 async function readSerialBarcode(port) {
@@ -1417,11 +1435,11 @@ async function readSerialBarcode(port) {
   try{
     while(state.serialPort===port){const {value,done}=await reader.read();if(done)break;if(value)consumeSerialBarcodeText(decoder.decode(value,{stream:true}));}
     const remaining=decoder.decode();if(remaining)consumeSerialBarcodeText(remaining);
-  }catch(error){if(state.serialPort===port){state.serialPort=null;setSerialStatus(`COM 연결이 끊겼습니다: ${error.message||'포트 읽기 오류'}`,'error');}}
+  }catch(error){if(state.serialPort===port){state.serialPort=null;setSerialStatus(`COM 연결이 끊겼습니다: ${error.message||'포트 읽기 오류'}`,'error');if(!state.serialReconnectPaused)scheduleSerialReconnect(1000);}}
   finally{try{reader.releaseLock();}catch{}if(state.serialReader===reader)state.serialReader=null;}
 }
 async function disconnectSerialBarcode() {
-  const port=state.serialPort;if(!port)return;state.serialReconnectPaused=true;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';try{await state.serialReader?.cancel();}catch{}try{await port.close();}catch{}setSerialStatus('USB CDC 스캐너 연결 해제됨 · 이 세션 자동 연결 중지');
+  const port=state.serialPort;if(!port)return;state.serialReconnectPaused=true;clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';try{await state.serialReader?.cancel();}catch{}try{await port.close();}catch{}setSerialStatus('USB CDC 스캐너 연결 해제됨 · 이 세션 자동 연결 중지');
 }
 function rememberedSerialPortInfo() { try { return JSON.parse(localStorage.getItem(SERIAL_PORT_INFO_KEY)||'null'); } catch { return null; } }
 function serialPortMatchesInfo(port,info) {
@@ -1435,27 +1453,35 @@ async function openSerialBarcodePort(port,{automatic=false}={}) {
   const savedBaudRate=Number(localStorage.getItem(SERIAL_BAUD_RATE_KEY)),baudRate=[9600,115200,57600,38400,19200].includes(savedBaudRate)?savedBaudRate:9600;
   try{
     await port.open({baudRate,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});state.serialPort=port;
+    clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;state.serialAutoRetryAttempts=0;
     const info=port.getInfo?.()||{};localStorage.setItem(SERIAL_PORT_INFO_KEY,JSON.stringify({usbVendorId:info.usbVendorId??null,usbProductId:info.usbProductId??null}));localStorage.setItem(SERIAL_BAUD_RATE_KEY,String(baudRate));
     setSerialStatus(`USB CDC 스캐너 연결됨 · ${baudRate} baud${automatic?' · 자동 연결':''}`,'connected');void readSerialBarcode(port);return true;
   }catch(error){setSerialStatus(`COM 연결 실패: ${error.message||'포트를 확인하세요.'}`,'error');return false;}
   finally{state.serialConnectionPending=false;}
 }
+function scheduleSerialReconnect(delay=null) {
+  if(state.serialRetryTimer||state.serialPort||state.serialReconnectPaused||!('serial' in navigator))return;
+  const wait=Number.isFinite(delay)?delay:(Number(state.serialAutoRetryAttempts||0)<10?1000:3000);
+  state.serialRetryTimer=setTimeout(()=>{state.serialRetryTimer=null;void reconnectRememberedSerialBarcode();},wait);
+}
 async function reconnectRememberedSerialBarcode(connectingPort=null) {
-  if(state.serialPort||state.serialConnectionPending||state.serialReconnectPaused||!('serial' in navigator))return;
+  if(state.serialPort||state.serialConnectionPending||state.serialReconnectPaused||state.serialReconnectInFlight||!('serial' in navigator))return false;
+  clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;state.serialReconnectInFlight=true;let connected=false;
   try{
     const ports=await navigator.serial.getPorts();
-    if(state.serialPort||state.serialConnectionPending||state.serialReconnectPaused)return;
-    if(!ports.length){setSerialStatus('허용된 COM 포트가 없습니다. 리더기를 연결하고 COM 포트 연결을 눌러 권한을 허용하세요.','disconnected');return;}
+    if(state.serialPort||state.serialConnectionPending||state.serialReconnectPaused)return false;
+    if(!ports.length){setSerialStatus('허용된 COM 포트가 없습니다. 리더기를 연결하고 COM 포트 연결을 눌러 권한을 허용하세요.','disconnected');state.serialAutoRetryAttempts=Number(state.serialAutoRetryAttempts||0)+1;return false;}
     const remembered=rememberedSerialPortInfo(),matching=ports.filter(port=>serialPortMatchesInfo(port,remembered));
     const port=connectingPort&&ports.includes(connectingPort)&&(!remembered||serialPortMatchesInfo(connectingPort,remembered))?connectingPort:matching[0]||ports[0];
-    await openSerialBarcodePort(port,{automatic:true});
-  }catch(error){setSerialStatus(`자동 COM 연결 실패: ${error.message||'COM 포트 연결을 눌러 주세요.'}`,'error');}
+    connected=await openSerialBarcodePort(port,{automatic:true});if(!connected)state.serialAutoRetryAttempts=Number(state.serialAutoRetryAttempts||0)+1;return connected;
+  }catch(error){state.serialAutoRetryAttempts=Number(state.serialAutoRetryAttempts||0)+1;setSerialStatus(`자동 COM 연결 실패: ${error.message||'COM 포트 연결을 눌러 주세요.'}`,'error');return false;}
+  finally{state.serialReconnectInFlight=false;if(!connected&&!state.serialPort&&!state.serialReconnectPaused)scheduleSerialReconnect();}
 }
 async function connectSerialBarcode() {
   if(state.serialPort){await disconnectSerialBarcode();return;}
   if(!('serial' in navigator)){setSerialStatus('이 Browser는 Web Serial을 지원하지 않습니다. 최신 Chrome/Edge를 사용하세요.','error');return;}
   if(!window.isSecureContext){setSerialStatus('HTTPS 보안 연결에서만 COM 포트를 사용할 수 있습니다.','error');return;}
-  state.serialReconnectPaused=false;const button=$('serial-connect-button');button.disabled=true;setSerialStatus('COM 포트 선택 대기 중…','connecting');
+  state.serialReconnectPaused=false;state.serialAutoRetryAttempts=0;clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;const button=$('serial-connect-button');button.disabled=true;setSerialStatus('COM 포트 선택 대기 중…','connecting');
   try{
     const port=await navigator.serial.requestPort();await openSerialBarcodePort(port);
   }catch(error){setSerialStatus(error.name==='NotFoundError'?'COM 포트 선택이 취소되었습니다.':`COM 연결 실패: ${error.message||'설정을 확인하세요.'}`,'error');}
@@ -1464,7 +1490,7 @@ async function connectSerialBarcode() {
 function bindSerialBarcode() {
   $('serial-connect-button').onclick=connectSerialBarcode;
   if(!('serial' in navigator))setSerialStatus('Web Serial 미지원 · Chrome/Edge 최신 버전 필요','unsupported');
-  if('serial' in navigator){state.serialDisconnectHandler=event=>{if(state.serialPort===event.target){state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';setSerialStatus('USB CDC 스캐너가 분리되었습니다.','error');return;}if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);};navigator.serial.addEventListener('disconnect',state.serialDisconnectHandler);navigator.serial.addEventListener('connect',event=>{if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);});void reconnectRememberedSerialBarcode();}
+  if('serial' in navigator){state.serialDisconnectHandler=event=>{if(state.serialPort===event.target){state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';state.serialAutoRetryAttempts=0;setSerialStatus('USB CDC 스캐너가 분리되었습니다.','error');if(!state.serialReconnectPaused)scheduleSerialReconnect(1000);return;}if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);};navigator.serial.addEventListener('disconnect',state.serialDisconnectHandler);navigator.serial.addEventListener('connect',event=>{if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);});void reconnectRememberedSerialBarcode();}
   window.addEventListener('pagehide',()=>{if(!state.serialPort)return;const port=state.serialPort;state.serialPort=null;void state.serialReader?.cancel().catch(()=>{});void port.close().catch(()=>{});});
 }
 function revealScannedOrder(order) {
@@ -1512,7 +1538,7 @@ function openDesktopUnknownBarcodeLink(code) {
 }
 function processDesktopBarcodeScan(raw) {
   const code=extractScannedCode(raw);if(!code||code.length<6){setDesktopBarcodeStatus('Barcode를 확인할 수 없습니다. 6자 이상 Code를 읽어 주세요.');return false;}
-  const now=Date.now();if(state.lastDesktopBarcodeCode===code&&now-state.lastDesktopBarcodeAt<900)return true;
+  const now=Date.now();if(state.lastDesktopBarcodeCode===code&&now-state.lastDesktopBarcodeAt<300)return true;
   state.lastDesktopBarcodeCode=code;state.lastDesktopBarcodeAt=now;barcodeSuccessFeedback();
   const product=findProductByScanCode(code);
   if(product?.packs.length&&!packForScannedBarcode(product,code))openBarcodeProductLink(code,product);
