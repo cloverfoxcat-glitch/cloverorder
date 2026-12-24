@@ -262,7 +262,6 @@ function saveSupplierPriority() {
   const updatedAt=new Date().toISOString();persistSupplierSettingsLocally(updatedAt);renderSupplierPriority();renderVendorCartGroups(readyCartOrders());syncSupplierSettingsToSupabase();
 }
 function enabledSupplierPriority() { return normalizeSupplierPriority(state.supplierPriority); }
-function setSupplierPrioritySyncStatus(message) { const target=$('supplier-priority-sync-status');if(target)target.textContent=message; }
 function isSupplierSettingsRow(row) { return row?.id===SUPPLIER_SETTINGS_PRODUCT_ID||row?.insurance_code==='__CLOVER_SETTINGS__'; }
 function decodeSupplierSettingsRow(row) { try{const payload=JSON.parse(row?.drug_name||'{}');return payload?.type===SUPPLIER_SETTINGS_MARKER?payload:null;}catch{return null;} }
 function applySupplierSettingsPayload(payload,updatedAt) {
@@ -290,14 +289,13 @@ function mergeSupplierRules(localRules,remoteRules) {
   return merged;
 }
 async function syncSupplierSettingsToSupabase() {
-  if(!state.syncClient){setSupplierPrioritySyncStatus(state.syncConfig.anonKey?'Supabase 연결 중 · 저장 후 동기화됩니다.':'이 기기에 저장됨 · Supabase 연결 필요');return;}
-  setSupplierPrioritySyncStatus('Supabase에 거래처 설정 저장 중…');
+  if(!state.syncClient)return;
   state.supplierPriorityQueue=state.supplierPriorityQueue.then(async()=>{
     const {error}=await state.syncClient.from('pharmacy_master').upsert(supplierSettingsRow(),{onConflict:'id'});
     if(error)throw error;
-    localStorage.setItem(SUPPLIER_SETTINGS_MIGRATED_KEY,'1');setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');
+    localStorage.setItem(SUPPLIER_SETTINGS_MIGRATED_KEY,'1');
     return true;
-  }).catch(error=>{setSupplierPrioritySyncStatus('Supabase 저장 실패 · pharmacy_master 권한을 확인하세요.');console.warn('Supabase 거래처 설정 저장 실패',error.message);return false;});
+  }).catch(error=>{console.warn('Supabase 거래처 설정 저장 실패',error.message);return false;});
   return state.supplierPriorityQueue;
 }
 async function reconcileSupplierSettingsRow(row) {
@@ -329,14 +327,13 @@ async function reconcileSupplierSettingsRow(row) {
     renderSupplierPriority();renderSupplierRules();renderVendorCartGroups(readyCartOrders());await syncSupplierSettingsToSupabase();return;
   }
   const remoteTime=Date.parse(row.updated_at||'')||0;
-  if(!migrated||remoteTime>localTime){applySupplierSettingsPayload(remote,row.updated_at);if(migrateRemotePriority){const updatedAt=new Date(Math.max(Date.now(),remoteTime+1)).toISOString();persistSupplierSettingsLocally(updatedAt);await syncSupplierSettingsToSupabase();}else setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');return;}
+  if(!migrated||remoteTime>localTime){applySupplierSettingsPayload(remote,row.updated_at);if(migrateRemotePriority){const updatedAt=new Date(Math.max(Date.now(),remoteTime+1)).toISOString();persistSupplierSettingsLocally(updatedAt);await syncSupplierSettingsToSupabase();}return;}
   const mergedUnitPrices=mergeUnitPrices(remote.unitPrices,state.unitPrices);
   const pricesChanged=JSON.stringify(mergedUnitPrices)!==JSON.stringify(state.unitPrices);
   if(pricesChanged){state.unitPrices=mergedUnitPrices;const updatedAt=new Date(Math.max(Date.now(),remoteTime,localTime+1)).toISOString();persistSupplierSettingsLocally(updatedAt);renderVendorCartGroups(readyCartOrders());await syncSupplierSettingsToSupabase();return;}
   const mergedMatchMappings={...normalizeSupplierMatchMappings(remote.supplierMatchMappings),...normalizeSupplierMatchMappings(state.supplierMatchMappings)};
   if(JSON.stringify(mergedMatchMappings)!==JSON.stringify(state.supplierMatchMappings)){state.supplierMatchMappings=mergedMatchMappings;const updatedAt=new Date(Math.max(Date.now(),remoteTime,localTime+1)).toISOString();persistSupplierSettingsLocally(updatedAt);await syncSupplierSettingsToSupabase();return;}
   if(localTime>remoteTime)await syncSupplierSettingsToSupabase();
-  else setSupplierPrioritySyncStatus('거래처 설정이 Supabase와 동기화됨');
 }
 function normalizeProduct(p = {}) {
   const type = ['auto', 'manual', 'unclassified', 'lowest_price'].includes(p.orderType) ? p.orderType : 'unclassified';
