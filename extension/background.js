@@ -280,21 +280,32 @@ async function sendLoginAssistToTab(tab) {
 }
 async function redirectLoggedInUpharmToShindeok(tabId) {
   await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:()=>{
-    if(location.pathname.toLocaleLowerCase('en').startsWith('/wosn/')&&!/^\/wosn\/shop\/home\/?$/i.test(location.pathname))return false;
-    const flag='cloverorder.upharm.wos.sd.redirected.v1';
-    try{if(sessionStorage.getItem(flag)==='1')return false;}catch{return false;}
+    const path=location.pathname;
+    if(path.toLocaleLowerCase('en').startsWith('/wosn/')&&!/^\/wosn\/shop\/home\/?$/i.test(path))return false;
     const visible=el=>{
       if(!el||el.offsetParent===null)return false;
       const style=getComputedStyle(el),rect=el.getBoundingClientRect();
       return style.visibility!=='hidden'&&style.display!=='none'&&rect.width>0&&rect.height>0;
     };
-    if([...document.querySelectorAll('input[type="password"]')].some(visible))return false;
     const logout=[...document.querySelectorAll('button,a,input[type="button"],input[type="submit"],[onclick]')].some(el=>visible(el)&&/로그아웃|log\s*out/i.test(`${el.innerText||el.textContent||''} ${el.value||''} ${el.getAttribute('aria-label')||''} ${el.title||''}`));
-    if(!logout||typeof window.RedirectWos!=='function')return false;
-    try{sessionStorage.setItem(flag,'1');}catch{return false;}
-    window.RedirectWos('SD');
-    console.info('[CloverOrder AutoLogin]',location.hostname,'wos-sd-redirected');
-    return true;
+    if(!logout){console.info('[CloverOrder AutoLogin]',location.hostname,'wos-sd-skipped','logout-control-not-visible');return false;}
+    const cooldownKey='cloverorder.upharm.wos.sd.redirect-at.v2',now=Date.now();
+    try{const last=Number(sessionStorage.getItem(cooldownKey)||0);if(last&&now-last<5000){console.info('[CloverOrder AutoLogin]',location.hostname,'wos-sd-skipped','cooldown');return false;}}catch{}
+    const normalize=value=>String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');
+    const menuItems=[...document.querySelectorAll('.top-tab .submenu li[onclick],.top-tab .submenu a,.top-tab .submenu button,.top-tab .submenu [role="menuitem"]')];
+    const item=menuItems.find(el=>/RedirectWos\s*\(\s*["']SD["']\s*\)/i.test(String(el.getAttribute('onclick')||''))||normalize(el.innerText||el.textContent)==='신덕약품');
+    if(!item&&typeof window.RedirectWos!=='function'){
+      console.info('[CloverOrder AutoLogin]',location.hostname,'wos-sd-failed','top-menu-item-and-RedirectWos-not-found');return false;
+    }
+    try{sessionStorage.setItem(cooldownKey,String(now));}catch{}
+    if(item){
+      item.addEventListener('click',event=>event.stopPropagation(),{capture:true,once:true});
+      item.click();
+      console.info('[CloverOrder AutoLogin]',location.hostname,'wos-sd-menu-clicked','top-navigation');
+      return true;
+    }
+    try{window.RedirectWos('SD');console.info('[CloverOrder AutoLogin]',location.hostname,'wos-sd-redirectwos-called','top-menu-item-not-found');return true;}
+    catch(error){console.info('[CloverOrder AutoLogin]',location.hostname,'wos-sd-failed',`RedirectWos:${error?.name||'Error'}`);return false;}
   }});
 }
 async function focusLoginNotice(tabId,vendor) {
