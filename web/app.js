@@ -754,7 +754,7 @@ function masterAwarePack(value,product) {
   return packs.length===1&&uncertain?packs[0]:pack;
 }
 function typeLabel(type) { return ORDER_TYPES[type] || ORDER_TYPES.unclassified; }
-function updateCounts() { $('master-count').textContent = state.master.length; }
+function updateCounts() { $('master-count').textContent=state.master.length;const empty=$('master-empty');if(empty)empty.classList.toggle('hidden',state.master.length>0); }
 function visibleOrders() { return state.orders.filter(order=>isTodayOrderDate(order.workDate)); }
 function completedBeforeTwoPm(order,now=Date.now()) { if(!order?.cartedAt)return false;const cutoff=new Date(now);cutoff.setHours(14,0,0,0);if(now<cutoff.getTime())return false;const completedAt=Date.parse(order.updatedAt||'');return Number.isFinite(completedAt)&&completedAt<cutoff.getTime(); }
 function completedOrderBadge(order) { const completedAt=Date.parse(order?.updatedAt||'');if(!Number.isFinite(completedAt))return '장바구니 담기 완료';const cutoff=new Date(completedAt);cutoff.setHours(14,0,0,0);const period=new Date(completedAt)<cutoff?'오후 2시 이전 완료':'오후 2시 이후 완료',time=new Date(completedAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false});return `${period} · ${time}`; }
@@ -817,7 +817,7 @@ function extensionFailureMarkup(order) {
 }
 
 function renderMaster(force=false) {
-  const active=document.querySelector('.tab.active')?.dataset.view==='master'||$('master-list-dialog')?.open;if(!force&&!active){state.pendingMasterRender=true;return;}
+  const active=!!$('master-list-dialog')?.open;if(!force&&!active){state.pendingMasterRender=true;return;}
   if(!force&&(state.composing||isEditingRenderedList('master'))){state.pendingMasterRender=true;scheduleUiFlush();return;}
   const query=$('master-search').value.toLocaleLowerCase('ko').trim();
   const entries=query?state.master.filter(p=>[p.code,p.name,p.manufacturer,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType),p.lowestPriceCompare?'최저가 비교':''].join(' ').toLocaleLowerCase('ko').includes(query)).sort((a,b)=>a.name.localeCompare(b.name,'ko',{sensitivity:'base'})):[];
@@ -1529,7 +1529,7 @@ function bind() {
   $('today').textContent=displayTodayDate();
   window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>25000){state.extensionConnected=false;updateBottomBar();}pingExtension();},10000);
   $('supplier-match-close').onclick=()=>$('supplier-match-dialog').close();
-  document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`${b.dataset.view}-view`));if(b.dataset.view==='master'){state.pendingMasterRender=false;renderMaster(true);}if(b.dataset.view==='history')renderCartHistory();if(b.dataset.view==='suppliers'){renderSupplierRules();renderSupplierPriority();}});
+  document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`${b.dataset.view}-view`));if(b.dataset.view==='history')renderCartHistory();if(b.dataset.view==='suppliers'){renderSupplierRules();renderSupplierPriority();}});
   bindCartHistory();
   bindCartOrderSearch();
   applyDeviceMode();
