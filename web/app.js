@@ -819,19 +819,19 @@ function extensionFailureMarkup(order) {
 function renderMaster(force=false) {
   const active=document.querySelector('.tab.active')?.dataset.view==='master'||$('master-list-dialog')?.open;if(!force&&!active){state.pendingMasterRender=true;return;}
   if(!force&&(state.composing||isEditingRenderedList('master'))){state.pendingMasterRender=true;scheduleUiFlush();return;}
-  const query = $('master-search').value.toLocaleLowerCase('ko').trim();
-  const entries = state.master.filter(p => [p.code,p.name,p.manufacturer,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType),p.lowestPriceCompare?'최저가 비교':''].join(' ').toLocaleLowerCase('ko').includes(query)).sort((a,b)=>a.name.localeCompare(b.name,'ko',{sensitivity:'base'}));
-  const pageSize=10,pageCount=Math.ceil(entries.length/pageSize);state.masterPage=Math.min(state.masterPage,Math.max(0,pageCount-1));
+  const query=$('master-search').value.toLocaleLowerCase('ko').trim();
+  const entries=query?state.master.filter(p=>[p.code,p.name,p.manufacturer,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType),p.lowestPriceCompare?'최저가 비교':''].join(' ').toLocaleLowerCase('ko').includes(query)).sort((a,b)=>a.name.localeCompare(b.name,'ko',{sensitivity:'base'})):[];
+  const pageSize=6,pageCount=Math.ceil(entries.length/pageSize);state.masterPage=Math.min(state.masterPage,Math.max(0,pageCount-1));
   const start=state.masterPage*pageSize,visibleEntries=entries.slice(start,start+pageSize);
-  $('master-rows').innerHTML = visibleEntries.map(p => `<article class="master-item" data-id="${escapeHtml(p.id)}"><div class="master-item-title"><div><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.code || '보험 Code 미등록')}</small></div><div><button class="text-button edit-product" data-id="${escapeHtml(p.id)}">상세 수정</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(p.packs.join(', ')||'미등록')}</p></div><div><span>주거래도매처</span><p>${escapeHtml(normalizeOrderSupplier(p.supplier)||'미등록')}</p></div><div><span>구분</span><p>${p.lowestPriceCompare?'일반약(최저가 비교)':escapeHtml(typeLabel(p.orderType))}</p></div></div></article>`).join('');
-  $('master-dialog-count').textContent=entries.length;$('master-page-indicator').textContent=entries.length?`${start+1}–${Math.min(start+pageSize,entries.length)} / ${entries.length}`:'0개';
+  $('master-rows').innerHTML=visibleEntries.map(p=>`<article class="master-item" data-id="${escapeHtml(p.id)}"><div class="master-item-title"><div><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.code||'보험 Code 미등록')}</small></div><div><button class="text-button edit-product" data-id="${escapeHtml(p.id)}">상세 수정</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(p.packs.join(', ')||'미등록')}</p></div><div><span>주거래도매처</span><p>${escapeHtml(normalizeOrderSupplier(p.supplier)||'미등록')}</p></div><div><span>구분</span><p>${p.lowestPriceCompare?'일반약(최저가 비교)':escapeHtml(typeLabel(p.orderType))}</p></div></div></article>`).join('')||`<p class="master-search-empty">${query?(state.master.length?'검색 결과가 없습니다.':'등록된 약품이 없습니다.'):'검색어를 입력하면 관련 약품이 표시됩니다.'}</p>`;
+  $('master-dialog-count').textContent=entries.length;$('master-page-indicator').textContent=entries.length?`${start+1}–${Math.min(start+pageSize,entries.length)} / ${entries.length}`:query?'검색 결과 0개':'검색어 입력';
   document.querySelectorAll('#master-prev,[data-master-prev]').forEach(button=>button.disabled=state.masterPage<=0);
   document.querySelectorAll('#master-next,[data-master-next]').forEach(button=>button.disabled=state.masterPage>=pageCount-1);
-  $('master-open').disabled=!entries.length;
-  $('master-total').textContent=query?`${entries.length}개 검색 결과`:`${state.master.length}개 품목`;
-  $('master-empty').classList.toggle('hidden', entries.length > 0);
-  document.querySelectorAll('.edit-product').forEach(button => button.onclick = () => openProduct(button.dataset.id));
-  $('master-empty').textContent = entries.length ? '' : state.master.length ? '검색 결과가 없습니다.' : '등록된 품목이 없습니다. 약품 CSV를 가져오거나 품목을 추가하세요.';
+  $('master-open').disabled=!state.master.length;
+  $('master-total').textContent=query?`${entries.length}개 검색 결과`:'검색어를 입력하세요.';
+  $('master-empty').classList.toggle('hidden',state.master.length>0);
+  $('master-empty').textContent=state.master.length?'':'등록된 약품이 없습니다. 약품 CSV를 가져오거나 품목을 추가하세요.';
+  document.querySelectorAll('.edit-product').forEach(button=>button.onclick=()=>openProduct(button.dataset.id));
 }
 
 function renderSupplierRules() {
@@ -1552,7 +1552,7 @@ function bind() {
   $('sync-now').onclick=()=>saveSyncConfig();
   $('add-product').onclick=()=>openProduct();
   const openMasterList=(settings=false)=>{state.masterPage=0;$('master-search').value='';$('master-dialog-title').firstChild.textContent=settings?'약품 설정 변경 ':'전체 약품 목록 ';$('master-settings-hint').hidden=!settings;renderMaster(true);$('master-list-dialog').showModal();};$('master-open').onclick=()=>openMasterList(false);$('master-settings-open').onclick=()=>openMasterList(true);
-  const changeMasterPage=direction=>{const query=$('master-search').value.toLocaleLowerCase('ko').trim(),entries=state.master.filter(p=>[p.code,p.name,p.manufacturer,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType),p.lowestPriceCompare?'최저가 비교':''].join(' ').toLocaleLowerCase('ko').includes(query)),lastPage=Math.max(0,Math.ceil(entries.length/10)-1),next=Math.max(0,Math.min(lastPage,state.masterPage+direction));if(next===state.masterPage)return;state.masterPage=next;renderMaster(true);const list=$('master-rows');list.classList.remove('slide-left','slide-right');void list.offsetWidth;list.classList.add(direction>0?'slide-left':'slide-right');};
+  const changeMasterPage=direction=>{const query=$('master-search').value.toLocaleLowerCase('ko').trim(),entries=query?state.master.filter(p=>[p.code,p.name,p.manufacturer,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType),p.lowestPriceCompare?'최저가 비교':''].join(' ').toLocaleLowerCase('ko').includes(query)):[],lastPage=Math.max(0,Math.ceil(entries.length/6)-1),next=Math.max(0,Math.min(lastPage,state.masterPage+direction));if(next===state.masterPage)return;state.masterPage=next;renderMaster(true);const list=$('master-rows');list.classList.remove('slide-left','slide-right');void list.offsetWidth;list.classList.add(direction>0?'slide-left':'slide-right');};
   $('master-prev').onclick=()=>changeMasterPage(-1);$('master-next').onclick=()=>changeMasterPage(1);document.querySelectorAll('[data-master-prev]').forEach(button=>button.onclick=()=>changeMasterPage(-1));document.querySelectorAll('[data-master-next]').forEach(button=>button.onclick=()=>changeMasterPage(1));
   $('clear-master').onclick=clearMaster;
   $('clear-supplier-rules').onclick=clearSupplierRules;
