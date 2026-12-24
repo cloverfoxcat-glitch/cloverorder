@@ -51,7 +51,7 @@ function clearCartRequest(orderId) { const requests=loadPendingCartRequests();if
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
 const initialSyncConfig=loadSyncConfig();
 const initialOrderTombstones=loadOrderTombstones(initialSyncConfig.roomKey);
-const state = { master: loadMaster(), masterPage: 0, deviceMode: 'desktop', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), monthOrders: [], monthOrdersKey: '', cartHistory: loadCartHistory(), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeAudioContext: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeFullCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, desktopBarcodeBuffer: '', desktopBarcodeLastKeyAt: 0, lastDesktopBarcodeCode: '', lastDesktopBarcodeAt: 0, serialPort: null, serialReader: null, serialBuffer: '', serialFrameTimer: null, serialDisconnectHandler: null, serialReconnectPaused: false, serialConnectionPending: false, scannedOrderHighlightId: '', barcodePacks: loadBarcodePacks(), barcodePackVerified: loadBarcodePackVerified(), productManufacturers: loadProductManufacturers(), unitPrices: loadUnitPrices(), supplierMatchMappings: loadSupplierMatchMappings(), supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const state = { master: loadMaster(), masterPage: 0, deviceMode: 'desktop', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), monthOrders: [], monthOrdersKey: '', cartHistory: loadCartHistory(), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, metadataSyncAvailable: null, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], reviewPage: 0, reviewSlideDirection: 1, localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), isAnalyzing: false, image: null, imageUrl: '', pages: [], cropHeight: 100, cameraStream: null, barcodeReader: null, barcodeAudioContext: null, barcodeControls: null, barcodeDetector: null, barcodeDetectorFormats: [], barcodeStarting: false, barcodeScanTimer: null, barcodeLastScanAt: 0, barcodeCanvas: null, barcodeFullCanvas: null, barcodeInvertedCanvas: null, barcodeFrameCount: 0, barcodeEngine: '', barcodeZoomRange: null, barcodeTorchOn: false, barcodeStatusHoldUntil: 0, pendingBarcodeCode: '', selectedBarcodeProductId: '', lastBarcodeCode: '', barcodeResetTimer: null, desktopBarcodeBuffer: '', desktopBarcodeLastKeyAt: 0, lastDesktopBarcodeCode: '', lastDesktopBarcodeAt: 0, serialPort: null, serialReader: null, serialBuffer: '', serialFrameTimer: null, serialDisconnectHandler: null, serialReconnectPaused: false, serialIsConnecting: false, serialReconnectInFlight: false, serialRetryTimer: null, serialAutoStartedAt: 0, scannedOrderHighlightId: '', barcodePacks: loadBarcodePacks(), barcodePackVerified: loadBarcodePackVerified(), productManufacturers: loadProductManufacturers(), unitPrices: loadUnitPrices(), supplierMatchMappings: loadSupplierMatchMappings(), supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 const reviewOrderDrafts=new Map();
 let cartHistorySaveTimer=0;
 function scheduleCartHistorySave() { clearTimeout(cartHistorySaveTimer);cartHistorySaveTimer=setTimeout(()=>{try{localStorage.setItem(CART_HISTORY_KEY,JSON.stringify(state.cartHistory));}catch{}},250); }
@@ -1417,6 +1417,7 @@ function setSerialStatus(message,stateName='disconnected') {
   const button=$('serial-connect-button');if(!button)return;
   const connected=stateName==='connected';button.textContent=connected?'COM port 연결O':'COM port 연결X';button.title=message;button.setAttribute('aria-label',`${button.textContent}: ${message}`);button.dataset.state=stateName;button.classList.toggle('primary',connected);button.classList.toggle('secondary',!connected);
 }
+function serialLog(status,detail='') { console.info('[CloverOrder Serial]',status,detail); }
 function consumeSerialBarcodeText(text) {
   for(const character of text){
     if(character==='\r'||character==='\n'){
@@ -1431,15 +1432,17 @@ function consumeSerialBarcodeText(text) {
   }
 }
 async function readSerialBarcode(port) {
-  const reader=port.readable.getReader();state.serialReader=reader;const decoder=new TextDecoder();
+  let reader=null;const decoder=new TextDecoder();
   try{
+    reader=port.readable.getReader();state.serialReader=reader;
     while(state.serialPort===port){const {value,done}=await reader.read();if(done)break;if(value)consumeSerialBarcodeText(decoder.decode(value,{stream:true}));}
     const remaining=decoder.decode();if(remaining)consumeSerialBarcodeText(remaining);
-  }catch(error){if(state.serialPort===port){state.serialPort=null;setSerialStatus(`COM 연결이 끊겼습니다: ${error.message||'포트 읽기 오류'}`,'error');if(!state.serialReconnectPaused)scheduleSerialReconnect(1000);}}
-  finally{try{reader.releaseLock();}catch{}if(state.serialReader===reader)state.serialReader=null;}
+    if(state.serialPort===port){state.serialPort=null;setSerialStatus('USB CDC 스캐너 읽기 스트림이 종료되었습니다.','error');serialLog('stream-ended','readable stream closed');}
+  }catch(error){if(state.serialPort===port){state.serialPort=null;setSerialStatus(`COM 연결이 끊겼습니다: ${error.message||'포트 읽기 오류'}`,'error');serialLog('stream-error',error.message||String(error));}}
+  finally{try{reader?.releaseLock();}catch{}if(state.serialReader===reader)state.serialReader=null;if(state.serialPort!==port){try{await port.close();}catch{}}if(!state.serialPort&&!state.serialReconnectPaused)scheduleSerialReconnect();}
 }
 async function disconnectSerialBarcode() {
-  const port=state.serialPort;if(!port)return;state.serialReconnectPaused=true;clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';try{await state.serialReader?.cancel();}catch{}try{await port.close();}catch{}setSerialStatus('USB CDC 스캐너 연결 해제됨 · 이 세션 자동 연결 중지');
+  const port=state.serialPort;if(!port)return;state.serialReconnectPaused=true;clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';try{await state.serialReader?.cancel();}catch{}try{await port.close();}catch{}setSerialStatus('USB CDC 스캐너 연결 해제됨 · 이 세션 자동 연결 중지');serialLog('manually-disconnected');
 }
 function rememberedSerialPortInfo() { try { return JSON.parse(localStorage.getItem(SERIAL_PORT_INFO_KEY)||'null'); } catch { return null; } }
 function serialPortMatchesInfo(port,info) {
@@ -1448,40 +1451,42 @@ function serialPortMatchesInfo(port,info) {
   return (hasVendor||hasProduct)&&(!hasVendor||actual.usbVendorId===info.usbVendorId)&&(!hasProduct||actual.usbProductId===info.usbProductId);
 }
 async function openSerialBarcodePort(port,{automatic=false}={}) {
-  if(state.serialPort===port)return true;if(state.serialPort||state.serialConnectionPending)return false;
-  state.serialConnectionPending=true;
+  if(state.serialPort===port){if(port.readable){setSerialStatus('USB CDC 스캐너 연결됨','connected');if(!state.serialReader&&!port.readable.locked)void readSerialBarcode(port);return true;}state.serialPort=null;}if(state.serialPort||state.serialIsConnecting)return false;
+  state.serialIsConnecting=true;
   const savedBaudRate=Number(localStorage.getItem(SERIAL_BAUD_RATE_KEY)),baudRate=[9600,115200,57600,38400,19200].includes(savedBaudRate)?savedBaudRate:9600;
   try{
-    await port.open({baudRate,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});state.serialPort=port;
-    clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;state.serialAutoRetryAttempts=0;
+    if(port.readable){state.serialPort=port;clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;setSerialStatus(`USB CDC 스캐너 연결됨${automatic?' · 자동 연결':''}`,'connected');serialLog('already-readable',port.readable.locked?'existing reader owns stream':'starting reader');if(!port.readable.locked)void readSerialBarcode(port);return true;}
+    serialLog('open-attempt',`automatic=${automatic} baudRate=${baudRate}`);await port.open({baudRate,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});state.serialPort=port;
+    clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;
     const info=port.getInfo?.()||{};localStorage.setItem(SERIAL_PORT_INFO_KEY,JSON.stringify({usbVendorId:info.usbVendorId??null,usbProductId:info.usbProductId??null}));localStorage.setItem(SERIAL_BAUD_RATE_KEY,String(baudRate));
-    setSerialStatus(`USB CDC 스캐너 연결됨 · ${baudRate} baud${automatic?' · 자동 연결':''}`,'connected');void readSerialBarcode(port);return true;
-  }catch(error){setSerialStatus(`COM 연결 실패: ${error.message||'포트를 확인하세요.'}`,'error');return false;}
-  finally{state.serialConnectionPending=false;}
+    setSerialStatus(`USB CDC 스캐너 연결됨 · ${baudRate} baud${automatic?' · 자동 연결':''}`,'connected');serialLog('connected',`baudRate=${baudRate} automatic=${automatic}`);void readSerialBarcode(port);return true;
+  }catch(error){setSerialStatus(`COM 연결 실패: ${error.message||'포트를 확인하세요.'}`,'error');serialLog('open-failed',error.message||String(error));return false;}
+  finally{state.serialIsConnecting=false;}
 }
-function scheduleSerialReconnect(delay=null) {
+function scheduleSerialReconnect() {
   if(state.serialRetryTimer||state.serialPort||state.serialReconnectPaused||!('serial' in navigator))return;
-  const wait=Number.isFinite(delay)?delay:(Number(state.serialAutoRetryAttempts||0)<10?1000:3000);
+  const wait=Date.now()-Number(state.serialAutoStartedAt||Date.now())<60000?1500:5000;
   state.serialRetryTimer=setTimeout(()=>{state.serialRetryTimer=null;void reconnectRememberedSerialBarcode();},wait);
 }
 async function reconnectRememberedSerialBarcode(connectingPort=null) {
-  if(state.serialPort||state.serialConnectionPending||state.serialReconnectPaused||state.serialReconnectInFlight||!('serial' in navigator))return false;
+  if(state.serialPort||state.serialIsConnecting||state.serialReconnectPaused||state.serialReconnectInFlight||!('serial' in navigator))return false;
   clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;state.serialReconnectInFlight=true;let connected=false;
   try{
     const ports=await navigator.serial.getPorts();
-    if(state.serialPort||state.serialConnectionPending||state.serialReconnectPaused)return false;
-    if(!ports.length){setSerialStatus('허용된 COM 포트가 없습니다. 리더기를 연결하고 COM 포트 연결을 눌러 권한을 허용하세요.','disconnected');state.serialAutoRetryAttempts=Number(state.serialAutoRetryAttempts||0)+1;return false;}
+    serialLog('getPorts',`count=${ports.length}`);
+    if(state.serialPort||state.serialIsConnecting||state.serialReconnectPaused)return false;
+    if(!ports.length){setSerialStatus('허용된 COM 포트가 없습니다. 리더기를 연결하고 COM 포트 연결을 눌러 권한을 허용하세요.','disconnected');serialLog('not-connected','no authorized ports');return false;}
     const remembered=rememberedSerialPortInfo(),matching=ports.filter(port=>serialPortMatchesInfo(port,remembered));
     const port=connectingPort&&ports.includes(connectingPort)&&(!remembered||serialPortMatchesInfo(connectingPort,remembered))?connectingPort:matching[0]||ports[0];
-    connected=await openSerialBarcodePort(port,{automatic:true});if(!connected)state.serialAutoRetryAttempts=Number(state.serialAutoRetryAttempts||0)+1;return connected;
-  }catch(error){state.serialAutoRetryAttempts=Number(state.serialAutoRetryAttempts||0)+1;setSerialStatus(`자동 COM 연결 실패: ${error.message||'COM 포트 연결을 눌러 주세요.'}`,'error');return false;}
+    connected=await openSerialBarcodePort(port,{automatic:true});if(!connected)serialLog('retry-scheduled','port.open returned false');return connected;
+  }catch(error){setSerialStatus(`자동 COM 연결 실패: ${error.message||'COM 포트 연결을 눌러 주세요.'}`,'error');serialLog('getPorts-failed',error.message||String(error));return false;}
   finally{state.serialReconnectInFlight=false;if(!connected&&!state.serialPort&&!state.serialReconnectPaused)scheduleSerialReconnect();}
 }
 async function connectSerialBarcode() {
   if(state.serialPort){await disconnectSerialBarcode();return;}
   if(!('serial' in navigator)){setSerialStatus('이 Browser는 Web Serial을 지원하지 않습니다. 최신 Chrome/Edge를 사용하세요.','error');return;}
   if(!window.isSecureContext){setSerialStatus('HTTPS 보안 연결에서만 COM 포트를 사용할 수 있습니다.','error');return;}
-  state.serialReconnectPaused=false;state.serialAutoRetryAttempts=0;clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;const button=$('serial-connect-button');button.disabled=true;setSerialStatus('COM 포트 선택 대기 중…','connecting');
+  state.serialReconnectPaused=false;clearTimeout(state.serialRetryTimer);state.serialRetryTimer=null;const button=$('serial-connect-button');button.disabled=true;setSerialStatus('COM 포트 선택 대기 중…','connecting');
   try{
     const port=await navigator.serial.requestPort();await openSerialBarcodePort(port);
   }catch(error){setSerialStatus(error.name==='NotFoundError'?'COM 포트 선택이 취소되었습니다.':`COM 연결 실패: ${error.message||'설정을 확인하세요.'}`,'error');}
@@ -1490,7 +1495,7 @@ async function connectSerialBarcode() {
 function bindSerialBarcode() {
   $('serial-connect-button').onclick=connectSerialBarcode;
   if(!('serial' in navigator))setSerialStatus('Web Serial 미지원 · Chrome/Edge 최신 버전 필요','unsupported');
-  if('serial' in navigator){state.serialDisconnectHandler=event=>{if(state.serialPort===event.target){state.serialPort=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';state.serialAutoRetryAttempts=0;setSerialStatus('USB CDC 스캐너가 분리되었습니다.','error');if(!state.serialReconnectPaused)scheduleSerialReconnect(1000);return;}if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);};navigator.serial.addEventListener('disconnect',state.serialDisconnectHandler);navigator.serial.addEventListener('connect',event=>{if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);});void reconnectRememberedSerialBarcode();}
+  if('serial' in navigator){state.serialAutoStartedAt=Date.now();state.serialDisconnectHandler=event=>{if(state.serialPort===event.target){const port=state.serialPort,reader=state.serialReader;state.serialPort=null;state.serialReader=null;clearTimeout(state.serialFrameTimer);state.serialFrameTimer=null;state.serialBuffer='';setSerialStatus('USB CDC 스캐너가 분리되었습니다.','error');serialLog('disconnected',port?.getInfo?.()||'USB device removed');void (async()=>{try{await reader?.cancel();}catch{}try{await port.close();}catch{}if(!state.serialReconnectPaused)void reconnectRememberedSerialBarcode();})();return;}if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);};navigator.serial.addEventListener('disconnect',state.serialDisconnectHandler);navigator.serial.addEventListener('connect',event=>{serialLog('usb-connect',event.target?.getInfo?.()||'device connected');if(!state.serialReconnectPaused&&!state.serialPort)void reconnectRememberedSerialBarcode(event.target);});serialLog('startup','automatic getPorts connection begins immediately');void reconnectRememberedSerialBarcode();}
   window.addEventListener('pagehide',()=>{if(!state.serialPort)return;const port=state.serialPort;state.serialPort=null;void state.serialReader?.cancel().catch(()=>{});void port.close().catch(()=>{});});
 }
 function revealScannedOrder(order) {
@@ -1988,7 +1993,6 @@ function bindCartHistory() {
 
 function bind() {
   bindCompositionGuards();
-  bindSerialBarcode();
   document.addEventListener('keydown',handleDesktopBarcodeKeydown);
   window.addEventListener('storage',event=>{if(event.key!==`${ORDER_TOMBSTONE_PREFIX}${state.syncConfig.roomKey}`||!event.newValue)return;try{const ids=JSON.parse(event.newValue);if(Array.isArray(ids))receiveOrderTombstones(ids.map(String));}catch{}});
   updateMetadataSyncHint();
@@ -2047,4 +2051,4 @@ function bind() {
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&state.syncClient)syncNow();});
 }
 
-applySupplierRulesToMaster({notify:false});bind();renderMaster();refreshOrders();updateCounts();initializeSync();
+bindSerialBarcode();applySupplierRulesToMaster({notify:false});bind();renderMaster();refreshOrders();updateCounts();initializeSync();
