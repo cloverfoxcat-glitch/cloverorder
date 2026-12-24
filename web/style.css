@@ -632,7 +632,7 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .cart-order-row.has-extension-error .retry-error{white-space:normal;overflow-wrap:anywhere}
 
 /* Compact, fixed-size master search dialog */
-.master-list-dialog[open]{display:flex;flex-direction:column;width:min(760px,calc(100vw - 32px));height:min(660px,calc(100dvh - 32px));max-height:calc(100dvh - 32px)}
+.master-list-dialog[open]{display:flex;flex-direction:column;width:min(760px,calc(100vw - 32px));height:min(760px,calc(100dvh - 32px));max-height:calc(100dvh - 32px)}
 .master-list-dialog[open]>.master-toolbar,.master-list-dialog[open]>.review-page-toolbar{flex:0 0 auto}
 .master-list-dialog[open] .master-list{flex:1 1 auto;min-height:0;max-height:none}
 .master-search-empty{grid-column:1/-1;display:grid;place-items:center;min-height:140px;margin:0;color:#77817a;text-align:center;font-size:13px}
