@@ -251,7 +251,7 @@ function saveMissingUnitPricesDialog() {
   state.unitPrices={...state.unitPrices,...updates};persistUnitPrices();$('missing-unit-prices-dialog').close();refreshOrders();toast(`${count}개 품목 단가를 저장했습니다.`);
 }
 function productManufacturerKeys(product) { return [`id:${String(product?.id||'').trim()}`,`code:${canonical(product?.code||'')}`].filter(key=>!key.endsWith(':')); }
-function manufacturerFromSettings(product) { const map=normalizeProductManufacturers(state.productManufacturers);for(const key of productManufacturerKeys(product)){if(map[key])return map[key];}return ''; }
+function manufacturerFromSettings(product) { const map=state.productManufacturers||{};for(const key of productManufacturerKeys(product)){if(map[key])return map[key];}return ''; }
 function restoreProductManufacturer(product,overwrite=false) { if(!product)return '';const stored=manufacturerFromSettings(product);if(stored&&(overwrite||!String(product.manufacturer||'').trim()))product.manufacturer=stored;return String(product.manufacturer||'').trim(); }
 function collectProductManufacturers(products=state.master,{sync=true}={}) { const next=normalizeProductManufacturers(state.productManufacturers);for(const product of products||[]){const manufacturer=String(product?.manufacturer||'').trim();if(!manufacturer)continue;for(const key of productManufacturerKeys(product))next[key]=manufacturer;}if(JSON.stringify(next)===JSON.stringify(state.productManufacturers))return false;state.productManufacturers=next;persistSupplierSettingsLocally(new Date().toISOString());if(sync)void syncSupplierSettingsToSupabase();return true; }
 function supplierSettingsRow() {
@@ -373,8 +373,8 @@ function loadMasterForRoom(roomKey) {
   return [];
 }
 function loadMaster() { return loadMasterForRoom(loadSyncConfig().roomKey); }
-function storeMasterCache() { state.master=deduplicateMasterProducts(state.master.filter(product=>product.id!==SUPPLIER_SETTINGS_PRODUCT_ID&&product.code!=='__CLOVER_SETTINGS__'));masterIndexSource=null;clearTimeout(masterCacheSaveTimer);masterCacheSaveTimer=setTimeout(()=>{const value=JSON.stringify(state.master);localStorage.setItem(MASTER_KEY,value);localStorage.setItem(`${MASTER_ROOM_PREFIX}${state.syncConfig.roomKey}`,value);localStorage.setItem(MASTER_ROOM_CURRENT_KEY,state.syncConfig.roomKey);},500); }
-function saveMaster(changedIds = state.master.map(p => p.id)) { const now=new Date().toISOString(),beforeIds=new Set(state.master.map(p=>p.id));for(const p of state.master)if(changedIds.includes(p.id))p.updatedAt=now;state.master=deduplicateMasterProducts(state.master);const keepIds=new Set(state.master.map(p=>p.id)),removedIds=[...beforeIds].filter(id=>!keepIds.has(id));collectProductManufacturers(state.master);storeMasterCache();renderMaster();updateCounts();queueMasterSync(changedIds.filter(id=>keepIds.has(id)));deleteSupabaseMasterIds(removedIds); }
+function storeMasterCache({deduplicate=true}={}) { const products=state.master.filter(product=>product.id!==SUPPLIER_SETTINGS_PRODUCT_ID&&product.code!=='__CLOVER_SETTINGS__');state.master=deduplicate?deduplicateMasterProducts(products):products;masterIndexSource=null;clearTimeout(masterCacheSaveTimer);masterCacheSaveTimer=setTimeout(()=>{const value=JSON.stringify(state.master);localStorage.setItem(MASTER_KEY,value);localStorage.setItem(`${MASTER_ROOM_PREFIX}${state.syncConfig.roomKey}`,value);localStorage.setItem(MASTER_ROOM_CURRENT_KEY,state.syncConfig.roomKey);},500); }
+function saveMaster(changedIds = state.master.map(p => p.id),{deduplicate=true,collectManufacturers=true}={}) { const now=new Date().toISOString(),changedSet=new Set(changedIds),beforeIds=new Set(state.master.map(p=>p.id));for(const p of state.master)if(changedSet.has(p.id))p.updatedAt=now;if(deduplicate)state.master=deduplicateMasterProducts(state.master);const keepIds=new Set(state.master.map(p=>p.id)),removedIds=[...beforeIds].filter(id=>!keepIds.has(id));if(collectManufacturers)collectProductManufacturers(state.master);storeMasterCache({deduplicate:false});renderMaster();updateCounts();queueMasterSync([...changedSet].filter(id=>keepIds.has(id)));deleteSupabaseMasterIds(removedIds); }
 function syncStatus(label, connected=false) {
   state.syncReady=connected;
   if($('sync-status')){$('sync-status').textContent=label;$('sync-status').classList.toggle('is-online',connected);}
@@ -852,8 +852,18 @@ function normalizeAttemptedSuppliers(value) { return [...new Set((Array.isArray(
 function supplierRuleFor(productOrName) {
   if(productOrName&&typeof productOrName==='object')restoreProductManufacturer(productOrName,true);
   const text=canonical(typeof productOrName==='string'?productOrName:[productOrName?.name,productOrName?.manufacturer,productOrName?.code].filter(Boolean).join(' '));
-  return state.supplierRules.find(rule=>text.includes(canonical(rule.keyword)))||null;
+  return findCompiledSupplierRule(text);
 }
+let supplierRuleSource=null,compiledSupplierRuleIndex={rules:[],nodes:[{next:new Map(),fail:0,bestIndex:Number.POSITIVE_INFINITY}]};
+function compiledSupplierRules(){
+  if(supplierRuleSource===state.supplierRules)return compiledSupplierRuleIndex;
+  const rules=(state.supplierRules||[]).map(value=>({key:canonical(value.keyword),value})).filter(rule=>rule.key),nodes=[{next:new Map(),fail:0,bestIndex:Number.POSITIVE_INFINITY}];
+  rules.forEach((rule,index)=>{let node=0;for(const char of rule.key){let next=nodes[node].next.get(char);if(next===undefined){next=nodes.length;nodes[node].next.set(char,next);nodes.push({next:new Map(),fail:0,bestIndex:Number.POSITIVE_INFINITY});}node=next;}nodes[node].bestIndex=Math.min(nodes[node].bestIndex,index);});
+  const queue=[];for(const child of nodes[0].next.values())queue.push(child);
+  for(let head=0;head<queue.length;head++){const parent=queue[head];for(const [char,child] of nodes[parent].next){let fallback=nodes[parent].fail;while(fallback&&!nodes[fallback].next.has(char))fallback=nodes[fallback].fail;nodes[child].fail=nodes[fallback].next.get(char)??0;nodes[child].bestIndex=Math.min(nodes[child].bestIndex,nodes[nodes[child].fail].bestIndex);queue.push(child);}}
+  compiledSupplierRuleIndex={rules,nodes};supplierRuleSource=state.supplierRules;return compiledSupplierRuleIndex;
+}
+function findCompiledSupplierRule(text,index=compiledSupplierRules()){if(index.rules.length<=8){for(const rule of index.rules)if(text.includes(rule.key))return rule.value;return null;}let node=0,best=Number.POSITIVE_INFINITY;for(const char of text){while(node&&!index.nodes[node].next.has(char))node=index.nodes[node].fail;node=index.nodes[node].next.get(char)??0;best=Math.min(best,index.nodes[node].bestIndex);}return Number.isFinite(best)?index.rules[best].value:null;}
 function ensureSupplierRuleFromProduct(product) { if(product?.supplierSource!=='rule'||!product.supplierRuleKeyword||!product.supplier)return;const exists=state.supplierRules.some(rule=>canonical(rule.keyword)===canonical(product.supplierRuleKeyword));if(!exists){state.supplierRules.push({keyword:product.supplierRuleKeyword,supplier:normalizeOrderSupplier(product.supplier),fixed:!!product.fixedSupplier});saveSupplierRules();} }
 function assignedSupplier(productOrName,explicit='') {
   if(explicit)return normalizeOrderSupplier(explicit);
@@ -868,10 +878,11 @@ function defaultOrderSupplier(productOrName,explicit='') {
 function isSupplierFixed(productOrName) { const rule=supplierRuleFor(productOrName);return !!(rule?.fixed&&(!productOrName?.supplier||normalizeOrderSupplier(productOrName.supplier)===rule.supplier)); }
 function orderCanEnterCart(order) { return !!(!order.matchNeedsReview&&String(order.pack||'').trim()&&(order.lowestPriceCompare||ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier)))&&Number.isInteger(Number(order.quantity))&&Number(order.quantity)>0); }
 function orderNeedsLowestPriceCompare(order) { const digits=String(order.code||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,'');return !!(order.lowestPriceCompare||!/^\d{6,}$/.test(digits)||!orderPrice(order)); }
-function applySupplierRulesToOrders(orders=state.orders) {
-  const changed=[],productsById=new Map(state.master.map(item=>[item.id,item]));for(const order of orders||[]){if(order.supplierManuallySelected)continue;const product=productsById.get(order.productId)||findProduct(order),rule=product&&supplierRuleFor(product);if(!rule||normalizeOrderSupplier(order.supplier)===rule.supplier)continue;order.supplier=rule.supplier;order.fixedSupplier=!!rule.fixed;order.status=orderCanEnterCart(order)?'확정':'검토 필요';order.updatedAt=new Date().toISOString();changed.push(order.id);}
+function applySupplierRulesToOrders(orders=state.orders,matchedRules=null) {
+  const changed=[],productsById=new Map(state.master.map(item=>[item.id,item])),fallbackRules=compiledSupplierRules();for(const order of orders||[]){if(order.supplierManuallySelected)continue;const product=productsById.get(order.productId)||findProduct(order),rule=product&&(matchedRules?matchedRules.get(product.id)||null:supplierRuleForCompiled(product,fallbackRules));if(!rule||normalizeOrderSupplier(order.supplier)===rule.supplier)continue;order.supplier=rule.supplier;order.fixedSupplier=!!rule.fixed;order.status=orderCanEnterCart(order)?'확정':'검토 필요';order.updatedAt=new Date().toISOString();changed.push(order.id);}
   if(changed.length)saveOrders(changed);return changed;
 }
+function supplierRuleForCompiled(product,rules,restore=true){if(restore)restoreProductManufacturer(product,true);const text=canonical([product?.name,product?.manufacturer,product?.code].filter(Boolean).join(' '));return findCompiledSupplierRule(text,rules);}
 function readyCartOrders(orders=visibleOrders()) { return orders.filter(orderCanEnterCart); }
 function reviewOrders(orders=visibleOrders()) { return orders.filter(order=>!orderCanEnterCart(order)); }
 function ordersForSupplier(supplier,orders=readyCartOrders()) { return orders.filter(order=>normalizeOrderSupplier(order.supplier)===supplier); }
@@ -955,10 +966,9 @@ function saveSupplierRule() {
   delete $('supplier-rule-save').dataset.editIndex;$('supplier-rule-save').textContent='규칙 등록';$('supplier-rule-keyword').value='';$('supplier-rule-vendor').value='';saveSupplierRules();applySupplierRulesToMaster({notify:false});toast('거래처 규칙을 저장하고 일치 품목에 적용했습니다.');
 }
 function applySupplierRulesToMaster({notify=true}={}) {
-  for(const product of state.master)restoreProductManufacturer(product,true);
-  const changed=[];for(const product of state.master){const rule=supplierRuleFor(product);if(rule&&(product.supplier!==rule.supplier||product.supplierSource!=='rule'||product.fixedSupplier!==!!rule.fixed)){product.supplier=rule.supplier;product.supplierSource='rule';product.supplierRuleKeyword=rule.keyword;product.fixedSupplier=!!rule.fixed;changed.push(product.id);}}
-  if(changed.length){saveMaster(changed);if(notify)toast(`${changed.length}개 품목에 거래처 규칙을 적용했습니다.`);}else if(notify)toast('적용할 약품이 없습니다.');
-  applySupplierRulesToOrders();
+  const changed=[],matchedRules=new Map(),rules=compiledSupplierRules(),manufacturerMap=state.productManufacturers||{};let needsManufacturerCollect=false;for(const product of state.master){restoreProductManufacturer(product,true);const manufacturer=String(product.manufacturer||'').trim();if(manufacturer&&productManufacturerKeys(product).some(key=>manufacturerMap[key]!==manufacturer))needsManufacturerCollect=true;const rule=supplierRuleForCompiled(product,rules,false);if(rule)matchedRules.set(product.id,rule);if(rule&&(product.supplier!==rule.supplier||product.supplierSource!=='rule'||product.fixedSupplier!==!!rule.fixed)){product.supplier=rule.supplier;product.supplierSource='rule';product.supplierRuleKeyword=rule.keyword;product.fixedSupplier=!!rule.fixed;changed.push(product.id);}}
+  if(changed.length){saveMaster(changed,{deduplicate:false,collectManufacturers:needsManufacturerCollect});if(notify)toast(`${changed.length}개 품목에 거래처 규칙을 적용했습니다.`);}else if(notify)toast('적용할 약품이 없습니다.');
+  applySupplierRulesToOrders(state.orders,matchedRules);
   return changed;
 }
 
@@ -1998,7 +2008,7 @@ function bind() {
   document.addEventListener('keydown',handleDesktopBarcodeKeydown);
   window.addEventListener('storage',event=>{if(event.key!==`${ORDER_TOMBSTONE_PREFIX}${state.syncConfig.roomKey}`||!event.newValue)return;try{const ids=JSON.parse(event.newValue);if(Array.isArray(ids))receiveOrderTombstones(ids.map(String));}catch{}});
   updateMetadataSyncHint();
-  renderSupplierRules();renderSupplierPriority();
+  // Supplier settings DOM is built on demand when its tab is opened.
   $('today').textContent=displayTodayDate();
   window.addEventListener('message',extensionMessage);pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>25000){state.extensionConnected=false;updateBottomBar();}pingExtension();},10000);
   $('supplier-match-close').onclick=()=>$('supplier-match-dialog').close();
