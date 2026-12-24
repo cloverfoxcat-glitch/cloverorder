@@ -823,7 +823,7 @@ function resolveProductMatch(item) {
   if(exact.length===1){if(hasCode)return{product:null,candidates:[{product:exact[0],score:100,reason:'보험코드와 약품명 불일치'}],matchNeedsReview:true,source:'code-name-mismatch'};return{product:exact[0],candidates:[],matchNeedsReview:false,source:'exact'};}
   if(exact.length>1)return{product:null,candidates:exact.slice(0,5).map(product=>({product,score:100,reason:'정확한 이름 중복'})),matchNeedsReview:true,source:'ambiguous'};
   if(names.every(name=>name.length<2))return{product:null,candidates:[],matchNeedsReview:false,source:'none'};
-  const included=state.master.filter(product=>medicineNamesStartCompatible(item.name,productNames(product))&&terms(product).some(term=>names.some(name=>term.includes(name))));
+  const included=state.master.filter(product=>medicineNamesStartCompatible(item.name,productNames(product))&&medicineNameKeys(productNames(product)).some(term=>names.some(name=>term.includes(name))));
   if(included.length===1&&hasCode)return{product:null,candidates:[{product:included[0],score:80,reason:'보험코드와 약품명 불일치'}],matchNeedsReview:true,source:'code-name-mismatch'};
   if(included.length===1)return{product:included[0],candidates:[],matchNeedsReview:false,source:'included'};
   if(included.length>1)return{product:null,candidates:included.slice(0,5).map(product=>({product,score:80,reason:'약품명 부분 일치'})),matchNeedsReview:true,source:'ambiguous'};
@@ -2055,11 +2055,14 @@ function bind() {
 
 async function initializeApp(){
   const started=performance.now(),phases={};let mark=performance.now();
-  bindSerialBarcode();phases.serialKickoff=Math.round(performance.now()-mark);
-  mark=performance.now();bind();refreshOrders(true);updateCounts();phases.visibleOrders=Math.round(performance.now()-mark);
+  try{bindSerialBarcode();}catch(error){console.error('[CloverOrder Serial] startup failed',error);}
+  phases.serialKickoff=Math.round(performance.now()-mark);
+  mark=performance.now();try{bind();}catch(error){console.error('[CloverOrder Init] bind failed',error);}
+  try{refreshOrders(true);updateCounts();}catch(error){console.error('[CloverOrder Init] first render failed',error);const target=$('vendor-cart-groups');if(target)target.innerHTML='<p class="small center">주문 화면을 불러오지 못했습니다. 새로고침 후에도 계속되면 개발자 도구 로그를 확인하세요.</p>';}
+  phases.visibleOrders=Math.round(performance.now()-mark);
   await new Promise(resolve=>setTimeout(resolve,0));
-  mark=performance.now();applySupplierRulesToMaster({notify:false});phases.initialRules=Math.round(performance.now()-mark);
-  mark=performance.now();void initializeSync();phases.syncKickoff=Math.round(performance.now()-mark);
+  mark=performance.now();try{applySupplierRulesToMaster({notify:false});}catch(error){console.error('[CloverOrder Init] supplier rules failed',error);}phases.initialRules=Math.round(performance.now()-mark);
+  mark=performance.now();try{void initializeSync();}catch(error){console.error('[CloverOrder Init] sync startup failed',error);}phases.syncKickoff=Math.round(performance.now()-mark);
   console.info('[CloverOrder Perf]',JSON.stringify({startupMs:Math.round(performance.now()-started),...phases}));
 }
 window.addEventListener('pagehide',()=>{if(masterCacheSaveTimer){clearTimeout(masterCacheSaveTimer);const value=JSON.stringify(state.master);localStorage.setItem(MASTER_KEY,value);localStorage.setItem(`${MASTER_ROOM_PREFIX}${state.syncConfig.roomKey}`,value);localStorage.setItem(MASTER_ROOM_CURRENT_KEY,state.syncConfig.roomKey);}if(orderCacheSaveTimer){clearTimeout(orderCacheSaveTimer);localStorage.setItem(`${ORDER_CACHE_PREFIX}${state.syncConfig.roomKey}`,JSON.stringify(state.orders));}});
