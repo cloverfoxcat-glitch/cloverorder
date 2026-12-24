@@ -852,11 +852,6 @@ function removeSupplierRules(indexes) {
   for(const product of state.master){if(product.supplierSource==='rule'&&keywords.has(canonical(product.supplierRuleKeyword))){product.supplier='';product.supplierSource='';product.supplierRuleKeyword='';product.fixedSupplier=false;changed.push(product.id);}}
   saveSupplierRules();if(changed.length)saveMaster(changed);
 }
-function clearSupplierRules() {
-  if(!state.supplierRules.length)return toast('삭제할 거래처 규칙이 없습니다.');
-  if(!confirm(`등록된 거래처 규칙 ${state.supplierRules.length}개를 모두 삭제할까요?`))return;
-  removeSupplierRules(state.supplierRules.map((_,index)=>index));toast('거래처 규칙을 모두 삭제했습니다.');
-}
 function renderSupplierPriority() {
   const target=$('supplier-priority-list');if(!target)return;
   state.supplierPriority=normalizeSupplierPriority(state.supplierPriority);
@@ -1555,7 +1550,6 @@ function bind() {
   const changeMasterPage=direction=>{const query=$('master-search').value.toLocaleLowerCase('ko').trim(),entries=query?state.master.filter(p=>[p.code,p.name,p.manufacturer,...p.barcodes,...p.packs,p.supplier,typeLabel(p.orderType),p.lowestPriceCompare?'최저가 비교':''].join(' ').toLocaleLowerCase('ko').includes(query)):[],lastPage=Math.max(0,Math.ceil(entries.length/6)-1),next=Math.max(0,Math.min(lastPage,state.masterPage+direction));if(next===state.masterPage)return;state.masterPage=next;renderMaster(true);const list=$('master-rows');list.classList.remove('slide-left','slide-right');void list.offsetWidth;list.classList.add(direction>0?'slide-left':'slide-right');};
   $('master-prev').onclick=()=>changeMasterPage(-1);$('master-next').onclick=()=>changeMasterPage(1);document.querySelectorAll('[data-master-prev]').forEach(button=>button.onclick=()=>changeMasterPage(-1));document.querySelectorAll('[data-master-next]').forEach(button=>button.onclick=()=>changeMasterPage(1));
   $('clear-master').onclick=clearMaster;
-  $('clear-supplier-rules').onclick=clearSupplierRules;
   $('product-name').oninput=()=>renderProductNameOptions($('product-name').value);$('product-name').onfocus=()=>renderProductNameOptions($('product-name').value);$('product-name').onblur=()=>setTimeout(()=>{$('product-name-options').hidden=true;},140);
   $('product-form').onsubmit=e=>{e.preventDefault();const id=$('product-id').value||crypto.randomUUID(),previous=state.master.find(x=>x.id===id),supplier=$('product-supplier').value.trim();const product=normalizeProduct({id,code:$('product-code').value,name:$('product-name').value,manufacturer:$('product-manufacturer').value,barcodes:$('product-barcodes').value,packs:$('product-packs').value,orderType:$('product-lowest-price-compare').checked?'lowest_price':$('product-type').value,lowestPriceCompare:$('product-lowest-price-compare').checked,supplier,supplierSource:previous&&previous.supplier===supplier?previous.supplierSource:(supplier?'manual':''),updatedAt:new Date().toISOString()});const i=state.master.findIndex(x=>x.id===id);if(i<0)state.master.push(product);else{product.fixedSupplier=!!state.master[i].fixedSupplier;state.master[i]=product;}const rule=supplierRuleFor(product);if(!product.supplier&&rule){product.supplier=rule.supplier;product.supplierSource='rule';product.fixedSupplier=!!rule.fixed;product.supplierRuleKeyword=rule.keyword;}else if(product.supplier&&product.supplierSource!=='rule')product.fixedSupplier=false;saveMaster([id]);$('product-dialog').close();toast('전체 약품 목록에 저장했습니다.');};
   $('master-search').oninput=handleMasterSearchInput;$('export-master-csv').onclick=exportMasterCsv;
