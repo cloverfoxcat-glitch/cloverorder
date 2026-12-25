@@ -3,6 +3,7 @@ const MASTER_ROOM_PREFIX = 'cloverorder.master.room.v1:';
 const MASTER_ROOM_CURRENT_KEY = 'cloverorder.master.room.current.v1';
 const SYNC_CONFIG_KEY = 'cloverorder.supabase.config.v1';
 const ORDER_CACHE_PREFIX = 'cloverorder.orders.cache.v1:';
+const ORDER_OUTBOX_PREFIX = 'cloverorder.orders.outbox.v1:';
 const ORDER_TOMBSTONE_PREFIX = 'cloverorder.orders.deleted.v1:';
 const ORDER_DELETE_PENDING_PREFIX = 'cloverorder.orders.delete-pending.v1:';
 const CART_REQUESTS_KEY = 'cloverorder.cart-requests.v1';
@@ -39,6 +40,10 @@ function loadCartHistory() { try { const stored=JSON.parse(localStorage.getItem(
 function displayTodayDate() { const dateParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'numeric',day:'numeric'}).formatToParts(new Date()),get=type=>Number(dateParts.find(part=>part.type===type)?.value);const weekday=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',weekday:'short'}).format(new Date());return `${get('year')}.${get('month')}.${get('day')} ${weekday}`; }
 function isTodayOrderDate(date) { return typeof date==='string'&&date===todayLocal(); }
 function loadCachedOrders(roomKey) { try { const rows=JSON.parse(localStorage.getItem(`${ORDER_CACHE_PREFIX}${roomKey}`)||'[]');return Array.isArray(rows)?rows.filter(o=>isTodayOrderDate(o.workDate)).map(order=>({...order,lastAddedAt:Number(order.lastAddedAt)||Date.parse(order.createdAt||order.updatedAt||'')||Date.now()})):[]; } catch { return []; } }
+function loadOrderOutboxState(roomKey) { try { const stored=JSON.parse(localStorage.getItem(`${ORDER_OUTBOX_PREFIX}${roomKey}`)||'null');if(Array.isArray(stored))return{pending:stored.map(row=>row?.order?row:{id:row?.id,revision:'legacy',order:row}),incoming:[]};return{pending:Array.isArray(stored?.pending)?stored.pending:[],incoming:Array.isArray(stored?.incoming)?stored.incoming:[]}; } catch { return{pending:[],incoming:[]}; } }
+function loadPendingOrderUpserts(roomKey) { return loadOrderOutboxState(roomKey).pending.filter(row=>row.order?.id); }
+function loadLocalOrders(roomKey,tombstones) { const cached=loadCachedOrders(roomKey),pending=loadPendingOrderUpserts(roomKey),pendingIds=new Set(pending.map(row=>row.order.id)),byId=new Map(cached.filter(order=>!tombstones.has(order.id)).map(order=>[order.id,order]));for(const row of pending)if(!tombstones.has(row.order.id))byId.set(row.order.id,row.order);const pendingRows=pending.map(row=>byId.get(row.order.id)).filter(Boolean).sort(compareIncomingOrderPlacement);return [...pendingRows,...[...byId.values()].filter(order=>!pendingIds.has(order.id))]; }
+function loadIncomingOrderQueue(roomKey) { return loadOrderOutboxState(roomKey).incoming.filter(order=>order?.id); }
 function loadOrderTombstones(roomKey) { try { const ids=JSON.parse(localStorage.getItem(`${ORDER_TOMBSTONE_PREFIX}${roomKey}`)||'[]');return new Set(Array.isArray(ids)?ids.map(String):[]); } catch { return new Set(); } }
 function loadPendingOrderDeletes(roomKey) { try { const ids=JSON.parse(localStorage.getItem(`${ORDER_DELETE_PENDING_PREFIX}${roomKey}`)||'[]');return new Set(Array.isArray(ids)?ids.map(String):[]); } catch { return new Set(); } }
 function loadPendingCartRequests() { try { const requests=JSON.parse(localStorage.getItem(CART_REQUESTS_KEY)||'{}');return requests&&typeof requests==='object'&&!Array.isArray(requests)?requests:{}; } catch { return {}; } }
@@ -49,7 +54,8 @@ function clearCartRequest(orderId) { const requests=loadPendingCartRequests();if
 function getDeviceId() { let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(DEVICE_KEY,id);}return id; }
 const initialSyncConfig=loadSyncConfig();
 const initialOrderTombstones=loadOrderTombstones(initialSyncConfig.roomKey);
-const state = { master: loadMaster(), masterPage: 0, deviceMode: 'desktop', orders: loadCachedOrders(initialSyncConfig.roomKey).filter(order=>!initialOrderTombstones.has(order.id)), monthOrders: [], monthOrdersKey: '', cartHistory: loadCartHistory(), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), desktopBarcodeBuffer: '', desktopBarcodeLastKeyAt: 0, lastDesktopBarcodeCode: '', lastDesktopBarcodeAt: 0, serialPort: null, serialReader: null, serialBuffer: '', serialFrameTimer: null, serialDisconnectHandler: null, serialReconnectPaused: false, serialIsConnecting: false, serialReconnectInFlight: false, serialRetryTimer: null, serialAutoStartedAt: 0, scannedOrderHighlightId: '', barcodePacks: loadBarcodePacks(), barcodePackVerified: loadBarcodePackVerified(), productManufacturers: loadProductManufacturers(), unitPrices: loadUnitPrices(), supplierMatchMappings: loadSupplierMatchMappings(), supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: [], extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
+const initialPendingOrderUpserts=loadPendingOrderUpserts(initialSyncConfig.roomKey);
+const state = { master: loadMaster(), masterPage: 0, deviceMode: 'desktop', orders: loadLocalOrders(initialSyncConfig.roomKey,initialOrderTombstones), monthOrders: [], monthOrdersKey: '', cartHistory: loadCartHistory(), orderTombstones: initialOrderTombstones, orderSnapshotGeneration: 0, syncConfig: initialSyncConfig, syncClient: null, syncChannel: null, syncReady: false, masterSnapshotReady: false, syncPendingMasters: new Set(), syncPendingOrders: new Set(initialPendingOrderUpserts.map(row=>row.order.id)), syncPendingDeletes: loadPendingOrderDeletes(initialSyncConfig.roomKey), syncMasterTimer: null, syncMasterQueue: Promise.resolve(), syncOrderTimer: null, syncOrderQueue: Promise.resolve(), syncOrderWaiters: [], localEchoes: { masters: new Map(), orders: new Map() }, composing: false, composingTarget: null, compositionQuietUntil: 0, deferredRemoteEvents: [], pendingMasterRender: false, pendingOrderRender: false, uiFlushTimer: null, fieldCommitTimers: new Map(), desktopBarcodeBuffer: '', desktopBarcodeLastKeyAt: 0, lastDesktopBarcodeCode: '', lastDesktopBarcodeAt: 0, serialPort: null, serialReader: null, serialBuffer: '', serialFrameTimer: null, serialDisconnectHandler: null, serialReconnectPaused: false, serialIsConnecting: false, serialReconnectInFlight: false, serialRetryTimer: null, serialAutoStartedAt: 0, scannedOrderHighlightId: '', barcodePacks: loadBarcodePacks(), barcodePackVerified: loadBarcodePackVerified(), productManufacturers: loadProductManufacturers(), unitPrices: loadUnitPrices(), supplierMatchMappings: loadSupplierMatchMappings(), supplierRules: loadSupplierRules(), supplierPriority: loadSupplierPriority(), supplierPriorityQueue: Promise.resolve(), duplicatePending: null, duplicateQueue: loadIncomingOrderQueue(initialSyncConfig.roomKey), orderOutboxWriteFailed: false, extensionConnected: false, extensionLastSeen: 0, extensionNonce: crypto.randomUUID() };
 let cartHistorySaveTimer=0;
 let masterCacheSaveTimer=0,orderCacheSaveTimer=0,orderRenderFrame=0,masterIndexSource=null,masterIndex={byId:new Map(),byCode:new Map(),byName:new Map()};
 function buildMasterIndex(){if(masterIndexSource===state.master)return masterIndex;const byId=new Map(),byCode=new Map(),byName=new Map();for(const product of state.master){byId.set(product.id,product);const code=canonical(product.code);if(code&&!byCode.has(code))byCode.set(code,product);for(const name of [product.name,...(product.aliases||[])])for(const key of medicineNameKeys(name)){const rows=byName.get(key)||[];rows.push(product);byName.set(key,rows);}}masterIndex={byId,byCode,byName};masterIndexSource=state.master;return masterIndex;}
@@ -383,6 +389,19 @@ function currentOrderTombstones() {
   for(const id of loadOrderTombstones(state.syncConfig.roomKey))state.orderTombstones.add(id);
   return state.orderTombstones;
 }
+function persistPendingOrderUpserts(ids=[],deletedIds=[],completedIncomingIds=[]) {
+  const key=`${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`,outbox=loadOrderOutboxState(state.syncConfig.roomKey),byId=new Map(loadPendingOrderUpserts(state.syncConfig.roomKey).map(row=>[row.order.id,row])),orderById=new Map(state.orders.map(order=>[order.id,order])),completed=new Set(completedIncomingIds);
+  for(const id of deletedIds)byId.delete(id);
+  for(const id of ids){const order=orderById.get(id);if(order&&!currentOrderTombstones().has(id))byId.set(id,{id,revision:crypto.randomUUID(),order:{...order}});}
+  localStorage.setItem(key,JSON.stringify({pending:[...byId.values()],incoming:outbox.incoming.filter(order=>!completed.has(order.id))}));
+}
+function acknowledgePendingOrderUpserts(revisions) {
+  const key=`${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`,outbox=loadOrderOutboxState(state.syncConfig.roomKey),records=loadPendingOrderUpserts(state.syncConfig.roomKey),removed=new Set();
+  const remaining=records.filter(row=>{if(revisions.get(row.order.id)!==row.revision)return true;removed.add(row.order.id);return false;});
+  if(removed.size)localStorage.setItem(key,JSON.stringify({pending:remaining,incoming:outbox.incoming}));
+  return removed;
+}
+function persistIncomingOrderQueue() { const key=`${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`,outbox=loadOrderOutboxState(state.syncConfig.roomKey);localStorage.setItem(key,JSON.stringify({pending:outbox.pending,incoming:state.duplicateQueue})); }
 function markOrdersDeleted(ids) {
   const tombstones=currentOrderTombstones();let changed=false;
   for(const id of ids)if(id&&!tombstones.has(id)){tombstones.add(id);changed=true;}
@@ -393,7 +412,7 @@ function markOrdersDeleted(ids) {
 function receiveOrderTombstones(ids) {
   let changed=false;for(const id of ids||[])if(id&&!state.orderTombstones.has(id)){state.orderTombstones.add(id);changed=true;}
   if(changed)state.orderSnapshotGeneration++;
-  state.orders=state.orders.filter(order=>!state.orderTombstones.has(order.id));cacheOrders();refreshOrders();
+  state.orders=state.orders.filter(order=>!state.orderTombstones.has(order.id));try{persistPendingOrderUpserts([],ids||[]);}catch(error){console.warn('[CloverOrder Orders] outbox tombstone cleanup failed',error);}for(const id of ids||[])state.syncPendingOrders.delete(id);cacheOrders();refreshOrders();
 }
 function persistPendingOrderDeletes(removedIds=[]) {
   const key=`${ORDER_DELETE_PENDING_PREFIX}${state.syncConfig.roomKey}`,merged=loadPendingOrderDeletes(state.syncConfig.roomKey);
@@ -466,7 +485,7 @@ function mergeOrderRows(rows) {
 function replaceOrderRows(rows,localChangesAfter=Date.now()) {
   const tombstones=currentOrderTombstones(),byId=new Map(),previousById=new Map(state.orders.map(order=>[order.id,order])),productById=buildMasterIndex().byId,existingIds=[...previousById.keys()];
   for(const row of rows||[]){if(!row?.id||tombstones.has(row.id)||!row.drug_name||!isTodayOrderDate(row.work_date))continue;byId.set(row.id,remoteOrder(row,previousById,productById));}
-  for(const order of state.orders){if(tombstones.has(order.id)||!isTodayOrderDate(order.workDate)||!state.syncPendingOrders.has(order.id)||Date.parse(order.updatedAt||0)<localChangesAfter)continue;byId.set(order.id,order);}
+  for(const order of state.orders){if(tombstones.has(order.id)||!isTodayOrderDate(order.workDate)||!state.syncPendingOrders.has(order.id))continue;byId.set(order.id,order);}
   const known=existingIds.filter(id=>byId.has(id)),knownSet=new Set(known),newOrders=[...byId.values()].filter(order=>!knownSet.has(order.id)),repositioned=known.map(id=>({order:byId.get(id),previous:previousById.get(id)})).filter(({order,previous})=>order&&previous&&((Number(order.lastAddedAt)||0)>(Number(previous.lastAddedAt)||0)||order.arrivalBatchId&&order.arrivalBatchId!==previous.arrivalBatchId)).map(({order})=>order),promoted=new Map([...newOrders,...repositioned].map(order=>[order.id,order])),promotedIds=new Set(promoted.keys());
   state.orders=[...[...promoted.values()].sort(compareIncomingOrderPlacement),...known.map(id=>byId.get(id)).filter(order=>!promotedIds.has(order.id))];applySupplierRulesToOrders();cacheOrders();cleanupPreviousCompletedOnce();refreshOrders();
 }
@@ -524,7 +543,7 @@ async function syncMasterRows(ids) {
 }
 async function syncOrderRows(ids) {
   if(!state.syncClient||!ids.length)return;
-  const tombstones=currentOrderTombstones(),rows=ids.filter(id=>!tombstones.has(id)).map(id=>state.orders.find(o=>o.id===id)).filter(Boolean).map(orderToRow);
+  const tombstones=currentOrderTombstones(),ordersById=new Map(state.orders.map(order=>[order.id,order]));for(const row of loadPendingOrderUpserts(state.syncConfig.roomKey))if(!ordersById.has(row.order.id))ordersById.set(row.order.id,row.order);const rows=ids.filter(id=>!tombstones.has(id)).map(id=>ordersById.get(id)).filter(Boolean).map(orderToRow);
   if(!rows.length)return;
   rows.forEach(row=>rememberLocalEcho('orders',row.id,row.updated_at));
   const {error}=await state.syncClient.from('pharmacy_orders').upsert(rows,{onConflict:'id'});
@@ -537,7 +556,9 @@ function flushPendingOrderSync() {
   state.syncPendingOrders.clear();state.syncPendingDeletes.clear();
   if(!upserts.length&&!deletes.length)return state.syncOrderQueue;
   const operation=state.syncOrderQueue.catch(()=>{}).then(async()=>{
+    const outboxById=new Map(loadPendingOrderUpserts(state.syncConfig.roomKey).map(row=>[row.order.id,row])),sentRevisions=new Map(upserts.map(id=>[id,outboxById.get(id)?.revision]).filter(([,revision])=>revision));
     await syncOrderRows(upserts);
+    for(const id of acknowledgePendingOrderUpserts(sentRevisions))state.syncPendingOrders.delete(id);
     if(deletes.length){const {error}=await state.syncClient.from('pharmacy_orders').delete().in('id',deletes).eq('room_key',state.syncConfig.roomKey);if(error)throw error;}
     persistPendingOrderDeletes(deletes);
     return true;
@@ -564,10 +585,11 @@ function flushPendingMasterSync() {
   state.syncMasterQueue=state.syncMasterQueue.then(()=>syncMasterRows(pending)).catch(error=>{console.warn('Supabase 약품 동기화 실패',error.message);});
   return state.syncMasterQueue;
 }
-function saveOrders(ids=[],deletedIds=[]) {
+function saveOrders(ids=[],deletedIds=[],completedIncomingIds=[]) {
   const now=new Date().toISOString();
   const orderById=new Map(state.orders.map(order=>[order.id,order]));for(const id of ids){const order=orderById.get(id);if(order){order.updatedAt=now;order.workDate=order.workDate||todayLocal();order.sourceDevice=order.sourceDevice||getDeviceId();}}
   if(deletedIds.length)markOrdersDeleted(deletedIds);
+  state.orderOutboxWriteFailed=false;try{persistPendingOrderUpserts(ids,deletedIds,completedIncomingIds);}catch(error){state.orderOutboxWriteFailed=true;console.error('[CloverOrder Orders] local outbox write failed',error);toast('⚠ 주문 로컬 저장에 실패했습니다. 저장 공간을 확인해주세요.');}
   cacheOrders();
   ids.forEach(id=>{if(currentOrderTombstones().has(id))return;state.syncPendingDeletes.delete(id);state.syncPendingOrders.add(id);});
   deletedIds.forEach(id=>{state.syncPendingOrders.delete(id);state.syncPendingDeletes.add(id);});if(deletedIds.length)persistPendingOrderDeletes();
@@ -710,7 +732,7 @@ function saveSyncConfig() {
   localStorage.setItem(SYNC_CONFIG_KEY,JSON.stringify(config));
   const roomChanged=config.roomKey!==state.syncConfig.roomKey;state.syncConfig=config;if(roomChanged){state.masterSnapshotReady=false;state.orderSnapshotGeneration++;state.orderTombstones=loadOrderTombstones(config.roomKey);state.syncPendingDeletes=loadPendingOrderDeletes(config.roomKey);}
   if(changed){state.syncReady=false;syncStatus('연결 중…');}
-  if(roomChanged){state.master=loadMasterForRoom(config.roomKey);state.orders=loadCachedOrders(config.roomKey).filter(order=>!state.orderTombstones.has(order.id));renderMaster();refreshOrders();updateCounts();}
+  if(roomChanged){state.master=loadMasterForRoom(config.roomKey);state.orders=loadLocalOrders(config.roomKey,state.orderTombstones);state.syncPendingOrders=new Set(loadPendingOrderUpserts(config.roomKey).map(row=>row.order.id));state.duplicateQueue=loadIncomingOrderQueue(config.roomKey);renderMaster();refreshOrders();updateCounts();processIncomingOrderQueue();}
   return syncNow();
 }
 function initializeSync() {
@@ -1336,7 +1358,7 @@ function handleDesktopBarcodeKeydown(event) {
   state.desktopBarcodeBuffer=(state.desktopBarcodeBuffer+event.key).slice(-80);state.desktopBarcodeLastKeyAt=now;
 }
 function orderMatchesProduct(left,right) { const leftPack=canonical(left.pack),rightPack=canonical(right.pack);if(!leftPack||!rightPack||leftPack!==rightPack)return false;if(left.productId&&right.productId&&left.productId===right.productId)return true;const a=canonical(left.code||left.name),b=canonical(right.code||right.name);return !!(a&&b&&a===b)||canonical(left.name)===canonical(right.name); }
-function queueIncomingOrders(orders) { const batchId=crypto.randomUUID(),batchAddedAt=Date.now();state.duplicateQueue.push(...orders.map((order,index)=>({...order,lastAddedAt:Number(order.lastAddedAt)||batchAddedAt,arrivalBatchId:batchId,arrivalBatchIndex:index})));processIncomingOrderQueue(); }
+function queueIncomingOrders(orders) { const batchId=crypto.randomUUID(),batchAddedAt=Date.now();state.duplicateQueue.push(...orders.map((order,index)=>({...order,lastAddedAt:Number(order.lastAddedAt)||batchAddedAt,arrivalBatchId:batchId,arrivalBatchIndex:index})));try{persistIncomingOrderQueue();}catch(error){console.error('[CloverOrder Orders] incoming queue write failed',error);toast('⚠ 스캔 대기 내용을 로컬에 저장하지 못했습니다. 저장 공간을 확인해주세요.');}processIncomingOrderQueue(); }
 function insertIncomingOrderAtTop(order) {
   const previousIndex=Number(order.arrivalBatchIndex)>0?state.orders.findIndex(item=>item.arrivalBatchId===order.arrivalBatchId&&Number(item.arrivalBatchIndex)===Number(order.arrivalBatchIndex)-1):-1;
   state.orders.splice(previousIndex>=0?previousIndex+1:0,0,order);
@@ -1347,18 +1369,20 @@ function moveOrderToIncomingPosition(order,incoming) {
 }
 function processIncomingOrderQueue() {
   if(state.duplicatePending||!state.duplicateQueue.length)return;
-  const order=state.duplicateQueue.shift();
+  const order=state.duplicateQueue[0];
+  if(state.orders.some(item=>item.id===order.id)){persistPendingOrderUpserts([],[],[order.id]);state.duplicateQueue.shift();persistIncomingOrderQueue();processIncomingOrderQueue();return;}
   const samePack=state.orders.find(item=>isTodayOrderDate(item.workDate)&&orderMatchesProduct(item,order));
-  if(order.barcodeScan&&samePack){const increment=Number(order.quantity)||1;if(Number(samePack.quantity||0)+increment>999){toast('합산 수량은 999개를 넘을 수 없습니다. 주문 품목을 확인해주세요.');processIncomingOrderQueue();return;}const wasCarted=!!samePack.cartedAt||!!samePack.pendingDuplicateMerge;samePack.quantity=Number(samePack.quantity||0)+increment;if(wasCarted){samePack.retryQuantity=Number(samePack.retryQuantity||0)+increment;samePack.pendingDuplicateMerge=true;samePack.cartedAt='';samePack.cartedSupplier='';samePack.attemptedSuppliers=[];samePack.retryExhausted=false;samePack.status='확정';}moveOrderToIncomingPosition(samePack,order);saveOrders([samePack.id]);refreshOrders();processIncomingOrderQueue();return;}
+  if(order.barcodeScan&&samePack){const previous={...samePack,attemptedSuppliers:[...(samePack.attemptedSuppliers||[])]},increment=Number(order.quantity)||1;if(Number(samePack.quantity||0)+increment>999){toast('합산 수량은 999개를 넘을 수 없습니다. 주문 품목을 확인해주세요.');state.duplicateQueue.shift();persistIncomingOrderQueue();processIncomingOrderQueue();return;}const wasCarted=!!samePack.cartedAt||!!samePack.pendingDuplicateMerge;samePack.quantity=Number(samePack.quantity||0)+increment;if(wasCarted){samePack.retryQuantity=Number(samePack.retryQuantity||0)+increment;samePack.pendingDuplicateMerge=true;samePack.cartedAt='';samePack.cartedSupplier='';samePack.attemptedSuppliers=[];samePack.retryExhausted=false;samePack.status='확정';}moveOrderToIncomingPosition(samePack,order);saveOrders([samePack.id],[],[order.id]);if(state.orderOutboxWriteFailed){Object.assign(samePack,previous);cacheOrders();refreshOrders();return;}state.duplicateQueue.shift();persistIncomingOrderQueue();refreshOrders();processIncomingOrderQueue();return;}
   const existing=state.orders.find(item=>isTodayOrderDate(item.workDate)&&(item.cartedAt||item.pendingDuplicateMerge)&&orderMatchesProduct(item,order));
   if(existing){state.duplicatePending={existingId:existing.id,order};$('duplicate-order-message').textContent=`${order.name}은(는) 오늘 이미 ${existing.quantity}개 장바구니에 담겼습니다. 추가 주문 수량을 합산할까요?`;$('duplicate-order-dialog').showModal();return;}
   if(samePack)order.duplicateWarning=true;
-  insertIncomingOrderAtTop(order);saveOrders([order.id]);refreshOrders();processIncomingOrderQueue();
+  insertIncomingOrderAtTop(order);saveOrders([order.id],[],[order.id]);if(state.orderOutboxWriteFailed){state.orders=state.orders.filter(item=>item.id!==order.id);cacheOrders();refreshOrders();return;}state.duplicateQueue.shift();persistIncomingOrderQueue();refreshOrders();processIncomingOrderQueue();
 }
 function resolveIncomingDuplicate(merge) {
   const pending=state.duplicatePending;if(!pending)return;const existing=state.orders.find(item=>item.id===pending.existingId);
-  if(merge&&existing){const added=Number(pending.order.quantity||1);if(Number(existing.quantity||0)+added>999)return toast('합산 수량은 999개를 넘을 수 없습니다. 그대로 담기를 선택하거나 수량을 확인해주세요.');existing.quantity=Number(existing.quantity||0)+added;existing.retryQuantity=Number(existing.retryQuantity||0)+added;existing.pendingDuplicateMerge=true;existing.status='확정';existing.cartedAt='';existing.cartedSupplier='';existing.attemptedSuppliers=[];existing.retryExhausted=false;moveOrderToIncomingPosition(existing,pending.order);saveOrders([existing.id]);}
-  else if(existing){pending.order.duplicateWarning=true;pending.order.duplicateOf=existing.id;insertIncomingOrderAtTop(pending.order);saveOrders([pending.order.id]);}
+  if(merge&&existing){const previous={...existing,attemptedSuppliers:[...(existing.attemptedSuppliers||[])]},added=Number(pending.order.quantity||1);if(Number(existing.quantity||0)+added>999)return toast('합산 수량은 999개를 넘을 수 없습니다. 그대로 담거나 수량을 확인해주세요.');existing.quantity=Number(existing.quantity||0)+added;existing.retryQuantity=Number(existing.retryQuantity||0)+added;existing.pendingDuplicateMerge=true;existing.status='확정';existing.cartedAt='';existing.cartedSupplier='';existing.attemptedSuppliers=[];existing.retryExhausted=false;moveOrderToIncomingPosition(existing,pending.order);saveOrders([existing.id],[],[pending.order.id]);if(state.orderOutboxWriteFailed){Object.assign(existing,previous);cacheOrders();refreshOrders();return;}}
+  else{if(existing){pending.order.duplicateWarning=true;pending.order.duplicateOf=existing.id;}insertIncomingOrderAtTop(pending.order);saveOrders([pending.order.id],[],[pending.order.id]);if(state.orderOutboxWriteFailed){state.orders=state.orders.filter(item=>item.id!==pending.order.id);cacheOrders();refreshOrders();return;}}
+  state.duplicateQueue.shift();persistIncomingOrderQueue();
   state.duplicatePending=null;$('duplicate-order-dialog').close();refreshOrders();processIncomingOrderQueue();
 }
 function isPersistedTextEditor(target) { return target instanceof HTMLElement&&target.matches('.master-packs,.master-supplier,[data-field="customPack"],[data-field="customSupplier"]'); }
@@ -1566,6 +1590,7 @@ async function initializeApp(){
   try{bindSerialBarcode();}catch(error){console.error('[CloverOrder Serial] startup failed',error);}
   phases.serialKickoff=Math.round(performance.now()-mark);
   mark=performance.now();try{bind();}catch(error){console.error('[CloverOrder Init] bind failed',error);}
+  try{processIncomingOrderQueue();}catch(error){console.error('[CloverOrder Init] pending scan restore failed',error);}
   try{refreshOrders(true);updateCounts();}catch(error){console.error('[CloverOrder Init] first render failed',error);const target=$('vendor-cart-groups');if(target)target.innerHTML='<p class="small center">주문 화면을 불러오지 못했습니다. 새로고침 후에도 계속되면 개발자 도구 로그를 확인하세요.</p>';}
   phases.visibleOrders=Math.round(performance.now()-mark);
   await new Promise(resolve=>setTimeout(resolve,0));
