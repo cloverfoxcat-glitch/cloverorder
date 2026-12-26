@@ -485,7 +485,8 @@ function mergeOrderRows(rows) {
 function replaceOrderRows(rows,localChangesAfter=Date.now()) {
   const tombstones=currentOrderTombstones(),byId=new Map(),previousById=new Map(state.orders.map(order=>[order.id,order])),productById=buildMasterIndex().byId,existingIds=[...previousById.keys()];
   for(const row of rows||[]){if(!row?.id||tombstones.has(row.id)||!row.drug_name||!isTodayOrderDate(row.work_date))continue;byId.set(row.id,remoteOrder(row,previousById,productById));}
-  for(const order of state.orders){if(tombstones.has(order.id)||!isTodayOrderDate(order.workDate)||!state.syncPendingOrders.has(order.id))continue;byId.set(order.id,order);}
+  const snapshotStartedAt=Number(localChangesAfter)||0;
+  for(const order of state.orders){if(tombstones.has(order.id)||!isTodayOrderDate(order.workDate))continue;const changedDuringSnapshot=(Date.parse(order.updatedAt||'')||0)>=snapshotStartedAt;if(!state.syncPendingOrders.has(order.id)&&!changedDuringSnapshot)continue;byId.set(order.id,order);}
   const known=existingIds.filter(id=>byId.has(id)),knownSet=new Set(known),newOrders=[...byId.values()].filter(order=>!knownSet.has(order.id)),repositioned=known.map(id=>({order:byId.get(id),previous:previousById.get(id)})).filter(({order,previous})=>order&&previous&&((Number(order.lastAddedAt)||0)>(Number(previous.lastAddedAt)||0)||order.arrivalBatchId&&order.arrivalBatchId!==previous.arrivalBatchId)).map(({order})=>order),promoted=new Map([...newOrders,...repositioned].map(order=>[order.id,order])),promotedIds=new Set(promoted.keys());
   state.orders=[...[...promoted.values()].sort(compareIncomingOrderPlacement),...known.map(id=>byId.get(id)).filter(order=>!promotedIds.has(order.id))];applySupplierRulesToOrders();cacheOrders();cleanupPreviousCompletedOnce();refreshOrders();
 }
@@ -892,7 +893,14 @@ function applySupplierRulesToMaster({notify=true}={}) {
 
 function renderOrders(force=false) {
   if(!force&&(state.composing||isEditingRenderedList('orders'))){state.pendingOrderRender=true;scheduleUiFlush();return;}
+  let editor=null;
+  if(force&&isEditingRenderedList('orders')){
+    const active=document.activeElement,orderCard=active.closest('[data-order]');
+    const field=active.dataset.field?'[data-field]':active.dataset.unitPriceOrder?'[data-unit-price-order]':'';
+    if(orderCard&&field){editor={orderId:orderCard.dataset.order,field:active.dataset.field||active.dataset.unitPriceOrder,value:active.value,tagName:active.tagName,selectionStart:active.selectionStart,selectionEnd:active.selectionEnd};}
+  }
   renderVendorCartGroups(readyCartOrders(visibleOrders()));
+  if(editor){const selector=editor.tagName==='INPUT'&&editor.field&&document.querySelector(`#vendor-cart-groups [data-unit-price-order="${CSS.escape(editor.field)}"]`)?`[data-unit-price-order="${CSS.escape(editor.field)}"]`:`[data-field="${CSS.escape(editor.field)}"][data-order="${CSS.escape(editor.orderId)}"]`,replacement=$(`#vendor-cart-groups ${selector}`);if(replacement){replacement.value=editor.value;replacement.focus({preventScroll:true});if(Number.isInteger(editor.selectionStart)&&Number.isInteger(editor.selectionEnd))try{replacement.setSelectionRange(editor.selectionStart,editor.selectionEnd);}catch{}}}
 }
 function updateBottomBar() {
   const ready=readyCartOrders().filter(order=>!order.cartedAt).length;
@@ -1093,12 +1101,12 @@ function ensureExtensionConnection(timeoutMs=10000) {
   if(state.extensionConnected&&Date.now()-state.extensionLastSeen<25000)return Promise.resolve(true);
   if(extensionConnectionCheck)return extensionConnectionCheck;
   extensionConnectionCheck=new Promise(resolve=>{
-    const deadline=Date.now()+timeoutMs;
+    const deadline=Date.now()+timeoutMs;let nextPingAt=0;
     const check=()=>{
-      pingExtension();
       if(state.extensionConnected&&Date.now()-state.extensionLastSeen<25000){resolve(true);return;}
       if(Date.now()>=deadline){resolve(false);return;}
-      setTimeout(check,500);
+      if(Date.now()>=nextPingAt){pingExtension();nextPingAt=Date.now()+1500;}
+      setTimeout(check,250);
     };
     check();
   }).finally(()=>{extensionConnectionCheck=null;});
@@ -1107,7 +1115,7 @@ function ensureExtensionConnection(timeoutMs=10000) {
 async function sendCartOrders(orders,supplier='',{preserveStockOffers=false}={}) {
   const ready=orders.filter(order=>orderCanEnterCart(order)&&!order.cartedAt);
   if(!ready.length)return toast(supplier?`${supplier}에 담을 주문이 없습니다.`:'장바구니 대기 주문이 없습니다.');
-  if(!await ensureExtensionConnection())return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
+  if(!await ensureExtensionConnection()){console.info('[CloverOrder Extension] ping-timeout',location.hostname);return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');}
   if(!preserveStockOffers){let changed=false;for(const order of ready)if(order.stockOffers){delete order.stockOffers;changed=true;}if(changed)saveOrders(ready.map(order=>order.id));}
   const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId),supplier=normalizeOrderSupplier(order.supplier),lowestPriceCompare=orderNeedsLowestPriceCompare(order);if(lowestPriceCompare&&!order.lowestPriceCompare){order.lowestPriceCompare=true;order.orderType='lowest_price';order.updatedAt=new Date().toISOString();}return{id:order.id,code:order.code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,lowestPriceCompare,supplier,fixedSupplier:!!order.fixedSupplier,manualSupplierSelection:!!order.supplierManuallySelected,attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority(),manualMapping:state.supplierMatchMappings[supplierMatchKey(supplier,order.code,order.pack)]||null};})};
   saveOrders(ready.map(order=>order.id));
@@ -1307,7 +1315,7 @@ function revealScannedOrder(order) {
     const group=ordersForSupplier(supplier,readyCartOrders());
     const index=group.findIndex(item=>item.id===order.id);if(index>=0)selectedCartPage=Math.floor(index/25);
   }
-  refreshOrders();
+  refreshOrders(true);
   requestAnimationFrame(()=>{
     const card=document.querySelector(`#vendor-cart-groups [data-order="${CSS.escape(order.id)}"]`);if(!card){state.scannedOrderHighlightId='';return;}
     card.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});card.classList.remove('barcode-scan-highlight');void card.offsetWidth;card.classList.add('barcode-scan-highlight');
@@ -1372,11 +1380,11 @@ function processIncomingOrderQueue() {
   const order=state.duplicateQueue[0];
   if(state.orders.some(item=>item.id===order.id)){persistPendingOrderUpserts([],[],[order.id]);state.duplicateQueue.shift();persistIncomingOrderQueue();processIncomingOrderQueue();return;}
   const samePack=state.orders.find(item=>isTodayOrderDate(item.workDate)&&orderMatchesProduct(item,order));
-  if(order.barcodeScan&&samePack){const previous={...samePack,attemptedSuppliers:[...(samePack.attemptedSuppliers||[])]},increment=Number(order.quantity)||1;if(Number(samePack.quantity||0)+increment>999){toast('합산 수량은 999개를 넘을 수 없습니다. 주문 품목을 확인해주세요.');state.duplicateQueue.shift();persistIncomingOrderQueue();processIncomingOrderQueue();return;}const wasCarted=!!samePack.cartedAt||!!samePack.pendingDuplicateMerge;samePack.quantity=Number(samePack.quantity||0)+increment;if(wasCarted){samePack.retryQuantity=Number(samePack.retryQuantity||0)+increment;samePack.pendingDuplicateMerge=true;samePack.cartedAt='';samePack.cartedSupplier='';samePack.attemptedSuppliers=[];samePack.retryExhausted=false;samePack.status='확정';}moveOrderToIncomingPosition(samePack,order);saveOrders([samePack.id],[],[order.id]);if(state.orderOutboxWriteFailed){Object.assign(samePack,previous);cacheOrders();refreshOrders();return;}state.duplicateQueue.shift();persistIncomingOrderQueue();refreshOrders();processIncomingOrderQueue();return;}
+  if(order.barcodeScan&&samePack){const previous={...samePack,attemptedSuppliers:[...(samePack.attemptedSuppliers||[])]},increment=Number(order.quantity)||1;if(Number(samePack.quantity||0)+increment>999){toast('합산 수량은 999개를 넘을 수 없습니다. 주문 품목을 확인해주세요.');state.duplicateQueue.shift();persistIncomingOrderQueue();processIncomingOrderQueue();return;}const wasCarted=!!samePack.cartedAt||!!samePack.pendingDuplicateMerge;samePack.quantity=Number(samePack.quantity||0)+increment;if(wasCarted){samePack.retryQuantity=Number(samePack.retryQuantity||0)+increment;samePack.pendingDuplicateMerge=true;samePack.cartedAt='';samePack.cartedSupplier='';samePack.attemptedSuppliers=[];samePack.retryExhausted=false;samePack.status='확정';}moveOrderToIncomingPosition(samePack,order);saveOrders([samePack.id],[],[order.id]);if(state.orderOutboxWriteFailed){Object.assign(samePack,previous);cacheOrders();refreshOrders();return;}state.duplicateQueue.shift();persistIncomingOrderQueue();refreshOrders(true);processIncomingOrderQueue();return;}
   const existing=state.orders.find(item=>isTodayOrderDate(item.workDate)&&(item.cartedAt||item.pendingDuplicateMerge)&&orderMatchesProduct(item,order));
   if(existing){state.duplicatePending={existingId:existing.id,order};$('duplicate-order-message').textContent=`${order.name}은(는) 오늘 이미 ${existing.quantity}개 장바구니에 담겼습니다. 추가 주문 수량을 합산할까요?`;$('duplicate-order-dialog').showModal();return;}
   if(samePack)order.duplicateWarning=true;
-  insertIncomingOrderAtTop(order);saveOrders([order.id],[],[order.id]);if(state.orderOutboxWriteFailed){state.orders=state.orders.filter(item=>item.id!==order.id);cacheOrders();refreshOrders();return;}state.duplicateQueue.shift();persistIncomingOrderQueue();refreshOrders();processIncomingOrderQueue();
+  insertIncomingOrderAtTop(order);saveOrders([order.id],[],[order.id]);if(state.orderOutboxWriteFailed){state.orders=state.orders.filter(item=>item.id!==order.id);cacheOrders();refreshOrders();return;}state.duplicateQueue.shift();persistIncomingOrderQueue();refreshOrders(!!order.barcodeScan);processIncomingOrderQueue();
 }
 function resolveIncomingDuplicate(merge) {
   const pending=state.duplicatePending;if(!pending)return;const existing=state.orders.find(item=>item.id===pending.existingId);
