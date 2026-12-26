@@ -1469,6 +1469,7 @@ async function resolveSupplierMatch(orderId,action,list) {
     if(!nextSupplier){toast(`${order.name} · 다음 거래처가 없습니다.`);return;}
   }
   pendingSupplierMatchReviews.splice(reviewIndex,1);
+  if(action==='save'&&supplier==='지오팜'&&/규격\s*(?:불일치|다름)/i.test(order.extensionMessage||''))order.extensionMessage='';
   order.supplier=action==='save'?supplier:nextSupplier;order.status='확정';order.retryExhausted=false;
   order.attemptedSuppliers=normalizeAttemptedSuppliers([...(order.attemptedSuppliers||[]),supplier]);
   saveOrders([order.id]);refreshOrders();renderSupplierMatchReviews();
