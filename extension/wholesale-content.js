@@ -1487,6 +1487,14 @@
       return;
     }
     if (message?.type !== 'RUN_VENDOR_QUEUE') return;
+    const loginCheck=vendorLoginCheck(message.adapter||'');
+    if(loginCheck.loginRequired){
+      const vendor=String(message.supplier||'거래처').trim();
+      Promise.all((message.orders||[]).map(order=>report(message,order,'login_required',`[${vendor}] 로그인이 필요합니다.`)))
+        .then(()=>sendResponse({ok:true,quotes:[],diagnostics:[]}))
+        .catch(error=>sendResponse({ok:false,error:error.message||`${vendor} 로그인 상태 전달 실패`,quotes:[],diagnostics:[]}));
+      return true;
+    }
     const runner = message.adapter === 'upharm-wos' ? runUpharmQueue : message.adapter === 'tjp-darami' ? runTjpQueue : message.adapter === 'baikje' ? runBaekjeQueue : message.adapter === 'chungone' ? runChungoneQueue : message.adapter === 'geopharm' ? runGeopharmQueue : runQueue;
     runner(message).then(quotes=>sendResponse({ ok: true, quotes:Array.isArray(quotes)?quotes:[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[] })).catch(error=>{console.error('거래처 주문 처리 실패',error);sendResponse({ok:false,error:error.message||'거래처 주문 처리 실패',quotes:[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[]});});
     return true;

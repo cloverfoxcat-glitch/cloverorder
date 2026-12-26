@@ -504,8 +504,6 @@ async function queueOrders(orders, sourceTabId) {
   const state = await readState();
   const normalized = orders.map(safeOrder).filter(Boolean);
   if (!normalized.length) throw new Error('유효한 승인 항목이 없습니다.');
-  const preflight=await preflightOrderSuppliers(normalized,state);
-  if(!preflight.ok)return {ok:false,error:preflight.error||'도매처 탭 사전 확인을 완료하지 못했습니다.',loginRequired:preflight.loginRequired,issues:preflight.issues,orderIds:normalized.map(order=>order.id)};
   const compareOrders=normalized.filter(order=>order.lowestPriceCompare);
   const regularOrders=normalized.filter(order=>!order.lowestPriceCompare);
   const groupsBySupplier = new Map();
