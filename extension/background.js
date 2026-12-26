@@ -446,10 +446,19 @@ async function processGroup(jobId, groupId) {
     await waitForTab(tab.id);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['wholesale-content.js'] });
     await mutateGroup(jobId, groupId, g => { g.tabId = tab.id; g.message = '상품 검색 시작'; });
-    await setMainWorldDialogInterception(tab.id,true);
-    let result;
-  try { result = await chrome.tabs.sendMessage(tab.id, { type: 'RUN_VENDOR_QUEUE', adapter: vendor.adapter || 'generic', jobId, groupId, supplier: group.supplier, orders: group.orders, quoteOnly:!!group.quoteOnly, selectors: vendor.selectors || {} }); }
-    finally { await setMainWorldDialogInterception(tab.id,false).catch(()=>{}); }
+    const sendVendorQueue=async(orders,tjpOverlayRecoveryAttempt=false)=>{
+      await setMainWorldDialogInterception(tab.id,true);
+      try{return await chrome.tabs.sendMessage(tab.id,{type:'RUN_VENDOR_QUEUE',adapter:vendor.adapter||'generic',jobId,groupId,supplier:group.supplier,orders,quoteOnly:!!group.quoteOnly,selectors:vendor.selectors||{},tjpOverlayRecoveryAttempt});}
+      finally{await setMainWorldDialogInterception(tab.id,false).catch(()=>{});}
+    };
+    let result=await sendVendorQueue(group.orders);
+    if(vendor.adapter==='tjp-darami'&&Number.isInteger(result?.tjpOverlayRecoveryFrom)){
+      const retryFrom=Math.max(0,Math.min(group.orders.length,result.tjpOverlayRecoveryFrom));
+      await mutateGroup(jobId,groupId,g=>{g.message='티제이팜 검색 오버레이 복구 중 · 새로고침 후 1회 재시도';});
+      await chrome.tabs.reload(tab.id);await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+      await chrome.scripting.executeScript({target:{tabId:tab.id},files:['wholesale-content.js']});
+      result=await sendVendorQueue(group.orders.slice(retryFrom),true);
+    }
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
     if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[]};
   } catch (error) {
