@@ -745,7 +745,7 @@ body[data-device-mode="mobile"]{padding-bottom:calc(160px + env(safe-area-inset-
 /* Character sprite background */
 html,body{min-height:100vh;height:100%;margin:0}
 html{background-color:#fcfaf7}
-body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:url("./assets/clover-cat-bg.png");background-repeat:no-repeat;background-attachment:fixed;background-position:center bottom;background-size:cover}
+body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:url("./assets/clover-cat-bg.png");background-size:100% 100%;background-position:center bottom;background-repeat:no-repeat;background-attachment:fixed}
 body:not([data-device-mode="mobile"]){padding-bottom:120px!important}
 body[data-device-mode="mobile"]{padding-bottom:calc(120px + env(safe-area-inset-bottom))!important}
 main,.app,.page,#app,#root,.view,#orders-view,.results-section,.vendor-cart-groups,.vendor-cart-detail{background:transparent;background-color:transparent}
