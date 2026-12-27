@@ -96,9 +96,10 @@
       .replace(/\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l|iu|%|meq)(?![a-z가-힣])/gi,' ')
       .replace(/\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?/g,' ')
       .replace(/\d+(?:[.,]\d+)?\s*\//g,' ')
+      .replace(/\d+(?:[.,]\d+)?\s*(?:정제|정|연질캡슐|캡슐|연질c|c|시럽|포|p|회)/gi,' ')
       .replace(/(?:정제병|정병|정제|정|연질캡슐|연질c|캡슐제병|캡슐병|캡슐제|캡슐|시럽|액제|액|산제|산|주사제|주사|연고|크림|패치)$/i,' ')
       .replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-z\s]/gi,' ').replace(/\s+/g,' ').trim()).filter(value=>Array.from(value).length>=2);
-    const prefixes=core.map(value=>Array.from(value.replace(/\s/g,'')).slice(0,5).join('')).filter(value=>value.length>=2);
+    const prefixes=core.flatMap(value=>[5,4,3].map(length=>Array.from(value.replace(/\s/g,'')).slice(0,length).join(''))).filter(value=>value.length>=2);
     const code=String(order?.code||'').trim(),expanded=full.flatMap(medicineNameVariants),aliases=drugNameSearchTerms(order);
     return [...new Set([...(code?[code]:[]),...full,...core,...prefixes,...(customTerms||[]),...expanded,...aliases].map(value=>String(value||'').trim()).filter(Boolean))];
   }
@@ -257,8 +258,8 @@
     return name.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-z\s]/gi,' ').replace(/\s+/g,' ').trim();
   }
   function tjpSearchTerms(order) {
-    const code=String(order?.code||'').normalize('NFKC').replace(/\D/g,'').trim(),name=tjpPureName(order?.name),letters=Array.from(name),prefix=letters.length>=5?letters.slice(0,5).join(''):letters.length>=4?letters.slice(0,4).join(''):'';
-    return [...new Set([/^\d{6,}$/.test(code)?code:'',name,prefix].filter(Boolean))];
+    const code=String(order?.code||'').normalize('NFKC').replace(/\D/g,'').trim(),name=tjpPureName(order?.name),core=name.replace(/(?:정제병|정병|정제|정|연질캡슐|연질c|캡슐제병|캡슐병|캡슐제|캡슐|시럽|액제|액|산제|산|주사제|주사|연고|크림|패치)$/i,'').trim(),letters=Array.from(core),prefixes=[5,4,3].map(length=>letters.slice(0,length).join('')).filter(value=>Array.from(value).length>=2);
+    return [...new Set([/^\d{6,}$/.test(code)?code:'',name,core,...prefixes].filter(Boolean))];
   }
   function tjpCanonical(value) {
     return String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');
@@ -402,8 +403,8 @@
         await report(message,order,'searching','티제이팜 상품 검색 중');
         const searched=await searchOrderRows(order,searchTjpProducts,matchTjpProduct,{terms:tjpSearchTerms(order),valid:validTjpNameQuery,retrySearchError:error=>/조회중입니다/.test(String(error?.message||'')),maxSearchRetries:2,searchRetryDelayMs:1500,onSearchRetry:retry=>report(message,order,'searching',`티제이팜 '조회중입니다.' 알림 후 재시도 ${retry}/2`)});
         const results=searched.result,matched=searched.matched;
-        if(!results||results.empty||results.rows.length===0){await report(message,order,'failed','티제이팜 재검색 후에도 검색 결과가 0건입니다. 보험코드와 약품명을 확인하세요.');continue;}
-        if(!matched.item){await report(message,order,'manual_review',matched.error||'상품과 규격을 확실히 매칭하지 못했습니다.',reviewCandidates('tjp-darami',results.rows));continue;}
+        if(!results||results.empty||results.rows.length===0){await report(message,order,'failed',`검색 0건(검색어: ${searched.term||'없음'})${normalizeInsuranceCode(order.code)?'':' · 앱 보험코드 없음'}`);continue;}
+        if(!matched.item){const detail=matched.error||'상품과 규격을 확실히 매칭하지 못했습니다.';await report(message,order,'manual_review',`${normalizeInsuranceCode(order.code)?'':`앱 보험코드 없음 · `}${detail}`,reviewCandidates('tjp-darami',results.rows));continue;}
         const stockShortage=!message.quoteOnly&&insufficientStockReason('티제이팜',matched.item,order);if(stockShortage){await report(message,order,'failed',stockShortage,[],matched.item.stock);continue;}
         if(matched.outOfStock){await report(message,order,'failed','티제이팜 보험코드·규격 일치 품목 재고 0 · 품절');continue;}
         if(matched.item.stock===null&&!manualMappingMatches(order,matched.item)){await report(message,order,'manual_review','티제이팜 일치 품목의 재고를 확인하지 못했습니다. 수동 확인 필요',reviewCandidates('tjp-darami',results.rows));continue;}
@@ -473,10 +474,12 @@
   }
   function extractPackSpecifications(value) {
     const text=String(value||'').normalize('NFKC');
-    const pattern=/(\d+(?:\.\d+)?)\s*(TABLETS?|TABS?|T|CAPSULES?|CAPS?|C|BTLS?|BOTTLES?|PENS?|PEN|VIALS?|V|AMPOULES?|AMPS?|A|ML|정제병|정병|정제|정|캡슐제병|캡슐병|캡슐제|캡슐|병|관|포|매|앰플|EA|개)(?![A-Z가-힣])/gi;
+    const pattern=/(\d+(?:\.\d+)?)\s*(TABLETS?|TABS?|T|CAPSULES?|CAPS?|C|BTLS?|BOTTLES?|PENS?|PEN|VIALS?|V|AMPOULES?|AMPS?|A|ML|정제병|정병|정제|정|캡슐제병|캡슐병|캡슐제|캡슐|병|관|포|매|앰플|EA|개|P)(?![A-Z가-힣])/gi;
     return [...text.matchAll(pattern)].map(match=>`${match[1]}${match[2]}`);
   }
   function preferredPackSpecification(pack,name) {
+    const raw=String(pack||'').normalize('NFKC').trim();
+    if(/[×*]/.test(raw)&&/\d+\s*P\b/i.test(raw))return raw;
     return extractPackSpecifications(pack).at(-1)||extractPackSpecifications(name).at(-1)||String(pack||'').trim();
   }
   function isPackagingSpecification(value) {
@@ -489,6 +492,8 @@
       const normalizedPack=normalize(pack);
       const extracted=extractPackSpecifications(actual);
       const ediMatches=!!normalizeInsuranceCode(actualCode)&&normalizeInsuranceCode(actualCode)===normalizeInsuranceCode(order?.code);
+      const compound=value=>/[×*]/.test(String(value||''))&&/\d+\s*P\b/i.test(String(value||''));
+      if(compound(actual)||compound(pack))return compound(actual)&&compound(pack)&&String(actual).normalize('NFKC').toLocaleLowerCase('en').replace(/[\s×]/g,'*')===String(pack).normalize('NFKC').toLocaleLowerCase('en').replace(/[\s×]/g,'*');
       if(ediMatches&&(!extracted.length||!extractPackSpecifications(pack).length))return true;
       return (isPackagingSpecification(actual)&&normalizedPack===normalizedActual)||packEquivalent(actual,pack)||extracted.some(spec=>packEquivalent(spec,pack));
     });
