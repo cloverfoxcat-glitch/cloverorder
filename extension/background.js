@@ -80,7 +80,8 @@ async function setGroupFailure(jobId, groupId, error) {
 function supplierFallbackReason(detail) {
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
     || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(String(detail||''))
-    || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''));
+    || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''))
+    || /(?:일치\s*(?:행|후보|상품).*(?:없|찾지\s*못|여러)|보험코드.*불일치|함량.*불일치|규격.*불일치|후보.*(?:여러\s*개|\d+\s*행)|여러\s*행.*(?:일치|후보)|(?:보험코드|상품명|약품명|함량|규격).*(?:불일치|일치하지|찾지\s*못|여러\s*개|후보가\s*없))/i.test(String(detail||''));
 }
 function compactQuoteFailure(detail) {
   const text=String(detail||'').replace(/\s+/g,' ').trim();
@@ -471,7 +472,44 @@ async function processGroup(jobId, groupId) {
 async function processJob(jobId) {
   const state = await readState(); const job = state.jobs.find(x => x.id === jobId);
   if (!job) return;
-  for (const group of job.groups) await processGroup(job.id, group.id);
+  const initialGroups=[...job.groups];
+  for (const group of initialGroups) await processGroup(job.id, group.id);
+  const fallbackOrder=['신덕','지오팜','티제이팜','백제약품','청원양행'];
+  for(const initialGroup of initialGroups){
+    const currentState=await readState(),currentJob=currentState.jobs.find(item=>item.id===jobId),storedGroup=currentJob?.groups.find(item=>item.id===initialGroup.id);
+    if(!storedGroup||storedGroup.quoteOnly||storedGroup.comparisonAttempt)continue;
+    for(const original of [...(storedGroup.orders||[])]){
+      if(!['failed','manual_review'].includes(original.status)||/로그인 필요/i.test(original.message||'')||!supplierFallbackReason(original.message))continue;
+      const priority=original.supplierPriority?.length?[...original.supplierPriority,...fallbackOrder]:fallbackOrder;
+      const normalizedPriority=[...new Set(priority.map(name=>vendorFor(currentState.vendors,name)?.adapter||String(name).replace(/[\s._-]/g,'').toLowerCase()))];
+      const originalAdapter=vendorFor(currentState.vendors,storedGroup.supplier)?.adapter||String(storedGroup.supplier).replace(/[\s._-]/g,'').toLowerCase();
+      const start=normalizedPriority.indexOf(originalAdapter),ordered=[...(start>=0?normalizedPriority.slice(start+1):normalizedPriority)];
+      const attempted=new Set([...(original.attemptedSuppliers||[]).map(name=>vendorFor(currentState.vendors,name)?.adapter||String(name).replace(/[\s._-]/g,'').toLowerCase()),originalAdapter]);
+      const attempts=[];let recovered=false;
+      for(const adapter of ordered){
+        if(attempted.has(adapter))continue;
+        const supplier=fallbackOrder.find(name=>(vendorFor(currentState.vendors,name)?.adapter||'')===adapter)||adapter;
+        attempted.add(adapter);
+        const retryOrder={...original,supplier,attemptedSuppliers:[...attempted],status:'waiting',message:'',retryable:false};
+        const retryGroup={id:crypto.randomUUID(),supplier,vendorKey:supplier,orders:[retryOrder],status:'waiting',message:'이전 도매처 실패 후 안전 매칭 재시도',supplierFallbackAttempt:true};
+        const beforeRetry=await readState(),beforeJob=beforeRetry.jobs.find(item=>item.id===jobId);if(!beforeJob)break;
+        beforeJob.groups.push(retryGroup);await writeState(beforeRetry);
+        await processGroup(jobId,retryGroup.id);
+        const after=await readState(),afterJob=after.jobs.find(item=>item.id===jobId),finishedGroup=afterJob?.groups.find(item=>item.id===retryGroup.id),result=finishedGroup?.orders.find(item=>item.id===original.id);
+        const latestOriginal=afterJob?.groups.find(item=>item.id===initialGroup.id)?.orders.find(item=>item.id===original.id);
+        if(result?.status==='carted'){
+          if(latestOriginal){latestOriginal.status='carted';latestOriginal.supplier=supplier;latestOriginal.message=`${supplier} 자동 대체 도매처에서 담기 완료. ${result.message||''}`.trim();latestOriginal.attemptedSuppliers=[...attempted];await writeState(after);await reportItemToApp(afterJob,latestOriginal,supplier);}
+          recovered=true;break;
+        }
+        attempts.push(`${supplier}: ${result?.message||'안전 매칭/담기 실패'}`);
+        if(result?.status!=='login_required'&&!supplierFallbackReason(result?.message||''))break;
+      }
+      if(!recovered){
+        const finalState=await readState(),finalJob=finalState.jobs.find(item=>item.id===jobId),finalGroup=finalJob?.groups.find(item=>item.id===initialGroup.id),finalOrder=finalGroup?.orders.find(item=>item.id===original.id);
+        if(finalOrder){finalOrder.status='manual_review';finalOrder.attemptedSuppliers=[...attempted];finalOrder.message=`기존 도매처 실패 후 우선순위 대체도매처도 안전 조건으로 담지 못했습니다. ${attempts.join(' · ')||'시도할 미처리 도매처가 없습니다.'}`.slice(0,240);await writeState(finalState);await reportItemToApp(finalJob,finalOrder,finalGroup.supplier);}
+      }
+    }
+  }
   for (const order of job.compareOrders||[]) {
     const priority=order.supplierPriority.length?order.supplierPriority:['신덕','지오팜','티제이팜','백제약품','청원양행'];
     const suppliers=['신덕','티제이팜','백제약품','지오팜'].sort((a,b)=>priority.indexOf(a)-priority.indexOf(b));
