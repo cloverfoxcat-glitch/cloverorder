@@ -979,13 +979,13 @@ function renderVendorCartGroups(orders) {
   target.querySelectorAll('[data-send-vendor]').forEach(button=>button.onclick=()=>sendCartOrders(ordersForSupplier(button.dataset.sendVendor).filter(order=>!order.cartedAt),button.dataset.sendVendor));
   target.querySelectorAll('[data-delete-vendor]').forEach(button=>button.onclick=()=>clearVendorOrders(button.dataset.deleteVendor));
   target.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>handleOrderAction(button.dataset.action,button.dataset.order));
-  target.querySelectorAll('.cart-edit-supplier [data-field="supplier"]').forEach(select=>select.onchange=()=>{selectedCartSupplier=normalizeOrderSupplier(select.value);selectedCartPage=0;updateOrderField(select.dataset.order,'supplier',select.value);});
+  target.querySelectorAll('.cart-edit-supplier [data-field="supplier"]').forEach(select=>{const commit=()=>{const value=select.value;if(select.dataset.committedSupplier===value)return;select.dataset.committedSupplier=value;updateOrderField(select.dataset.order,'supplier',value,true);};select.oninput=commit;select.onchange=commit;});
   target.querySelectorAll('.review-supplier [data-field="supplier"]').forEach(select=>select.onchange=()=>updateOrderField(select.dataset.order,'supplier',select.value));
   target.querySelectorAll('[data-field="quantity"]').forEach(input=>input.onchange=()=>updateOrderField(input.dataset.order,'quantity',input.value));
   target.querySelectorAll('[data-unit-price-order]').forEach(input=>{const commit=()=>{if(input.dataset.committed==='true')return;input.dataset.committed='true';editingUnitPriceOrderId='';saveOrderUnitPrice(input.dataset.unitPriceOrder,input.value);renderVendorCartGroups(readyCartOrders());};input.onblur=commit;input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();input.blur();}else if(event.key==='Escape'){event.preventDefault();editingUnitPriceOrderId='';renderVendorCartGroups(readyCartOrders());}};});
 }
 
-function updateOrderField(id,field,value) {
+function updateOrderField(id,field,value,renderImmediately=false) {
   const o=state.orders.find(x=>x.id===id); if(!o)return;
   if(field==='quantity'){
     const quantity=Number(value);
@@ -1010,7 +1010,7 @@ function updateOrderField(id,field,value) {
   if(field==='supplier'||field==='pack'||field==='customPack'||field==='quantity'){if(o.cartedAt){o.cartedAt='';o.attemptedSuppliers=[];delete o.retryQuantity;delete o.pendingDuplicateMerge;}if(field==='supplier'){o.retryExhausted=false;o.fixedSupplier=false;const product=state.master.find(item=>item.id===o.productId);const rule=supplierRuleFor(product);if(rule?.fixed&&rule.supplier===normalizeOrderSupplier(value))o.fixedSupplier=true;}}
   if(orderCanEnterCart(o)){o.status='확정';const product=rememberCartOrderInMaster(o);saveMaster([product.id]);}
   else o.status='검토 필요';
-  saveOrders([id]);refreshOrders();
+  saveOrders([id]);refreshOrders(renderImmediately);
   if(field==='quantity'||field==='supplier'){
     const card=document.querySelector(`#vendor-cart-groups [data-order="${CSS.escape(id)}"]`);
     if(card){card.classList.remove('order-edit-pulse');void card.offsetWidth;card.classList.add('order-edit-pulse');setTimeout(()=>card.classList.remove('order-edit-pulse'),850);}
