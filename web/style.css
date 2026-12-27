@@ -752,3 +752,7 @@ main,.app,.page,#app,#root,.view,#orders-view,.results-section,.vendor-cart-grou
 .topbar,.order-stage,.card,.vendor-cart-supplier-list,.vendor-cart-group,.master-admin-section,.master-item,.supplier-settings-list-item{background:rgba(255,255,255,.84);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 @media(min-width:761px){.topbar,main{width:min(100%,1040px);max-width:1040px}}
 .vendor-cart-title{flex-wrap:nowrap}
+.vendor-cart-summary-line.supplier-summary{justify-content:flex-start}
+.vendor-cart-summary-line.supplier-summary .amount{margin-left:auto}
+.vendor-cart-summary-line.supplier-summary .cart-numeric{margin-left:0}
+.vendor-header-actions [data-delete-vendor-pending],.vendor-header-actions [data-delete-vendor-completed]{min-height:30px;padding:4px 5px;font-size:10px;line-height:1;letter-spacing:-.2px}
