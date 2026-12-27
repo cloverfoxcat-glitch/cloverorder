@@ -719,6 +719,8 @@
   }
   async function runChungoneQueue(message) {
     const quotes=[];
+    // 청원양행은 지정된 대기 주문만 처리하며 최저가 비교의 대체 거래처로 쓰지 않는다.
+    if(message.quoteOnly)return quotes;
     for(const order of message.orders||[]){
       try{
         await report(message,order,'searching','청원양행 상품 검색 중');
@@ -726,10 +728,7 @@
         const rows=result?.rows||[];
         if(!rows?.length){await report(message,order,'failed','청원양행 재검색 후에도 검색 결과가 0건입니다. 약품명을 확인하세요.');continue;}
         if(!matched.item){await report(message,order,'manual_review',matched.error||'보험코드 또는 상품명·규격이 일치하는 행을 찾지 못했습니다.',reviewCandidates('chungone',rows));continue;}
-        const stockShortage=!message.quoteOnly&&insufficientStockReason('청원양행',matched.item,order);if(stockShortage){await report(message,order,'failed',stockShortage,[],matched.item.stock);continue;}
-        if(matched.outOfStock){await report(message,order,'failed','청원양행 보험코드/EDI 일치 품목 재고 0 · 품절');continue;}
-        if(matched.item.stock===null&&!manualMappingMatches(order,matched.item)){await report(message,order,'manual_review','청원양행 일치 품목의 재고를 확인하지 못했습니다. 수동 확인 필요',reviewCandidates('chungone',rows));continue;}
-        if(message.quoteOnly){if(quoteEligible({...matched.item,pack:matched.item.name},order)){const price=extractUnitPrice(matched.item.row);quotes.push({supplier:'청원양행',price:Number(price)>0?Number(price):null});}continue;}
+        // 청원양행 재고 표시값은 기본적으로 0이므로 수량·재고 검사를 통과 조건으로 삼지 않는다.
         const before=rightSectionSignature(),section=query('#right-section');
         if(!section)throw new Error('청원양행 오른쪽 주문 영역 #right-section을 찾지 못했습니다.');
         let rightUpdated=false;const observer=new MutationObserver(()=>{rightUpdated=true;});
