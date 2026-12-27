@@ -31,7 +31,7 @@
         if (!response?.ok) return;
         nonces.add(message.nonce);
         if (nonces.size > 8) nonces.delete(nonces.values().next().value);
-        sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1 }, event.origin);
+        sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1, extensionVersion: String(response.version||'') }, event.origin);
       } catch {
         // Extension runtime may be shutting down; the page will retry its ping.
       }

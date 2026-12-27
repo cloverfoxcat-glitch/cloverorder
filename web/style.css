@@ -664,6 +664,9 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 .all-out-of-stock-row-actions{display:flex;align-items:center;gap:5px}.all-out-of-stock-row-actions button{min-height:30px;padding:5px 8px;border:1px solid #dce5dd;border-radius:7px;background:#fff;color:#176849;font:inherit;font-size:10px;white-space:nowrap;cursor:pointer}.all-out-of-stock-row-actions button.danger{color:#a34a3d}
 .all-out-of-stock-empty{display:grid;min-height:100px;place-items:center;color:#78847b;font-size:12px}
 .all-out-of-stock-actions{position:static;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid #edf0ed}.all-out-of-stock-actions>div{display:flex;gap:7px}
+.order-date-badge.is-overdue{border-color:#e9b184;background:#fff0df;color:#a35722}
+.clear-previous-pending{min-height:32px;padding:6px 8px;font-size:10px;white-space:nowrap}
+.extension-version-status{margin:0;padding:0 18px 8px;color:#69776d;font-size:10px;text-align:right}
 @media(max-width:600px){.cart-stage .bottom-order-actions{flex-wrap:wrap;justify-content:flex-end;gap:6px}.cart-stage .monthly-order-total{margin-right:0}.all-out-of-stock-button{min-height:32px;padding:5px 7px;font-size:9px}.all-out-of-stock-row{grid-template-columns:20px minmax(0,1fr);gap:6px}.all-out-of-stock-row-actions{grid-column:2;justify-content:flex-end}.all-out-of-stock-actions{align-items:stretch;flex-direction:column}.all-out-of-stock-actions>div{justify-content:flex-end}}
 
 .master-admin-section{margin-top:16px;padding:14px;border:1px solid #e6eae4;border-radius:12px;background:#fff}
