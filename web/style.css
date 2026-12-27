@@ -743,8 +743,11 @@ body[data-device-mode="mobile"]{padding-bottom:calc(160px + env(safe-area-inset-
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active .amount.is-zero,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active .amount.is-zero{color:#fff}
 
 /* Character sprite background */
-body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:url("assets/clover-cat-bg.png");background-repeat:no-repeat;background-attachment:fixed;background-position:center center;background-size:100% 100%}
+html,body{min-height:100vh;height:100%;margin:0}
+html{background-color:#fcfaf7}
+body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:url("./assets/clover-cat-bg.png");background-repeat:no-repeat;background-attachment:fixed;background-position:center bottom;background-size:cover}
 body:not([data-device-mode="mobile"]){padding-bottom:120px!important}
 body[data-device-mode="mobile"]{padding-bottom:calc(120px + env(safe-area-inset-bottom))!important}
+main,.app,.page,#app,#root,.view,#orders-view,.results-section,.vendor-cart-groups,.vendor-cart-detail{background:transparent;background-color:transparent}
 .topbar,.order-stage,.card,.vendor-cart-supplier-list,.vendor-cart-group,.master-admin-section,.master-item,.supplier-settings-list-item{background:rgba(255,255,255,.84);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 @media(min-width:761px){.topbar,main{width:min(100%,1040px);max-width:1040px}}
