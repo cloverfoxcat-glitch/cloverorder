@@ -1,9 +1,13 @@
 {
   "manifest_version": 3,
   "name": "약국 주문작업대 거래처 장바구니 연결",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "약국 주문작업대의 승인된 수동주문을 도매처별 대기열로 전달합니다.",
-  "permissions": ["storage", "tabs", "scripting"],
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting"
+  ],
   "host_permissions": [
     "https://www.upharmmall.co.kr/*",
     "https://www.tjp.co.kr/*",
@@ -12,7 +16,10 @@
     "https://p.chungone.co.kr/*",
     "https://orderpharm.geo-pharm.com/*"
   ],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
@@ -28,7 +35,9 @@
         "http://localhost/*",
         "http://127.0.0.1/*"
       ],
-      "js": ["app-bridge.js"],
+      "js": [
+        "app-bridge.js"
+      ],
       "run_at": "document_start"
     },
     {
@@ -40,7 +49,9 @@
         "https://p.chungone.co.kr/*",
         "https://orderpharm.geo-pharm.com/*"
       ],
-      "js": ["wholesale-content.js"],
+      "js": [
+        "wholesale-content.js"
+      ],
       "run_at": "document_idle"
     }
   ]

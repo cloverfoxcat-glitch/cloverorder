@@ -417,6 +417,28 @@
   function requestedPacks(order) { const selected=String(order?.pack||'').trim();return selected?[selected]:[]; }
   function packMismatchMessage(actual,order) { return `규격 불일치: 화면 ${String(actual||'확인 불가').trim()} / 요청 ${String(order.pack||'확인 필요').trim()}`; }
   function isSingleUnitPack(value) { return /^1(?:ea|b|병|통|갑|개)$/i.test(String(value||'').split(/[\/／]/,1)[0].replace(/[\s\-_,.()[\]]/g,'')); }
+  function isExternalSingleUnitPack(value) { return /^(?:1)?(?:ea|개|통)$/i.test(String(value||'').normalize('NFKC').split(/[\/／]/,1)[0].replace(/[\s\-_,.()[\]]/g,'')); }
+  function externalStrengthSignature(value) {
+    const units={mcg:'ug','μg':'ug','µg':'ug',ug:'ug','㎍':'ug',mg:'mg',kg:'kg',g:'g',ml:'ml','㎖':'ml',l:'l'};
+    return [...new Set([...String(value||'').normalize('NFKC').toLocaleLowerCase('en').matchAll(/(\d+(?:[.,]\d+)?)\s*(mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l)(?![a-z])/gi)]
+      .map(match=>`${String(match[1]).replace(',','.')}${units[match[2].toLocaleLowerCase('en')]||match[2].toLocaleLowerCase('en')}`))].sort().join('|');
+  }
+  function externalProductNameBase(value) {
+    return normalize(String(value||'').normalize('NFKC').replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g,' ')
+      .replace(/\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l)(?![a-z])/gi,' '));
+  }
+  function baekjeExternalUnitMatch(item,order) {
+    if(!isExternalSingleUnitPack(item.pack))return false;
+    const requestedStrength=externalStrengthSignature(`${order?.name||''} ${order?.pack||''}`);
+    const actualStrength=externalStrengthSignature(`${item.name||''} ${item.pack||''}`);
+    if(!requestedStrength||requestedStrength!==actualStrength)return false;
+    const requestedBases=[order?.name,...(order?.aliases||[])].map(externalProductNameBase).filter(Boolean);
+    return requestedBases.includes(externalProductNameBase(item.name));
+  }
+  function baekjeStrengthMatches(item,order) {
+    const requested=externalStrengthSignature(`${order?.name||''} ${order?.pack||''}`);
+    return !requested||requested===externalStrengthSignature(`${item.name||''} ${item.pack||''}`);
+  }
   function orderPackInProductName(name,order) {
     const product=normalize(name);
     return requestedPacks(order).some(pack=>{const normalized=normalize(pack);return normalized.length>=2&&new RegExp(`(^|[^0-9])${normalized.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}(?![0-9])`).test(product);});
@@ -597,10 +619,11 @@
   function matchBaekjeRows(rows,order) {
     const allItems=rows.map(row=>{const name=textOf(query('.td-prd_name',row)||baekjeColumnCell(row,'name','td.td-prd')),pack=preferredPackSpecification(textOf(baekjeColumnCell(row,'pack','td.td-unit')),name);return {row,code:normalizeInsuranceCode(textOf(baekjeColumnCell(row,'code','td.td-code'))),name,pack,company:textOf(query('td.td-comp',row)),stock:baekjeStock(row)};}).filter(item=>visible(item.row));
     const saved=savedMatchForOrder(allItems,order);if(saved)return {item:saved,method:'저장된 도매상 매칭',outOfStock:saved.stock===0};
-    const code=normalizeInsuranceCode(order.code),codeRows=code?allItems.filter(item=>item.code===code):[],exact=codeRows.filter(item=>orderPackMatches(item.pack,order,item.code)||unitPackCodeMatch(item,order,codeRows.length));
+    const code=normalizeInsuranceCode(order.code),safeItems=allItems.filter(item=>!(code&&item.code&&item.code!==code)),codeRows=code?safeItems.filter(item=>item.code===code):[],exact=codeRows.filter(item=>baekjeStrengthMatches(item,order)&&(orderPackMatches(item.pack,order,item.code)||unitPackCodeMatch(item,order,codeRows.length)));
     if(exact.length===1)return {item:exact[0],method:'보험코드·규격',outOfStock:exact[0].stock===0};
     if(exact.length>1)return {error:'보험코드와 규격이 일치하는 품목이 여러 개입니다. 수동 확인 필요'};
-    const namePackMatches=allItems.filter(item=>orderPackMatches(item.pack,order,item.code));
+    const matchingItems=safeItems.filter(item=>baekjeStrengthMatches(item,order)&&(orderPackMatches(item.pack,order,item.code)||baekjeExternalUnitMatch(item,order)));
+    const availableItems=matchingItems.filter(item=>item.stock!==0),namePackMatches=availableItems.length?availableItems:matchingItems;
     const named=bestNameMatch(namePackMatches,order);
     if(named.item)return {...named,outOfStock:named.item.stock===0};
     if(codeRows.length===1)return {error:packMismatchMessage(codeRows[0].pack,order)};
