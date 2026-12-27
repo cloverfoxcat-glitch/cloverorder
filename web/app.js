@@ -913,6 +913,7 @@ function updateBottomBar() {
   const outOfStockCount=state.orders.filter(isGloballyOutOfStock).length, outOfStockButton=$('all-out-of-stock-open'),outOfStockBadge=$('all-out-of-stock-count');
   if(outOfStockButton){outOfStockButton.classList.toggle('has-items',outOfStockCount>0);outOfStockButton.setAttribute('aria-label',`전체 품절 ${outOfStockCount}건`);outOfStockButton.title=outOfStockCount?`전체 품절 품목 ${outOfStockCount}건을 확인합니다.`:'전체 품절 품목이 없습니다.';}
   if(outOfStockBadge)outOfStockBadge.textContent=String(outOfStockCount);
+  if($('all-out-of-stock-dialog')?.open)renderGlobalOutOfStockDialog({preserveSelection:true});
   const clearPrevious=$('clear-all-cart-orders'),hasPreviousCompleted=readyCartOrders().some(order=>completedBeforeTwoPm(order));
   if(clearPrevious){clearPrevious.disabled=!hasPreviousCompleted;clearPrevious.title=hasPreviousCompleted?'오후 2시 이전에 장바구니 담기를 완료한 항목을 삭제합니다.':'오후 2시 이전 완료 항목이 없습니다.';}
   const sendButton=$('send-cart-orders');
@@ -1074,11 +1075,12 @@ function outOfStockSummary(order) {
   return {time,reason:reasons.join(' · ')||String(order.extensionMessage||order.status||'전 도매처 재고 없음').replace(/\s+/g,' ').slice(0,180)};
 }
 function globallyOutOfStockOrders() { return state.orders.filter(isGloballyOutOfStock).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))); }
-function renderGlobalOutOfStockDialog() {
+function renderGlobalOutOfStockDialog({preserveSelection=false}={}) {
   const orders=globallyOutOfStockOrders(),target=$('all-out-of-stock-list'),count=$('all-out-of-stock-dialog-count');
   if(!target)return;
+  const previousSelection=preserveSelection?new Map([...target.querySelectorAll('[data-global-stock-select]')].map(input=>[input.dataset.globalStockSelect,input.checked])):null;
   if(count)count.textContent=String(orders.length);
-  target.innerHTML=orders.length?orders.map(order=>{const summary=outOfStockSummary(order);return `<article class="all-out-of-stock-row" data-out-of-stock-row="${escapeHtml(order.id)}"><label class="all-out-of-stock-select"><input type="checkbox" data-global-stock-select="${escapeHtml(order.id)}" checked aria-label="${escapeHtml(order.name)} 선택"></label><div class="all-out-of-stock-product"><strong>${escapeHtml(order.name)}</strong><small>${escapeHtml(order.pack||'규격 미등록')} · ${escapeHtml(order.quantity)}개${order.code?` · 보험코드 ${escapeHtml(order.code)}`:''}</small><small>최종 확인 ${escapeHtml(summary.time)} · ${escapeHtml(summary.reason)}</small></div><div class="all-out-of-stock-row-actions"><button type="button" data-global-stock-retry="${escapeHtml(order.id)}">다시 시도</button><button type="button" class="danger" data-global-stock-delete="${escapeHtml(order.id)}">삭제</button></div></article>`;}).join(''):'<div class="all-out-of-stock-empty">전체 도매처에서 품절로 확정된 품목이 없습니다.</div>';
+  target.innerHTML=orders.length?orders.map(order=>{const summary=outOfStockSummary(order),checked=previousSelection?.has(String(order.id))?previousSelection.get(String(order.id)):true;return `<article class="all-out-of-stock-row" data-out-of-stock-row="${escapeHtml(order.id)}"><label class="all-out-of-stock-select"><input type="checkbox" data-global-stock-select="${escapeHtml(order.id)}" ${checked?'checked':''} aria-label="${escapeHtml(order.name)} 선택"></label><div class="all-out-of-stock-product"><strong>${escapeHtml(order.name)}</strong><small>${escapeHtml(order.pack||'규격 미등록')} · ${escapeHtml(order.quantity)}개${order.code?` · 보험코드 ${escapeHtml(order.code)}`:''}</small><small>최종 확인 ${escapeHtml(summary.time)} · ${escapeHtml(summary.reason)}</small></div><div class="all-out-of-stock-row-actions"><button type="button" data-global-stock-retry="${escapeHtml(order.id)}">다시 시도</button><button type="button" class="danger" data-global-stock-delete="${escapeHtml(order.id)}">삭제</button></div></article>`;}).join(''):'<div class="all-out-of-stock-empty">전체 도매처에서 품절로 확정된 품목이 없습니다.</div>';
   target.querySelectorAll('[data-global-stock-retry]').forEach(button=>button.onclick=()=>retryGloballyOutOfStock([button.dataset.globalStockRetry]));
   target.querySelectorAll('[data-global-stock-delete]').forEach(button=>button.onclick=()=>{const order=state.orders.find(item=>String(item.id)===button.dataset.globalStockDelete&&isGloballyOutOfStock(item));if(order)deleteOrdersByIds([order],'전체 품절 품목');renderGlobalOutOfStockDialog();});
 }
@@ -1468,7 +1470,8 @@ function supplierFallbackReason(detail) {
   const message=String(detail||'');
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(message)
     || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(message)
-    || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(message);
+    || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|검색\s*0\s*건|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(message)
+    || /(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장).{0,100}(?:불일치|일치하지|찾지\s*못|없습니다|없음|후보가\s*여러|단일\s*후보가\s*없)|(?:불일치|일치하지|찾지\s*못|없습니다|없음).{0,100}(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장)|No\s+tab\s+with\s+id/i.test(message);
 }
 function startAutomaticSplitOrder(order,priority) {
   const tried=new Set(normalizeAttemptedSuppliers(order.attemptedSuppliers||[]));
@@ -1561,7 +1564,7 @@ function extensionMessage(event) {
     if(['failed','manual_review','login_required'].includes(data.status)){
       order.attemptedSuppliers=normalizeAttemptedSuppliers([...(order.attemptedSuppliers||[]),current]);
       const priority=enabledSupplierPriority(),tried=new Set(order.attemptedSuppliers),next=priority.find(name=>!tried.has(name));
-      const retryable=data.status==='failed'&&data.retryable===true&&supplierFallbackReason(order.extensionMessage),canAutoFallback=retryable&&!order.fixedSupplier&&!order.supplierManuallySelected&&current!==EXCLUSIVE_SUPPLIER;
+      const retryable=['failed','manual_review'].includes(data.status)&&data.retryable===true&&supplierFallbackReason(order.extensionMessage),canAutoFallback=retryable&&!order.fixedSupplier&&!order.supplierManuallySelected&&current!==EXCLUSIVE_SUPPLIER;
       const failureStatus=cartHistoryStatus(order.extensionMessage,data.status,!!(canAutoFallback&&next),!!order.historySplitBatch);
       appendCartHistory(order,current,failureStatus,`${order.extensionMessage||'도매상 장바구니 처리 실패'}${canAutoFallback&&next?` → ${next}로 전환`:''}`,order.quantity);
       if(canAutoFallback&&next){order.supplier=next;order.status='확정';order.retryExhausted=false;saveOrders([order.id]);refreshOrders();toast(`${order.name} · ${current} 실패, ${next}로 다시 시도합니다.`);sendCartOrders([order],next,{preserveStockOffers:true});return;}

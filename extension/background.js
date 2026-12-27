@@ -82,7 +82,7 @@ function supplierFallbackReason(detail) {
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
     || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(String(detail||''))
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''))
-    || /(?:일치\s*(?:행|후보|상품).*(?:없|찾지\s*못|여러)|보험코드.*불일치|함량.*불일치|규격.*불일치|후보.*(?:여러\s*개|\d+\s*행)|여러\s*행.*(?:일치|후보)|(?:보험코드|상품명|약품명|함량|규격).*(?:불일치|일치하지|찾지\s*못|여러\s*개|후보가\s*없))/i.test(String(detail||''));
+    || /(?:일치\s*(?:행|후보|상품).*(?:없|찾지\s*못|여러)|보험코드.*불일치|함량.*불일치|규격.*불일치|후보.*(?:여러\s*개|\d+\s*행)|여러\s*행.*(?:일치|후보)|(?:보험코드|상품명|약품명|함량|규격).*(?:불일치|일치하지|찾지\s*못|여러\s*개|후보가\s*없)|No\s+tab\s+with\s+id)/i.test(String(detail||''));
 }
 function compactQuoteFailure(detail) {
   const text=String(detail||'').replace(/\s+/g,' ').trim();

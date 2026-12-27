@@ -88,6 +88,14 @@
   function upharmSearchTerms(order) {
     return orderedSupplierSearchTerms(order);
   }
+  function sanitizeSupplierSearchTerm(value) {
+    return String(value||'').normalize('NFKC')
+      .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)|\{[^}]*(?:\}|$)/g,' ')
+      .replace(/[()[\]{}]/g,' ')
+      .replace(/[^\p{L}\p{N}\s]/gu,' ')
+      .replace(/연질\s*c\s*$/i,'')
+      .replace(/\s+/g,' ').trim();
+  }
   function orderedSupplierSearchTerms(order,customTerms=null) {
     const originals=[order?.name,...(order?.aliases||[])].map(value=>String(value||'').normalize('NFKC').trim()).filter(Boolean);
     const full=originals.map(value=>value.replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g,' ').replace(/[()[\]{}]/g,' ').replace(/\s+/g,' ').trim());
@@ -101,10 +109,10 @@
       .replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-z\s]/gi,' ').replace(/\s+/g,' ').trim()).filter(value=>Array.from(value).length>=2);
     const prefixes=core.flatMap(value=>[5,4,3].map(length=>Array.from(value.replace(/\s/g,'')).slice(0,length).join(''))).filter(value=>value.length>=2);
     const code=String(order?.code||'').trim(),expanded=full.flatMap(medicineNameVariants),aliases=drugNameSearchTerms(order);
-    return [...new Set([...(code?[code]:[]),...full,...core,...prefixes,...(customTerms||[]),...expanded,...aliases].map(value=>String(value||'').trim()).filter(Boolean))];
+    return [...new Set([...(code?[code]:[]),...full,...core,...prefixes,...(customTerms||[]),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
   }
   async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,exactTerms=false,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
-    const terms=(exactTerms?(customTerms||[]):orderedSupplierSearchTerms(order,customTerms)).filter((term,index,all)=>all.indexOf(term)===index&&valid(term));
+    const terms=[...new Set((exactTerms?(customTerms||[]):orderedSupplierSearchTerms(order,customTerms)).map(sanitizeSupplierSearchTerm).filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))&&valid(term)))];
     let result=null,matched=null;
     for(const term of terms){
       let retries=0;
@@ -197,7 +205,7 @@
       activeDialogCapture=null;
     }
     if(message.quoteOnly){if(status!=='searching'){message.quoteDiagnostics=Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[];message.quoteDiagnostics.push({supplier:String(message.supplier||''),status:String(status||''),message:String(text||'').slice(0,280)});}return;}
-    const detail=String(text||'');const retryable=status==='failed'&&supplierFallbackReason(detail);
+    const detail=String(text||'');const retryable=['failed','manual_review'].includes(status)&&supplierFallbackReason(detail);
     const payload={type:'ITEM_STATUS',jobId:message.jobId,groupId:message.groupId,itemId:order.id,status,message:text,retryable,cartConfirmed:status==='carted',candidates};
     if(stockAvailable!==undefined&&Number.isFinite(Number(stockAvailable)))payload.stockAvailable=Number(stockAvailable);
     await chrome.runtime.sendMessage(payload);
@@ -205,7 +213,8 @@
   function supplierFallbackReason(detail) {
     return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(detail)
       || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(detail)
-      || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(detail);
+      || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|검색\s*0\s*건|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(detail)
+      || /(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장).{0,100}(?:불일치|일치하지|찾지\s*못|없습니다|없음|후보가\s*여러|단일\s*후보가\s*없)|(?:불일치|일치하지|찾지\s*못|없습니다|없음).{0,100}(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장)|No\s+tab\s+with\s+id/i.test(detail);
   }
   async function runQueue(message) {
     const s = message.selectors || {};
@@ -926,7 +935,8 @@
         setField(pharmacyField,'');
         const codeTerm=String(order.code||'').trim(),searched=await searchOrderRows(order,async term=>{
           if(!validGeopharmName(term)&&term!==codeTerm)return null;
-          const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);setField(nameField,term);
+          const safeTerm=sanitizeSupplierSearchTerm(term);if(!validGeopharmName(safeTerm)&&safeTerm!==codeTerm)return null;
+          const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);setField(nameField,safeTerm);
           const observer=observeMutations(beforeDoc?.body);submit.click();let result;try{result=await waitForGeoList(listFrame,beforeDoc,beforeSignature,()=>observer.changed);}finally{observer.disconnect();}
           return result;
         },matchGeopharmRows,{codeFirst:true,valid:term=>validGeopharmName(term)||term===codeTerm});
