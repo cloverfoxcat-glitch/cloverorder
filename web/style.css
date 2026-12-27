@@ -741,3 +741,10 @@ body[data-device-mode="mobile"]{padding-bottom:calc(160px + env(safe-area-inset-
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"] .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"] .amount{color:#a16207}
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active{border-color:#ca8a04;background:linear-gradient(135deg,#eab308,#ca8a04);color:#fff;box-shadow:0 3px 9px rgba(202,138,4,.24)}
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active .amount.is-zero,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active .amount.is-zero{color:#fff}
+
+/* Character sprite background */
+body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:url("assets/clover-cat-bg.png");background-repeat:no-repeat;background-attachment:fixed;background-position:center center;background-size:100% 100%}
+body:not([data-device-mode="mobile"]){padding-bottom:120px!important}
+body[data-device-mode="mobile"]{padding-bottom:calc(120px + env(safe-area-inset-bottom))!important}
+.topbar,.order-stage,.card,.vendor-cart-supplier-list,.vendor-cart-group,.master-admin-section,.master-item,.supplier-settings-list-item{background:rgba(255,255,255,.84);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+@media(min-width:761px){.topbar,main{width:min(100%,1040px);max-width:1040px}}
