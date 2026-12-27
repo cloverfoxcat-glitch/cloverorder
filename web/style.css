@@ -626,6 +626,11 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 @media(max-width:760px){.supplier-tab-label{column-gap:6px}.supplier-tab-label .supplier-progress>.supplier-metric{font-size:10px}.supplier-tab-label .supplier-month-total{font-size:11px}.vendor-cart-summary-line{font-size:12px}.vendor-cart-summary-line strong,.vendor-cart-summary-line>span{font-size:12px}}
 .supplier-tab-label .supplier-progress>.supplier-metric{min-height:0;padding:0 4px;border-radius:0;background:transparent;color:#617268;font-size:10px}
 .supplier-tab-label .supplier-metric,.supplier-tab-label .supplier-estimate{box-sizing:border-box;justify-content:flex-start;text-align:left}
+.vendor-cart-title{column-gap:16px}
+.vendor-cart-status-group{display:inline-flex;align-items:center;gap:3px;padding:3px;border:1px solid #d4e0d5;border-radius:9px;background:#f6f9f6}
+.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle{min-height:30px;padding:4px 9px;border:1px solid transparent;border-right:0;border-radius:6px}
+.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle:hover{background:#edf4ee}
+.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle.active{border-color:#82ae90}
 
 /* Inline cart search */
 .cart-search-inline{box-sizing:border-box;flex:0 1 145px;width:145px;min-width:108px;height:36px;padding:6px 9px;border:1px solid #dce5dc;border-radius:9px;background:#fff;color:#17382c;font:inherit;font-size:11px}
