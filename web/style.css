@@ -751,3 +751,4 @@ body[data-device-mode="mobile"]{padding-bottom:calc(120px + env(safe-area-inset-
 main,.app,.page,#app,#root,.view,#orders-view,.results-section,.vendor-cart-groups,.vendor-cart-detail{background:transparent;background-color:transparent}
 .topbar,.order-stage,.card,.vendor-cart-supplier-list,.vendor-cart-group,.master-admin-section,.master-item,.supplier-settings-list-item{background:rgba(255,255,255,.84);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 @media(min-width:761px){.topbar,main{width:min(100%,1040px);max-width:1040px}}
+.vendor-cart-title{flex-wrap:nowrap}
