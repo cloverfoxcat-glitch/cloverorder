@@ -252,6 +252,19 @@
   function tjpCanonical(value) {
     return String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');
   }
+  function tjpNameBase(value) {
+    return tjpCanonical(String(value||'').normalize('NFKC').replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g,' ')
+      .replace(/\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l|iu|%|meq)(?![a-z])/gi,' ')
+      .replace(/\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?/g,' '));
+  }
+  function tjpStrengthSignature(value) {
+    const text=String(value||'').normalize('NFKC').toLocaleLowerCase('en');
+    const units={mcg:'ug','μg':'ug','µg':'ug',ug:'ug','㎍':'ug',mg:'mg',kg:'kg',g:'g',ml:'ml','㎖':'ml',l:'l',iu:'iu','%':'%',meq:'meq'};
+    const strengths=[...text.matchAll(/(\d+(?:[.,]\d+)?)\s*(mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l|iu|%|meq)(?![a-z])/gi)]
+      .map(match=>`${String(match[1]).replace(',','.')}${units[match[2].toLocaleLowerCase('en')]||match[2].toLocaleLowerCase('en')}`);
+    const ratios=[...text.matchAll(/\b(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)/g)].map(match=>`${String(match[1]).replace(',','.')}/${String(match[2]).replace(',','.')}`);
+    return [...new Set([...strengths,...ratios])].sort().join('|');
+  }
   function tjpRows() { return [...(query('#table_id_1 tbody')?.querySelectorAll('tr')||[])]; }
   function tjpTableSignature() { return tjpRows().map(row=>(row.innerText||row.textContent||'').trim()).join('\n'); }
   async function waitForTjpOverlayClear(timeoutMs=15000) {
@@ -316,24 +329,22 @@
     const allItems=rows.map(row=>{
       const cells=[...row.querySelectorAll(':scope > td')],first=tjpStock(textOf(cells[6])),second=tjpStock(textOf(cells[7]));
       const stock=first===null&&second===null?null:first===0&&second===0?0:first>0||second>0?(first||0)+(second||0):null;
-      const name=textOf(cells[1]),pack=preferredPackSpecification(textOf(cells[2]),name);
-      return {row,cells,name,pack,code:normalizeInsuranceCode(textOf(cells[4])),branchStock:first,stock};
+      const name=textOf(cells[1]),rawPack=textOf(cells[2]),pack=preferredPackSpecification(rawPack,name);
+      return {row,cells,name,rawPack,pack,code:normalizeInsuranceCode(textOf(cells[4])),branchStock:first,stock};
     }).filter(item=>visible(item.row));
-    const code=normalizeInsuranceCode(order.code),codeRows=code?allItems.filter(item=>item.code===code):[],codeMatches=codeRows.filter(item=>tjpPackMatches(item.pack,order,item.code)||unitPackCodeMatch(item,order,codeRows.length));
-    if(codeMatches.length===1)return {item:codeMatches[0],method:'보험코드 우선·규격',outOfStock:codeMatches[0].stock===0};
-    if(codeMatches.length>1){if(codeMatches.every(item=>item.stock===0))return {item:codeMatches[0],method:'보험코드 우선·규격',outOfStock:true};return {error:'보험코드·규격 일치 후보가 여러 개입니다. 수동으로 상품을 선택하세요.'};}
-    if(codeRows.length)return {error:codeRows.length===1?packMismatchMessage(codeRows[0].pack,order):'보험코드는 일치하지만 규격 후보가 여러 개입니다. 수동 확인 필요'};
-    const saved=savedMatchForOrder(allItems,order);if(saved)return {item:saved,method:'저장된 도매상 매칭',outOfStock:saved.stock===0};
-    const requestedNames=[order?.name,...(order?.aliases||[])].map(tjpPureName).map(tjpCanonical).filter(Boolean);
-    const exactNamePackMatches=allItems.filter(item=>tjpPackMatches(item.pack,order,item.code)&&requestedNames.includes(tjpCanonical(item.name)));
-    if(exactNamePackMatches.length===1)return {item:exactNamePackMatches[0],method:'정규화 상품명·규격',outOfStock:exactNamePackMatches[0].stock===0};
-    if(exactNamePackMatches.length>1)return {error:'정규화 상품명·규격이 일치하는 후보가 여러 개입니다. 수동 확인 필요'};
-    const namePackMatches=allItems.filter(item=>tjpPackMatches(item.pack,order,item.code));
-    const ranked=namePackMatches.map(item=>({...item,score:tjpNameScore(item.name,order)})).sort((a,b)=>b.score-a.score);
-    if(!ranked.length&&codeRows.length===1)return {error:packMismatchMessage(codeRows[0].pack,order)};
-    if(!ranked.length||ranked[0].score<=0)return {error:'검색 결과에서 상품명 또는 약어가 일치하는 품목을 찾지 못했습니다. 수동 확인 필요'};
-    if(ranked.length>1&&Math.abs(ranked[0].score-ranked[1].score)<.015)return {error:'상품명·약어 유사도가 같은 품목이 여러 개입니다. 수동 확인 필요'};
-    return {item:ranked[0],method:'상품명·약어 유사도·규격',outOfStock:ranked[0].stock===0};
+    const code=normalizeInsuranceCode(order.code);
+    if(code){
+      const codeRows=allItems.filter(item=>item.code===code),codeMatches=codeRows.filter(item=>tjpPackMatches(item.pack,order,item.code)||unitPackCodeMatch(item,order,codeRows.length));
+      if(codeMatches.length===1)return {item:codeMatches[0],method:'보험코드 정확 일치·규격',outOfStock:codeMatches[0].stock===0};
+      if(codeMatches.length>1){if(codeMatches.every(item=>item.stock===0))return {item:codeMatches[0],method:'보험코드 정확 일치·규격',outOfStock:true};return {error:'보험코드·규격 일치 후보가 여러 개입니다. 수동으로 상품을 선택하세요.'};}
+      if(!codeRows.length)return {error:'수동 확인 필요(보험코드 불일치): 요청 보험코드와 정확히 일치하는 티제이팜 상품이 없습니다.'};
+      return {error:codeRows.length===1?packMismatchMessage(codeRows[0].pack,order):'보험코드는 일치하지만 규격 후보가 여러 개입니다. 수동 확인 필요'};
+    }
+    const requestedNames=[order?.name,...(order?.aliases||[])].map(tjpNameBase).filter(Boolean),requestedStrength=tjpStrengthSignature(`${order?.name||''} ${order?.pack||''}`);
+    const exactMatches=allItems.filter(item=>requestedNames.includes(tjpNameBase(item.name))&&tjpStrengthSignature(`${item.name||''} ${item.rawPack||item.pack||''}`)===requestedStrength&&!!String(order?.pack||'').trim()&&tjpPackMatches(item.pack,order));
+    if(exactMatches.length===1)return {item:exactMatches[0],method:'상품명·함량·규격 정확 일치',outOfStock:exactMatches[0].stock===0};
+    if(exactMatches.length>1)return {error:'상품명·함량·규격 일치 후보가 여러 개입니다. 수동 확인 필요'};
+    return {error:'수동 확인 필요(상품명·함량·규격 불일치): 정확히 일치하는 티제이팜 상품 1건을 찾지 못했습니다.'};
   }
   async function waitForTjpSelectedItem(expectedName,timeoutMs=8000) {
     const deadline=Date.now()+timeoutMs;
