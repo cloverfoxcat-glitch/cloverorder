@@ -284,7 +284,7 @@
   }
   function tjpSearchTerms(order) {
     const code=String(order?.code||'').normalize('NFKC').replace(/\D/g,'').trim(),name=tjpPureName(order?.name),core=name.replace(/(?:정제병|정병|정제|정|연질캡슐|연질c|캡슐제병|캡슐병|캡슐제|캡슐|시럽|액제|액|산제|산|주사제|주사|연고|크림|패치)$/i,'').trim(),letters=Array.from(core),prefixes=[5,4,3].map(length=>letters.slice(0,length).join('')).filter(value=>Array.from(value).length>=2);
-    return [...new Set([/^\d{6,}$/.test(code)?code:'',name,core,...prefixes,sanitizeSupplierSearchTerm(order?.manualSearchTerm)].filter(Boolean))];
+    return [...new Set([name,core,...prefixes,/^\d{6,}$/.test(code)?code:'',sanitizeSupplierSearchTerm(order?.manualSearchTerm)].filter(Boolean))];
   }
   function tjpCanonical(value) {
     return String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');
