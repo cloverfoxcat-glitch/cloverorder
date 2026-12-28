@@ -109,7 +109,7 @@
       .replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-z\s]/gi,' ').replace(/\s+/g,' ').trim()).filter(value=>Array.from(value).length>=2);
     const prefixes=core.flatMap(value=>[5,4,3].map(length=>Array.from(value.replace(/\s/g,'')).slice(0,length).join(''))).filter(value=>value.length>=2);
     const code=String(order?.code||'').trim(),expanded=full.flatMap(medicineNameVariants),aliases=drugNameSearchTerms(order);
-    return [...new Set([...(code?[code]:[]),...full,...core,...prefixes,...(customTerms||[]),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
+    return [...new Set([...(code?[code]:[]),order?.manualSearchTerm,...full,...core,...prefixes,...(customTerms||[]),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
   }
   async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,exactTerms=false,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
     const terms=[...new Set((exactTerms?(customTerms||[]):orderedSupplierSearchTerms(order,customTerms)).map(sanitizeSupplierSearchTerm).filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))&&valid(term)))];
@@ -268,7 +268,7 @@
   }
   function tjpSearchTerms(order) {
     const code=String(order?.code||'').normalize('NFKC').replace(/\D/g,'').trim(),name=tjpPureName(order?.name),core=name.replace(/(?:정제병|정병|정제|정|연질캡슐|연질c|캡슐제병|캡슐병|캡슐제|캡슐|시럽|액제|액|산제|산|주사제|주사|연고|크림|패치)$/i,'').trim(),letters=Array.from(core),prefixes=[5,4,3].map(length=>letters.slice(0,length).join('')).filter(value=>Array.from(value).length>=2);
-    return [...new Set([/^\d{6,}$/.test(code)?code:'',name,core,...prefixes].filter(Boolean))];
+    return [...new Set([/^\d{6,}$/.test(code)?code:'',sanitizeSupplierSearchTerm(order?.manualSearchTerm),name,core,...prefixes].filter(Boolean))];
   }
   function tjpCanonical(value) {
     return String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');
@@ -303,10 +303,10 @@
     while(Date.now()<deadline){
       const loading=visible(query('#overlay_1'));if(loading)sawOverlay=true;
       const signature=tjpTableSignature();if(signature!==previousSignature)changed=true;
-      if(!loading&&(sawOverlay||changed)){
+      if(!loading&&changed){
         stablePasses=signature===lastSignature?stablePasses+1:0;
         if(stablePasses>=2){await sleep(120);return;}
-      }else if(!loading&&!sawOverlay&&!changed&&Date.now()-started>=900&&(tjpRows().length===0||tjpRows().some(row=>row.querySelector('.dataTables_empty'))||hasEmptyProductMessage()))return;
+      }
       lastSignature=signature;await sleep(120);
     }
     throw new Error('#overlay_1 검색 로딩이 끝나지 않았습니다. 티제이팜 화면을 확인하세요.');
@@ -626,11 +626,9 @@
     const started=Date.now(),deadline=started+timeoutMs;let lastSignature=null,stable=0;
     while(Date.now()<deadline){
       const table=baekjeSearchTable(),signature=baekjeSignature(),rows=baekjeRows(),empty=baekjeTableHasNoResults(table);
-      const matching=rows.some(row=>baekjeRowMatchesOrder(row,order));
-      if(table&&matching)return {rows:rows.filter(visible),empty:false};
       const ready=!!table&&(empty||rows.some(visible));
       stable=signature===lastSignature?stable+1:0;
-      if(ready&&stable>=2&&(signature!==previousSignature||empty&&Date.now()-started>=600)){await sleep(100);return {rows:empty?[]:rows.filter(visible),empty};}
+      if(ready&&stable>=2&&signature!==previousSignature){await sleep(100);return {rows:empty?[]:rows.filter(visible),empty};}
       lastSignature=signature;await sleep(150);
     }
     const debug=baekjeSearchDebugInfo();
@@ -700,7 +698,7 @@
         await report(message,order,'searching','백제약품 상품 검색 중');
         const searched=await searchOrderRows(order,term=>searchBaekje(term,order),matchBaekjeRows,{codeFirst:true});
         const results=searched.result,matched=searched.matched;
-        if(!results||results.empty||results.rows.length===0){await report(message,order,'failed','백제약품 재검색 후에도 검색 결과가 0건입니다. 보험코드와 약품명을 확인하세요.');continue;}
+        if(!results||results.empty||results.rows.length===0){await report(message,order,'manual_review','백제약품 검색 결과가 0건입니다. 직접 검색어를 입력해 재검색하거나 품목 설정을 보완하세요.',[]);continue;}
         if(!matched.item){await report(message,order,'manual_review',matched.error||'규격과 재고가 일치하는 상품을 찾지 못했습니다.',reviewCandidates('baikje',results.rows));continue;}
         const stockShortage=!message.quoteOnly&&insufficientStockReason('백제약품',matched.item,order);if(stockShortage){await report(message,order,'failed',stockShortage,[],matched.item.stock);continue;}
         if(matched.outOfStock){await report(message,order,'failed','백제약품 보험코드·규격 일치 품목 재고 0 · 품절');continue;}
@@ -745,16 +743,15 @@
     const nameField=query('#s_c11_med_nm'),companyField=query('#s_w11_mk_ven_nm'),codeField=query('#s_w11_med_cd'),button=query('#search_form .search-button');
     if(!nameField||!companyField||!codeField||!button||!visible(button)||button.disabled)throw new Error('청원양행 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
     const previous=chungoneSignature(),root=query('#goods_form table tbody')?.parentElement||query('#goods_form table'),observer=observeMutations(root),cleanName=byCode?'':cleanChungoneSearchTerm(name);setField(companyField,'');setField(codeField,byCode?String(name).replace(/\D/g,''):'');setField(nameField,cleanName);button.click();
-    const started=Date.now(),deadline=started+1800;let last=null,stable=0;
+    const started=Date.now(),deadline=started+12000;let last=null,stable=0;
     try{
       while(Date.now()<deadline){
-        const signature=chungoneSignature(),rows=chungoneRows().filter(visible),refreshed=signature!==previous||observer.changed;stable=signature===last?stable+1:0;
-        if(rows.length&&chungoneRowsMatchOrder(rows,order))return {rows,matched:true};
+        const signature=chungoneSignature(),rows=chungoneRows().filter(visible),refreshed=signature!==previous;stable=signature===last?stable+1:0;
+        if(refreshed&&rows.length&&chungoneRowsMatchOrder(rows,order)&&stable>=1)return {rows,matched:true};
         if(refreshed&&stable>=1)return {rows,matched:false,empty:hasEmptyProductMessage(rows)};
-        if(rows.length&&signature===previous&&stable>=1)return {rows,matched:false,empty:hasEmptyProductMessage(rows)};
         last=signature;await sleep(150);
       }
-      const rows=chungoneRows().filter(visible);return {rows,matched:rows.length>0&&chungoneRowsMatchOrder(rows,order),empty:hasEmptyProductMessage(rows)};
+      const rows=chungoneRows().filter(visible);return {rows:[],matched:false,empty:false,stale:true};
     }finally{observer.disconnect();}
   }
   function cleanChungoneSearchTerm(value) {
@@ -765,7 +762,7 @@
   }
   function chungoneSearchTerms(order) {
     const full=[order?.name,...(order?.aliases||[])].map(cleanChungoneSearchTerm).filter(Boolean),core=full.map(value=>value.replace(/(?:연질캡슐|캡슐제|캡슐|연질C|정제|정|시럽|연고|크림)$/i,'').trim()).filter(Boolean),prefix=[...full,...core].map(value=>Array.from(value.replace(/\s/g,'')).slice(0,5).join('')).filter(value=>value.length>=2),code=String(order?.code||'').replace(/\D/g,'');
-    return [...new Set([/^\d{6,}$/.test(code)?code:'',...full,...core,...prefix].filter(Boolean))];
+    return [...new Set([/^\d{6,}$/.test(code)?code:'',order?.manualSearchTerm,...full,...core,...prefix].map(cleanChungoneSearchTerm).filter(Boolean))];
   }
   function matchChungoneRows(rows,order) {
     const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')],name=textOf(cells[1]),pack=preferredPackSpecification(textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),name),codes=chungoneRowInsuranceCodes(row);return {row,company:textOf(cells[0]),name,pack,code:codes[0]||'',codes,stock:chungoneStock(row)};}).filter(item=>visible(item.row));
@@ -813,7 +810,7 @@
         await report(message,order,'searching','청원양행 상품 검색 중');
         const codeTerm=String(order.code||'').replace(/\D/g,''),searched=await searchOrderRows(order,(term)=>searchChungone(term,order,!!codeTerm&&term===codeTerm),matchChungoneRows,{terms:chungoneSearchTerms(order),exactTerms:true}),result=searched.result,matched=searched.matched;
         const rows=result?.rows||[];
-        if(!rows?.length){await report(message,order,'failed','청원양행 재검색 후에도 검색 결과가 0건입니다. 약품명을 확인하세요.');continue;}
+        if(!rows?.length){await report(message,order,'manual_review',result?.stale?'청원양행 검색 결과 갱신을 확인하지 못했습니다. 이전 행은 후보로 사용하지 않았습니다. 직접 검색어를 입력해 재검색하세요.':'청원양행 검색 결과가 0건입니다. 직접 검색어를 입력해 재검색하거나 품목 설정을 보완하세요.',[]);continue;}
         if(!matched.item){await report(message,order,'manual_review',matched.error||'보험코드 또는 상품명·규격이 일치하는 행을 찾지 못했습니다.',reviewCandidates('chungone',rows));continue;}
         // 청원양행 재고 표시값은 기본적으로 0이므로 수량·재고 검사를 통과 조건으로 삼지 않는다.
         const before=rightSectionSignature(),section=query('#right-section');
@@ -941,7 +938,7 @@
           return result;
         },matchGeopharmRows,{codeFirst:true,valid:term=>validGeopharmName(term)||term===codeTerm});
         let result=searched.result;const searchTerm=searched.term,matched=searched.matched;
-        if(!result?.rows.length){await report(message,order, 'failed',`지오팜 검색 결과가 0건입니다. 약품명을 확인하세요. (${searchTerm})`);continue;}
+        if(!result?.rows.length){await report(message,order,'manual_review',`지오팜 검색 결과가 0건입니다. 직접 검색어를 입력해 재검색할 수 있습니다. (검색어: ${searchTerm})`,[]);continue;}
         if(!matched.item){await report(message,order,'manual_review',matched.error||'보험코드/상품명과 규격이 맞고 재고가 있는 지오팜 상품을 찾지 못했습니다.',reviewCandidates('geopharm',result.rows));continue;}
         const stockShortage=!message.quoteOnly&&insufficientStockReason('지오팜',matched.item,order);if(stockShortage){await report(message,order,'failed',stockShortage,[],matched.item.stock);continue;}
         if(matched.outOfStock){await report(message,order,'failed','지오팜 EDI/상품명·규격 일치 품목 재고 0 · 품절');continue;}
