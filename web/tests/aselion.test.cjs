@@ -218,3 +218,134 @@ test('재고 확정 기록 없는 이전 확장 메시지만으로 전체 품절
   run(`state.orders=[state.orders[0]];state.orders[0].attemptedSuppliers=[...FALLBACK_SUPPLIERS];state.orders[0].supplier='백제약품';markCartRequests(state.orders);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:'order-0',supplier:'백제약품',status:'failed',message:'재고0품절',retryable:true}});`);
   assert.equal(run('state.orders[0].status'), '거래처 확인 필요');
 });
+
+function supplierRuleApp() {
+  const result = app();
+  result.run(`
+    state.master=[
+      normalizeProduct({id:'rosuzet',name:'로수젯정 10/20mg',manufacturer:'한미약품',code:'643507800',packs:['30T','100T'],supplier:'신덕'}),
+      normalizeProduct({id:'glia',name:'글리아티린연질캡슐',manufacturer:'종근당',code:'643300020',packs:['90C'],supplier:'신덕'})
+    ];
+    state.supplierRules=normalizeSupplierRules([{keyword:'한미약품',supplier:'청원양행',fixed:false},{keyword:'종근당 글리아티린 연질C',supplier:'청원양행',fixed:false}]);
+    state.orders=state.master.flatMap(p=>p.packs.map(pack=>({id:p.id+pack,productId:p.id,code:p.code,name:p.name,pack,customPack:pack,quantity:1,supplier:'신덕',orderType:'manual',status:'확정',workDate:todayLocal(),sourceDevice:getDeviceId(),updatedAt:new Date().toISOString()})));
+    state.unitPrices=normalizeUnitPrices({'643507800|30T':{price:32790,date:todayLocal(),source:'신덕'},'643507800|100T':{price:109300,date:todayLocal(),source:'신덕'},'643300020|90C':{price:30000,date:todayLocal(),source:'신덕'}});
+  `);
+  return result;
+}
+
+test('fixed:false로 저장된 규칙도 다시 로드하면 활성 지정 거래처로 적용', () => {
+  const { run, json, storage } = supplierRuleApp();
+  storage.set('cloverorder.supplier-rules.v1', JSON.stringify([{ keyword: '한미약품', supplier: '청원양행', fixed: false }]));
+  run('state.supplierRules=loadSupplierRules();');
+  assert.equal(run('state.supplierRules[0].fixed'), true);
+  assert.equal(run('defaultOrderSupplier(state.master[0])'), '청원양행');
+  run('applySupplierRulesToMaster({notify:false});');
+  assert.deepEqual(json('state.orders.slice(0,2).map(o=>[o.supplier,o.fixedSupplier,o.supplierManuallySelected,o.pack,orderPrice(o).price])'), [
+    ['청원양행', true, false, '30T', 32790], ['청원양행', true, false, '100T', 109300],
+  ]);
+});
+
+test('제약사 저장 정보와 글리아티린 제형 표기를 복원해서 규칙 매칭', () => {
+  const { run } = supplierRuleApp();
+  run("state.productManufacturers={'id:rosuzet':'한미약품'};state.master[0].manufacturer='';");
+  assert.equal(run('supplierRuleFor(state.master[0]).supplier'), '청원양행');
+  assert.equal(run('supplierRuleFor(state.master[1]).supplier'), '청원양행');
+  assert.equal(run("defaultOrderSupplier('로수젯정 10/20mg')"), '청원양행');
+});
+
+test('기존 대기만 이동하고 완료·직접 선택·처리 중 주문과 하단 총수량 유지', () => {
+  const { run, json, element } = supplierRuleApp();
+  run(`
+    state.orders.push({...state.orders[0],id:'completed',cartedAt:todayLocal(),cartedSupplier:'신덕',status:'장바구니 담기 완료'});
+    state.orders.push({...state.orders[0],id:'manual',supplierManuallySelected:true});
+    state.orders.push({...state.orders[0],id:'inflight'});markCartRequests([state.orders.at(-1)]);
+    globalThis.protectedOrders=JSON.stringify(state.orders.slice(-3));
+    updateBottomBar();
+  `);
+  const count = element('cart-order-count').textContent;
+  run('applySupplierRulesToMaster({notify:false});updateBottomBar();');
+  assert.equal(run('JSON.stringify(state.orders.slice(-3))===protectedOrders'), true);
+  assert.equal(element('cart-order-count').textContent, count);
+  assert.deepEqual(json('state.orders.slice(0,3).map(o=>o.supplier)'), ['청원양행', '청원양행', '청원양행']);
+  run("deleteOrdersByIds=orders=>globalThis.deletedIds=orders.map(o=>o.id);clearVendorOrders('청원양행','pending');");
+  assert.deepEqual(json('deletedIds'), ['rosuzet30T', 'rosuzet100T', 'glia90C']);
+  run("clearVendorOrders('신덕','completed');");
+  assert.deepEqual(json('deletedIds'), ['completed']);
+});
+
+test('규칙 수정·삭제는 규칙으로 배정된 대기에 재적용하고 수동 설정은 유지', () => {
+  const { run, json } = supplierRuleApp();
+  run(`
+    state.master[0].packSettings={'100T':{supplier:'백제약품',manualWholesaler:true,supplierOverride:true}};
+    applySupplierRulesToMaster({notify:false});
+  `);
+  assert.deepEqual(json('state.orders.slice(0,2).map(o=>o.supplier)'), ['청원양행', '백제약품']);
+  run("state.supplierRules=normalizeSupplierRules([{keyword:'한미약품',supplier:'지오팜'}]);applySupplierRulesToMaster({notify:false});");
+  assert.deepEqual(json('state.orders.map(o=>o.supplier)'), ['지오팜', '백제약품', '신덕']);
+  run('removeSupplierRules([0]);');
+  assert.deepEqual(json('state.orders.map(o=>o.supplier)'), ['신덕', '백제약품', '신덕']);
+});
+
+test('규칙 배정 출처는 마스터 정규화·저장·Supabase 재수신에도 직접 선택으로 바뀌지 않음', () => {
+  const { run, json } = supplierRuleApp();
+  run(`
+    applySupplierRulesToMaster({notify:false});state.master=state.master.map(normalizeProduct);
+    globalThis.rows=state.orders.map(orderToRow);state.orders=[];
+    state.orders=rows.map(row=>remoteOrder(row));applySupplierRulesToMaster({notify:false});
+  `);
+  assert.deepEqual(json('state.master.map(p=>[p.supplier,p.supplierSource,p.manualWholesaler])'), [
+    ['청원양행', 'rule', false], ['청원양행', 'rule', false],
+  ]);
+  assert.equal(run("state.orders.every(o=>o.supplier==='청원양행'&&o.fixedSupplier&&!o.supplierManuallySelected&&!o.status.includes('[RULE:'))"), true);
+  run("state.supplierRules=normalizeSupplierRules([{keyword:'한미약품',supplier:'티제이팜'}]);applySupplierRulesToMaster({notify:false});");
+  assert.deepEqual(json('state.orders.map(o=>o.supplier)'), ['티제이팜', '티제이팜', '신덕']);
+});
+
+test('이전 rule→manual 플래그는 규칙으로 복원하고 진짜 수동 설정은 보존', () => {
+  const { run } = supplierRuleApp();
+  run("state.master[0]=normalizeProduct({...state.master[0],supplier:'신덕',supplierSource:'manual',supplierRuleKeyword:'한미약품',manualWholesaler:true,fixedSupplier:true});applySupplierRulesToMaster({notify:false});");
+  assert.equal(run('state.master[0].supplier'), '청원양행');
+  run("state.master[0]=normalizeProduct({...state.master[0],supplier:'티제이팜',supplierSource:'manual',supplierRuleKeyword:'',manualWholesaler:true});applySupplierRulesToMaster({notify:false});");
+  assert.equal(run('state.master[0].supplier'), '티제이팜');
+  assert.equal(run('defaultOrderSupplier(state.master[0])'), '티제이팜');
+});
+
+test('직접 추가와 바코드 추가도 기본 신덕보다 규칙이 우선하며 규격 유지', () => {
+  const { run, json, element } = supplierRuleApp();
+  run('state.orders=[];resetQuickOrderDialog=()=>{};refreshOrders=()=>{};');
+  element('quick-order-name').value = '로수젯정 10/20mg';
+  element('quick-order-name').dataset.productId = 'rosuzet';
+  element('quick-order-code').value = '643507800';
+  element('quick-order-pack').value = '30T';
+  element('quick-order-quantity').value = '1';
+  element('quick-order-supplier').value = '신덕';
+  run('addQuickOrder({preventDefault(){}});');
+  run("state.master[1].packs=['90C'];addScannedProduct(state.master[1],'8806433000200');");
+  assert.deepEqual(json('state.orders.map(o=>[o.supplier,o.pack,o.fixedSupplier,o.supplierManuallySelected]).sort((a,b)=>a[1].localeCompare(b[1]))'), [
+    ['청원양행', '30T', true, false], ['청원양행', '90C', true, false],
+  ]);
+});
+
+test('확장 전송 직전 규칙 재확인으로 코드·규격 그대로 지정 거래처 고정 전달', async () => {
+  const { run, json } = supplierRuleApp();
+  run(`
+    ensureExtensionConnection=async()=>true;markCartRequests=()=>{};beginCartProgress=()=>{};
+    window.postMessage=payload=>globalThis.sentPayload=payload;
+  `);
+  await run('sendCartOrders(state.orders)');
+  assert.deepEqual(json('sentPayload.orders.map(o=>[o.code,o.pack,o.supplier,o.fixedSupplier,o.manualSupplierSelection])'), [
+    ['643507800', '30T', '청원양행', true, false], ['643507800', '100T', '청원양행', true, false], ['643300020', '90C', '청원양행', true, false],
+  ]);
+});
+
+test('규칙 저장 버튼에서 키워드를 변경해도 이전 품목은 기본 거래처로 복원', () => {
+  const { run, json, element } = supplierRuleApp();
+  run('applySupplierRulesToMaster({notify:false});');
+  element('supplier-rule-save').dataset.editIndex = '0';
+  element('supplier-rule-keyword').value = '다른제약';
+  element('supplier-rule-vendor').value = '지오팜';
+  run('saveSupplierRule();');
+  assert.deepEqual(json('state.orders.map(o=>o.supplier)'), ['신덕', '신덕', '청원양행']);
+  assert.equal(run('state.master[0].supplierSource'), 'default');
+  assert.equal(run('state.master[0].supplier'), '신덕');
+});
