@@ -124,7 +124,7 @@
     // dose-free name, then short formulation-free Korean core and prefix.
     return [...new Set([...(codeTerm?[codeTerm]:[]),...basic,...withoutDose,...core,...prefix,...Matcher.searchTerms(order,customTerms),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
   }
-  async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,exactTerms=false,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
+  async function searchOrderRows(order,search,matchRows,{valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,exactTerms=false,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
     const terms=[...new Set((exactTerms?(customTerms||[]):orderedSupplierSearchTerms(order,customTerms)).map(sanitizeSupplierSearchTerm).filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))&&valid(term)))];
     let result=null,matched=null,bestResult=null,bestMatched=null,bestTerm='',attempts=[];
     for(const term of terms){
@@ -180,14 +180,6 @@
     const stock=Number(item.stock),quantity=Number(order?.quantity);
     if(!Number.isFinite(stock)||!Number.isFinite(quantity)||stock>=quantity)return '';
     return `${supplier} 재고 부족 ${stock}<${quantity}`;
-  }
-  function manualMappingMatches(order,item) {
-    const mapping=order?.manualMapping;if(!mapping?.vendorName||!mapping?.vendorPack||!item)return false;
-    const same=value=>String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');
-    const code=value=>String(value||'').normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'').toLocaleLowerCase('ko');
-    const expectedCode=code(mapping.vendorCode),actualCode=code(item.vendorCode||supplierProductCode(item.row)||'');
-    if(expectedCode&&actualCode===expectedCode)return true;
-    return same(item.name)===same(mapping.vendorName)&&same(item.pack)===same(mapping.vendorPack);
   }
   function supplierProductCode(row) {
     if(!row)return '';
@@ -338,9 +330,9 @@
     throw new Error('#overlay_1 조회중 오버레이가 15초 안에 사라지지 않았습니다.');
   }
   async function waitForTjpSearch(previousSignature,timeoutMs=15000) {
-    const started=Date.now(),deadline=started+timeoutMs;let sawOverlay=false,changed=false,lastSignature=null,stablePasses=0;
+    const started=Date.now(),deadline=started+timeoutMs;let changed=false,lastSignature=null,stablePasses=0;
     while(Date.now()<deadline){
-      const loading=visible(query('#overlay_1'));if(loading)sawOverlay=true;
+      const loading=visible(query('#overlay_1'));
       const signature=tjpTableSignature();if(signature!==previousSignature)changed=true;
       if(!loading&&changed){
         stablePasses=signature===lastSignature?stablePasses+1:0;
@@ -486,9 +478,6 @@
       if(observer)observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true});
       check();
     });
-  }
-  function visibleCartSuccessSignal(root=document) {
-    return [...root.querySelectorAll('[role="alert"],[role="status"],[class*="toast" i],[class*="alert-success" i],[class*="notification" i]')].some(el=>visible(el)&&/(?:장바구니|basket|cart).*(?:추가|담기|완료|반영)|(?:추가|담기|반영).*(?:완료|되었습니다|됐습니다)/i.test(textOf(el)));
   }
   function visibleCartSuccessSignature(root=document) {
     return [...root.querySelectorAll('[role="alert"],[role="status"],[class*="toast" i],[class*="alert-success" i],[class*="notification" i]')]
@@ -744,12 +733,6 @@
       return !/검색된결과가없|검색결과가없|해당상품이없|조회된상품이없/.test(label);
     });
   }
-  function baekjeRowMatchesOrder(row,order) {
-    const text=normalize(row.innerText||row.textContent||''),wantedCode=normalize(order.code);
-    if(wantedCode&&text.includes(wantedCode))return true;
-    const wantedNames=orderNameTerms(order);
-    return wantedNames.some(wanted=>wanted.length>=2&&text.includes(wanted));
-  }
   function baekjeColumnCell(row,key,classSelector) {
     const preferred=query(classSelector,row);if(preferred)return preferred;
     const index=baekjeSearchTable()?.columns[key];return Number.isInteger(index)?row.querySelectorAll(':scope > td,:scope > [role="gridcell"]')[index]||null:null;
@@ -860,7 +843,7 @@
         const page=await waitForBaekjePage(12000);
         if(page.loginRequired){await report(message,order,'login_required','[백제약품] 로그인이 필요합니다.');continue;}
         await report(message,order,'searching','백제약품 상품 검색 중');
-        const searched=await searchOrderRows(order,term=>searchBaekje(term,order),matchBaekjeRows,{codeFirst:true});
+        const searched=await searchOrderRows(order,term=>searchBaekje(term,order),matchBaekjeRows);
         searchDiagnostics.set(order.id,{supplier:'백제약품',term:searched.term||'미실행',count:Number(searched.result?.rows?.length||0)});
         const results=searched.result,matched=searched.matched;
         if(!results||results.empty||results.rows.length===0){await report(message,order,'manual_review',searchFailureText('백제약품',searched,`검색0건${normalizeInsuranceCode(order.code)?'':' · 앱 보험코드 없음'}`),[]);continue;}
@@ -1133,7 +1116,7 @@
           const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);setField(nameField,safeTerm);
           const observer=observeMutations(beforeDoc?.body);submit.click();let result;try{result=await waitForGeoList(listFrame,beforeDoc,beforeSignature,()=>observer.changed);}finally{observer.disconnect();}
           return result;
-        },matchGeopharmRows,{codeFirst:true,valid:term=>validGeopharmName(term)||term===codeTerm});
+        },matchGeopharmRows,{valid:term=>validGeopharmName(term)||term===codeTerm});
         let result=searched.result;const searchTerm=searched.term,matched=searched.matched;
         searchDiagnostics.set(order.id,{supplier:'지오팜',term:searchTerm||'미실행',count:Number(result?.rows?.length||0)});
         if(!result?.rows.length){await report(message,order,'manual_review',searchFailureText('지오팜',searched,`검색0건${normalizeInsuranceCode(order.code)?'':' · 앱 보험코드 없음'}`),[]);continue;}
@@ -1491,20 +1474,6 @@
   }
   function checkUpharmOrderTable() {
     return { loginRequired: upharmLoginRequired(), tableReady: !!query('#list1 tbody'), searchReady:hasUpharmProductSearch(), simpleOrderPage:location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder'), url: location.href };
-  }
-  function findWosMenu() {
-    const candidates = [...document.querySelectorAll('a,button,[role="tab"],[role="menuitem"],[onclick],li,div,span,strong')]
-      .filter(visible)
-      .filter(el => {
-        const label = normalize(textOf(el) || el.getAttribute('aria-label') || el.title);
-        return label === 'wos' || label === 'wos간편주문' || label === 'wossimpleorder';
-      })
-      .filter(el => ![...el.children].some(child => {
-        const label=normalize(textOf(child));
-        return label==='wos'||label==='wos간편주문'||label==='wossimpleorder';
-      }));
-    const unique = [...new Set(candidates.map(el => el.closest('a,button,[role="tab"],[role="menuitem"],[onclick]') || el))];
-    return unique.length === 1 ? unique[0] : null;
   }
   function hasUpharmProductSearch() {
     if(query('#itemName'))return true;

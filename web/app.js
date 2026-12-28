@@ -231,7 +231,6 @@ function orderPrice(order) {
   return unitPriceFor(order.code,order.pack,supplier);
 }
 function formatWon(value) { return `${Number(value||0).toLocaleString('ko-KR')}원`; }
-function formatCompactWon(value) { const amount=Number(value)||0;return amount>=10000?`${(amount/10000).toLocaleString('ko-KR',{maximumFractionDigits:1})}만`:formatWon(amount); }
 function summarizeOrderPrices(orders) {
   let total=0,unknown=0;
   for(const order of orders){const price=orderPrice(order);if(price)total+=price.price*(Number(order.quantity)||0);else unknown++;}
@@ -860,16 +859,10 @@ function compiledSupplierRules(){
   compiledSupplierRuleIndex={rules,nodes};supplierRuleSource=state.supplierRules;return compiledSupplierRuleIndex;
 }
 function findCompiledSupplierRule(text,index=compiledSupplierRules()){if(index.rules.length<=8){for(const rule of index.rules)if(text.includes(rule.key))return rule.value;return null;}let node=0,best=Number.POSITIVE_INFINITY;for(const char of text){while(node&&!index.nodes[node].next.has(char))node=index.nodes[node].fail;node=index.nodes[node].next.get(char)??0;best=Math.min(best,index.nodes[node].bestIndex);}return Number.isFinite(best)?index.rules[best].value:null;}
-function ensureSupplierRuleFromProduct(product) { if(product?.supplierSource!=='rule'||!product.supplierRuleKeyword||!product.supplier)return;const exists=state.supplierRules.some(rule=>canonical(rule.keyword)===canonical(product.supplierRuleKeyword));if(!exists){state.supplierRules.push({keyword:product.supplierRuleKeyword,supplier:normalizeOrderSupplier(product.supplier),fixed:!!product.fixedSupplier});saveSupplierRules();} }
-function assignedSupplier(productOrName,explicit='') {
-  if(explicit)return normalizeOrderSupplier(explicit);
-  return configuredManualWholesaler(productOrName)||'신덕';
-}
 function defaultOrderSupplier(productOrName,explicit='') {
   if(explicit)return normalizeOrderSupplier(explicit);
   return configuredManualWholesaler(productOrName)||'신덕';
 }
-function isSupplierFixed(productOrName) { return !!configuredManualWholesaler(productOrName); }
 function orderCanEnterCart(order) { return !!(!order.matchNeedsReview&&String(order.pack||'').trim()&&(order.lowestPriceCompare||ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier)))&&Number.isInteger(Number(order.quantity))&&Number(order.quantity)>0); }
 function orderNeedsLowestPriceCompare(order) { if(normalizeOrderSupplier(order?.supplier)===EXCLUSIVE_SUPPLIER)return false;if(order?.supplierManuallySelected)return !!order.lowestPriceCompare;const product=state.master.find(item=>item.id===order?.productId),digits=insuranceCodeDigits(order?.code||product?.code);if(/^\d{6,}$/.test(digits))return false;return !!(order?.lowestPriceCompare||!orderPrice(order)); }
 function applySupplierRulesToOrders(orders=state.orders,matchedRules=null) {

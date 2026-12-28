@@ -499,27 +499,6 @@ async function prepareSupplierTab(vendor,state) {
   if(!check||check.empty||!check.ready)return {vendor:vendor.name,tabId:tab.id,issue:`${vendor.name} 화면을 확인할 수 없습니다. 도매상 탭을 새로고침한 뒤 다시 시도해주세요.`};
   return {vendor:vendor.name,tabId:tab.id,ready:true};
 }
-async function preflightOrderSuppliers(orders,state) {
-  const targets=new Map(),add=(supplier)=>{const vendor=vendorFor(state.vendors,supplier);if(vendor)targets.set(supplierTabKey(vendor),vendor);};
-  for(const order of orders.filter(item=>!item.lowestPriceCompare))add(order.supplier||'신덕');
-  if(orders.some(item=>item.lowestPriceCompare))for(const supplier of LOGIN_PREFLIGHT_ORDER)add(supplier);
-  const priority=new Map(LOGIN_PREFLIGHT_ORDER.map((name,index)=>[supplierTabKey(vendorFor(state.vendors,name)),index]));
-  const vendors=[...targets.values()].sort((a,b)=>(priority.get(supplierTabKey(a))??99)-(priority.get(supplierTabKey(b))??99));
-  const results=[];
-  for(const vendor of vendors){
-    try{results.push(await prepareSupplierTab(vendor,state));}
-    catch(error){results.push({vendor:vendor.name,issue:`${vendor.name} 탭 준비 실패: ${error.message||'페이지를 열지 못했습니다.'}`});}
-  }
-  const loginRequired=results.filter(result=>result.loginRequired),issues=results.filter(result=>result.issue);
-  if(loginRequired.length){
-    const first=loginRequired.find(result=>result.tabId);
-    if(first)await focusLoginNotice(first.tabId,first.vendor);
-  }
-  const messages=[];
-  for(const result of loginRequired)messages.push(`[${result.vendor}] 로그인이 필요합니다.`);
-  if(issues.length)messages.push(issues.map(result=>result.issue).join(' '));
-  return {ok:results.every(result=>result.ready),loginRequired:loginRequired.map(result=>result.vendor),issues:issues.map(result=>result.vendor),error:messages.join(' ')};
-}
 async function getReusableTjpTab() {
   return getReusableSupplierTab(isTjpDomainTab,isTjpOrderTab);
 }
