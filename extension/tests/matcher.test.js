@@ -3,18 +3,40 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const matcher = require('../matcher-core.js');
 
 const tests = [];
 function test(name, run) { tests.push({ name, run }); }
 
-test('오메틸큐티렛: 단일 보험코드 행은 상품명/포장 표기 차이를 허용', () => {
+function wholesaleMatcher() {
+  const context = vm.createContext({
+    CloverOrderMatcher: matcher, console,
+    document: {}, window: { addEventListener() {} },
+    chrome: { runtime: { onMessage: { addListener() {} } } },
+  });
+  const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches};})();'), context);
+  return context.testMatcher;
+}
+
+function upharmRow(pack, stock = 5, code = '693902650') {
+  const cells = [code, '', '아셀리온캡슐 100mg', '', pack, '', stock, '', ''].map(value => ({innerText:String(value),querySelector:()=>({disabled:false})}));
+  const button = {disabled:false,querySelectorAll:()=>[{getAttribute:()=>'/cart.png'}]};
+  return {
+    innerText:cells.map(cell=>cell.innerText).join(' '), className:'', matches:()=>false,
+    querySelectorAll:()=>cells,
+    querySelector:selector=>selector.includes('nth-child(7)')?cells[6]:button,
+  };
+}
+
+test('단일 보험코드 행이어도 요청 포장과 다르면 거부', () => {
   const result = matcher.matchRows(
     { name: '오메틸큐티렛연질캡슐 (2g/80캡슐)', code: '644309320', pack: '2g/80캡슐' },
     [{ name: '오메틸큐티렛', code: '644309320', pack: '2g*56P', stock: 12 }]
   );
-  assert.equal(result.item?.name, '오메틸큐티렛');
-  assert.equal(result.reason, 'exact-code-single-stocked');
+  assert.equal(result.item, undefined);
+  assert.equal(result.error, '규격불일치');
 });
 
 test('후시메드: 상품명에 같은 중량이 있고 단일 포장 표기면 재고행 선택', () => {
@@ -47,12 +69,6 @@ test('아셀리온: 제형/숫자 단계 폴백어 생성', () => {
   assert.ok(stages.noDose.includes('아셀리온캡슐'));
   assert.ok(stages.core.includes('아셀리온'));
   assert.ok(stages.prefix.some(term => term.startsWith('아셀')));
-  const aselion={name:'아셀리온캡슐 100mg',code:'693902650',pack:'100C'};
-  assert.equal(matcher.isAselionPackCandidate(aselion,'30C'),true);
-  assert.equal(matcher.isAselionPackCandidate(aselion,'300캡슐'),true);
-  assert.equal(matcher.isAselionPackCandidate(aselion,'30T'),false);
-  assert.equal(matcher.isAselionPackCandidate({...aselion,code:'693902651'},'30C'),false);
-  assert.equal(matcher.isAselionPackCandidate({...aselion,pack:'300C'},'30C'),false);
 });
 
 test('포장 문자열: 30C가 300C의 일부로 오인되지 않음', () => {
@@ -61,10 +77,16 @@ test('포장 문자열: 30C가 300C의 일부로 오인되지 않음', () => {
   assert.match(wholesale, /productPacks\.some\(productPack=>packEquivalent\(productPack,pack\)\)/);
 });
 
-test('아셀리온 주문 전송은 300C 규격으로 고정', () => {
-  const web = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
-  assert.match(web, /ASELION_ORDER_PACK='300C'/);
-  assert.match(web, /pack=aselion\?ASELION_ORDER_PACK:order\.pack/);
+test('아셀리온: 보험코드가 같아도 선택한 규격만 허용', () => {
+  const rows = ['30C', '300C'].map((pack, index) => ({name:'아셀리온캡슐 100mg', code:'693902650', pack, stock:index+1}));
+  for (const pack of ['30C', '300C']) {
+    const order={name:'아셀리온캡슐 100mg',code:'０６９３９０２６５０',pack,packs:['100C','30C','300C']};
+    assert.equal(matcher.matchRows(order,rows).item?.pack,pack);
+    assert.equal(matcher.matchRows(order,rows.filter(row=>row.pack!==pack)).error,'규격불일치');
+  }
+  assert.equal(matcher.matchRows({code:'693902650',pack:'100C'},rows).error,'규격불일치');
+  assert.equal(matcher.matchRows({code:'693902650',pack:'',packs:['300C']},rows).item,undefined);
+  assert.equal(matcher.matchRows({code:'693902650',pack:'30C'},[{...rows[0],stock:0},rows[1]]).error,'재고0품절');
 });
 
 test('유팜몰은 요청 포장과 선택 행 포장을 마지막에 다시 확인', () => {
@@ -72,6 +94,47 @@ test('유팜몰은 요청 포장과 선택 행 포장을 마지막에 다시 확
   assert.match(wholesale, /function assertUpharmRequestedPack\(row,order\)/);
   assert.match(wholesale, /selectedPack=assertUpharmRequestedPack\(row,order\)/);
   assert.match(wholesale, /잘못된 규격을 담지 않았습니다/);
+});
+
+test('신덕 실제 행 매칭·최종 가드: 30C/300C 혼동 및 100C 대체 금지', () => {
+  const api = wholesaleMatcher(), rows = [upharmRow('30C'), upharmRow('300C')];
+  for (const [index,pack] of ['30C','300C'].entries()) {
+    const order={code:'693902650',name:'아셀리온캡슐 100mg',pack,packs:['100C','30C','300C']};
+    assert.equal(api.matchingUpharmRows({rows},order).selected,rows[index]);
+    assert.equal(api.assertUpharmRequestedPack(rows[index],order),pack);
+    assert.equal(api.matchingUpharmRows({rows:[rows[1-index]]},order).selected,null);
+    assert.throws(()=>api.assertUpharmRequestedPack(rows[1-index],order),/규격 불일치/);
+    const wrongMapping={...order,manualMapping:{vendorName:order.name,vendorPack:rows[1-index].querySelectorAll()[4].innerText}};
+    assert.equal(api.matchingUpharmRows({rows},wrongMapping).selected,rows[index]);
+  }
+  const absent={code:'693902650',name:'아셀리온캡슐 100mg',pack:'100C'};
+  assert.equal(api.matchingUpharmRows({rows},absent).selected,null);
+  rows.forEach(row=>assert.throws(()=>api.assertUpharmRequestedPack(row,absent),/규격 불일치/));
+});
+
+test('신덕: 요청 30C가 품절이면 300C 재고로 대체하지 않음', () => {
+  const api=wholesaleMatcher(),rows=[upharmRow('30C',0),upharmRow('300C',100)];
+  const result=api.matchingUpharmRows({rows},{code:'693902650',name:'아셀리온캡슐 100mg',pack:'30C'});
+  assert.equal(result.selected,null);
+  assert.equal(result.zeroStock.length,1);
+});
+
+test('보험코드 일치로 누락·불명 규격이나 다른 포장 수량을 허용하지 않음', () => {
+  const api=wholesaleMatcher(),order={code:'693902650',name:'아셀리온캡슐 100mg',pack:'30C'};
+  assert.equal(api.orderPackMatches('30',order,order.code),true);
+  for(const actual of ['300','규격 미확인',''])assert.equal(api.orderPackMatches(actual,order,order.code),false);
+  assert.equal(api.orderPackMatches('30캡슐',order,order.code),true);
+  assert.throws(()=>api.assertUpharmRequestedPack(upharmRow('300C'),{...order,pack:''}),/규격 불일치/);
+});
+
+test('공통 보험코드 선택: 단독 재고도 요청 규격 검사를 통과해야 함', () => {
+  const api=wholesaleMatcher(),order={code:'693902650',pack:'30C'};
+  const right={code:order.code,pack:'30C',stock:0},wrong={code:order.code,pack:'300C',stock:100};
+  const select=rows=>api.chooseExactCodeRows(rows,order,'회귀 테스트',row=>api.orderPackMatches(row.pack,order,row.code));
+  assert.equal(select([wrong]).item,undefined);
+  assert.equal(select([right,wrong]).item,right);
+  assert.equal(select([right,wrong]).outOfStock,true);
+  assert.equal(select([{...right,stock:5},wrong]).item.pack,'30C');
 });
 
 test('보험코드 검색이 거래처 공통 검색어의 첫 단계이고 이름 폴백이 유지됨', () => {

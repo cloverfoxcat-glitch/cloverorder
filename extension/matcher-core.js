@@ -39,11 +39,6 @@
     return String(value || '').normalize('NFKC').toLocaleLowerCase('en').replace(/[\s×]/g, '*').replace(/[^\p{L}\p{N}*/.]/gu, '');
   }
   function isStocked(item) { return !(item?.stock === 0 || item?.stock === '0'); }
-  function isAselionPackCandidate(order, actualPack) {
-    const code=normalizeCode(order?.code),isAselion=code?code==='693902650':normalizeText(order?.name).startsWith(normalizeText('아셀리온캡슐'));
-    const requestedPack=normalizeText(order?.pack),pack=normalizeText(actualPack);
-    return isAselion&&requestedPack==='100c'&&/^(?:30|300)(?:c|캡슐(?:제)?)$/.test(pack);
-  }
   function selectCandidates(items) {
     const available = (items || []).filter(isStocked);
     if (!available.length) return null;
@@ -54,15 +49,14 @@
     return numeric.length === pool.length ? numeric.reduce((best, item) => Number(item.stock) > Number(best.stock) ? item : best, pool[0]) : pool[0];
   }
   function matchRows(order, rows) {
-    const wantedCode = normalizeCode(order?.code), wantedPack = packKey(order?.pack || (order?.packs || [])[0]);
+    const wantedCode = normalizeCode(order?.code), wantedPack = packKey(order?.pack);
     const eligible = (rows || []).filter(row => insuranceCompatible(wantedCode, row.code));
     if (wantedCode) {
       const exactCode = eligible.filter(row => normalizeCode(row.code) === wantedCode);
-      const stocked = exactCode.filter(isStocked);
-      if (stocked.length === 1) return { item: stocked[0], reason: 'exact-code-single-stocked' };
-      const packMatches = stocked.filter(row => wantedPack && packKey(row.pack) === wantedPack);
+      const exactPack = exactCode.filter(row => wantedPack && packKey(row.pack) === wantedPack);
+      const packMatches = exactPack.filter(isStocked);
       if (packMatches.length) return { item: selectCandidates(packMatches), reason: 'exact-code-pack-stocked' };
-      if (exactCode.length && !stocked.length) return { error: '재고0품절' };
+      if (exactPack.length && !packMatches.length) return { error: '재고0품절' };
       if (exactCode.length) return { error: '규격불일치' };
       return { error: '보험코드불일치' };
     }
@@ -85,5 +79,5 @@
     const picked = selectCandidates(candidates);
     return picked ? { item: picked, reason: 'name-pack-stocked' } : { error: candidates.length ? '재고0품절' : '일치행없음' };
   }
-  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, isAselionPackCandidate, matchRows };
+  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows };
 });

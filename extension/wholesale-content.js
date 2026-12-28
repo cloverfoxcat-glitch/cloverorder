@@ -574,10 +574,10 @@
     return (!requested||requested===tjpStrengthSignature(`${item.name||''} ${item.pack||''}`))&&sameProductForm(order?.name,item.name);
   }
   function chooseExactCodeRows(rows,order,site,packMatches,basis='동일 보험코드·규격') {
-    const available=(rows||[]).filter(item=>item.stock!==0);
-    if(available.length===1)return {item:available[0],selectionReason:'보험코드 일치 재고 행 단독 후보'};
-    if(available.length>1){const matching=available.filter(packMatches),choice=uniqueAfterStockFilter(matching,site,basis);if(choice)return choice;return {error:`보험코드 일치 행 ${available.length}개 중 요청 규격과 일치하는 재고 행이 없습니다.`};}
-    return rows?.length?{item:rows[0],outOfStock:true,selectionReason:`보험코드 일치 ${rows.length}행 모두 재고 0`}:null;
+    const matching=(rows||[]).filter(packMatches);
+    const choice=uniqueAfterStockFilter(matching,site,basis);
+    if(choice)return choice;
+    return rows?.length?{error:`보험코드 일치 행 ${rows.length}개 중 요청 규격과 일치하는 행이 없습니다.`}:null;
   }
   function uniqueAfterStockFilter(items,site,basis) {
     const available=(items||[]).filter(item=>item.stock!==0);
@@ -619,10 +619,8 @@
       if(!isPackagingSpecification(pack)&&!/^\s*\d+(?:\.\d+)?\s*$/.test(String(pack||'')))return false;
       const normalizedPack=normalize(pack);
       const extracted=extractPackSpecifications(actual);
-      const ediMatches=!!normalizeInsuranceCode(actualCode)&&normalizeInsuranceCode(actualCode)===normalizeInsuranceCode(order?.code);
       const compound=value=>/[×*]/.test(String(value||''))&&/\d+\s*P\b/i.test(String(value||''));
       if(compound(actual)||compound(pack))return compound(actual)&&compound(pack)&&String(actual).normalize('NFKC').toLocaleLowerCase('en').replace(/[\s×]/g,'*')===String(pack).normalize('NFKC').toLocaleLowerCase('en').replace(/[\s×]/g,'*');
-      if(ediMatches&&(!extracted.length||!extractPackSpecifications(pack).length))return true;
       return (isPackagingSpecification(actual)&&normalizedPack===normalizedActual)||packEquivalent(actual,pack)||extracted.some(spec=>packEquivalent(spec,pack));
     });
   }
@@ -1626,16 +1624,11 @@
       const cells = [...row.querySelectorAll(':scope > td')];
       const name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name),item={code:normalizeInsuranceCode(textOf(cells[codeIndex])),name,pack,stock:stockOf(row)},codeExact=hasCode&&item.code===expectedCode;
       if(hasCode&&item.code&&!codeExact)return false;
-      if(codeExact)return !String(order?.pack||'').trim()||orderPackMatches(pack,order,item.code)||unitPackCodeMatch(item,order,codeRows.length);
+      if(codeExact)return orderPackMatches(pack,order,item.code)||unitPackCodeMatch(item,order,codeRows.length);
       return baekjeStrengthMatches(item,order)&&(orderPackMatches(pack,order,item.code)||orderPackMatches(name,order,item.code));
     };
     const codePackMatches=codeRows.filter(matchesRequestedPack);
-    const aselionAlternativePackMatches=codePackMatches.length===0?codeRows.filter(row=>{
-      const cells=[...row.querySelectorAll(':scope > td')],pack=preferredPackSpecification(textOf(cells[packIndex]),textOf(cells[nameIndex]));
-      return Matcher.isAselionPackCandidate(order,pack)&&['30C','300C'].some(allowed=>packEquivalent(pack,allowed));
-    }):[];
-    const codePreferred=codePackMatches.length?codePackMatches:aselionAlternativePackMatches;
-    const packMatches=savedRows.length?savedRows:codePreferred.length?codePreferred:nameCandidates.filter(matchesRequestedPack);
+    const packMatches=savedRows.length?savedRows:codePackMatches.length?codePackMatches:nameCandidates.filter(matchesRequestedPack);
     const matched=packMatches;
     const zeroStock=matched.filter(row=>stockOf(row)===0);
     const stocked = matched.filter(row => {
@@ -1652,7 +1645,7 @@
   }
   function assertUpharmRequestedPack(row,order) {
     const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[2]),actualPack=preferredPackSpecification(textOf(cells[4]),name),item={name,pack:actualPack,code:normalizeInsuranceCode(textOf(cells[0]))};
-    const requested=String(order?.pack||'').trim(),packMatches=!requested||orderPackMatches(actualPack,order,item.code)||unitPackCodeMatch(item,order,1)||Matcher.isAselionPackCandidate(order,actualPack);
+    const requested=String(order?.pack||'').trim(),packMatches=!!requested&&(orderPackMatches(actualPack,order,item.code)||unitPackCodeMatch(item,order,1));
     if(!packMatches)throw new Error(`규격 불일치: 요청 ${requested} / 신덕 선택 행 ${actualPack||'규격 없음'} · 잘못된 규격을 담지 않았습니다.`);
     return actualPack;
   }

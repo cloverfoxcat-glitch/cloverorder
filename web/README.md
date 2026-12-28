@@ -8,6 +8,7 @@ Node.js 22 이상에서:
 
 ```sh
 npm run check
+npm test
 npm run build
 ```
 
