@@ -9,6 +9,7 @@ const GEOPHARM_URL = 'https://orderpharm.geo-pharm.com/pharmorder/order.php';
 const LOGIN_PREFLIGHT_ORDER = ['신덕','지오팜','티제이팜','백제약품','청원양행'];
 const AUTOMATIC_FALLBACK_ORDER = ['신덕','지오팜','티제이팜','백제약품'];
 let jobQueue = Promise.resolve();
+const chungoneCartCheckpoints=new Map();
 
 async function readState() {
   const data = await chrome.storage.local.get(STORAGE_KEY);
@@ -169,7 +170,7 @@ function isUpharmHomeTab(tab) {
   catch { return false; }
 }
 function isUnavailableWholesaleReceiver(error) {
-  return /receiving end does not exist|could not establish connection|no receiver|matcher-core\.js is not loaded|extension context invalidated/i.test(String(error?.message||error||''));
+  return /receiving end does not exist|could not establish connection|no receiver|message (?:port|channel) closed|asynchronous response.*channel closed|matcher-core\.js is not loaded|extension context invalidated/i.test(String(error?.message||error||''));
 }
 async function injectWholesaleScripts(tabId) {
   await chrome.scripting.executeScript({target:{tabId},files:['matcher-core.js','wholesale-content.js']});
@@ -178,6 +179,10 @@ async function sendWholesaleMessage(tabId,message) {
   try { return await chrome.tabs.sendMessage(tabId,message); }
   catch (error) {
     if(!isUnavailableWholesaleReceiver(error))throw error;
+    // Chungone's Enter action can submit/reload the ASP form. Replaying the
+    // whole queue here could add the same order twice; its caller reconciles
+    // the saved cart snapshot after the new document has loaded.
+    if(message?.type==='RUN_VENDOR_QUEUE'&&message.adapter==='chungone')throw error;
     try { await injectWholesaleScripts(tabId); }
     catch (recoveryError) { throw new Error(`거래처 탭 F5 새로고침 필요: content script 재주입 실패 (${recoveryError?.message||'알 수 없는 오류'})`); }
     await new Promise(resolve=>setTimeout(resolve,120));
@@ -187,6 +192,42 @@ async function sendWholesaleMessage(tabId,message) {
       throw retryError;
     }
   }
+}
+function chungoneCheckpointKey(jobId,groupId,itemId){return `${String(jobId)}:${String(groupId)}:${String(itemId)}`;}
+function normalizeChungoneText(value){return String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g,'').replace(/[^\p{L}\p{N}]/gu,'');}
+function chungoneSnapshotConfirmsAdd(before,after,order){
+  const normalizeCode=value=>String(value||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,'');
+  const code=normalizeCode(order?.code),names=[order?.name,...(order?.aliases||[])].map(normalizeChungoneText).filter(name=>name.length>=3);
+  const sameProduct=row=>{const text=normalizeChungoneText(`${row?.name||''} ${row?.text||''}`);return !!text&&((!!code&&normalizeCode(row?.code||text).includes(code))||names.some(name=>text.includes(name)||name.includes(text)));};
+  const beforeRows=Array.isArray(before?.rows)?before.rows:[],afterRows=Array.isArray(after?.rows)?after.rows:[],matches=afterRows.filter(sameProduct);
+  const beforeQuantity=beforeRows.filter(sameProduct).reduce((sum,row)=>sum+(Number(row.quantity)||0),0),afterQuantity=matches.reduce((sum,row)=>sum+(Number(row.quantity)||0),0);
+  if(matches.length&&afterQuantity>beforeQuantity)return true;
+  return matches.length>0&&(Number(after?.count)>Number(before?.count)||Number(after?.total)>Number(before?.total));
+}
+async function recoverChungoneReload(tabId,jobId,groupId,orders){
+  await waitForTab(tabId,60000);
+  await injectWholesaleScripts(tabId);
+  let state=null,lastError=null;
+  for(let attempt=0;attempt<8;attempt++){
+    try{state=await chrome.tabs.sendMessage(tabId,{type:'GET_CHUNGONE_ORDER_SNAPSHOT'});if(state?.ok&&state.snapshot)break;}
+    catch(error){lastError=error;}
+    await new Promise(resolve=>setTimeout(resolve,350));
+  }
+  if(!state?.snapshot)throw new Error(`청원양행 리로드 후 주문내역을 다시 읽지 못했습니다. ${lastError?.message||state?.error||''}`.trim());
+  const confirmed=[],uncertain=[];
+  for(const order of orders||[]){
+    const key=chungoneCheckpointKey(jobId,groupId,order.id),checkpoint=chungoneCartCheckpoints.get(key);
+    if(!checkpoint||checkpoint.tabId!==tabId){uncertain.push(order);continue;}
+    if(chungoneSnapshotConfirmsAdd(checkpoint.snapshot,state.snapshot,checkpoint.order||order))confirmed.push(order);
+    else uncertain.push(order);
+    chungoneCartCheckpoints.delete(key);
+  }
+  for(const order of confirmed)await updateItemStatus({type:'ITEM_STATUS',jobId,groupId,itemId:order.id,status:'carted',cartConfirmed:true,retryable:false,message:'청원양행 ASP 페이지 리로드 후 주문내역 전후 스냅샷에서 품목 추가를 확인했습니다. 주문확정은 실행하지 않았습니다.'},{tab:{id:tabId}});
+  if(uncertain.length){
+    const detail='청원양행 페이지가 리로드되어 주문내역을 재확인했지만 품목 수량 증가를 확정하지 못했습니다. 중복 담기 방지를 위해 장바구니를 확인하세요.';
+    for(const order of uncertain)await updateItemStatus({type:'ITEM_STATUS',jobId,groupId,itemId:order.id,status:'manual_review',cartConfirmed:false,retryable:false,message:detail},{tab:{id:tabId}});
+  }
+  return {ok:true,recoveredAfterReload:true,confirmed:confirmed.length,uncertain:uncertain.length};
 }
 async function isUpharmSimpleOrderSurface(tab) {
   if(isUpharmSimpleOrderTab(tab))return true;
@@ -525,6 +566,7 @@ async function processGroup(jobId, groupId) {
     const sendVendorQueue=async(orders,tjpOverlayRecoveryAttempt=false)=>{
       await setMainWorldDialogInterception(tab.id,true);
       try{return await sendWholesaleMessage(tab.id,{type:'RUN_VENDOR_QUEUE',adapter:vendor.adapter||'generic',jobId,groupId,supplier:group.supplier,orders,quoteOnly:!!group.quoteOnly,selectors:vendor.selectors||{},tjpOverlayRecoveryAttempt});}
+      catch(error){if(vendor.adapter==='chungone'&&!group.quoteOnly&&isUnavailableWholesaleReceiver(error))return recoverChungoneReload(tab.id,jobId,groupId,orders);throw error;}
       finally{await setMainWorldDialogInterception(tab.id,false).catch(()=>{});}
     };
     let result=await sendVendorQueue(group.orders);
@@ -670,6 +712,7 @@ async function updateItemStatus(message, sender) {
   const item = group.orders.find(x => x.id === message.itemId);
   if (!item || !['searching', 'carted', 'failed', 'login_required', 'manual_review'].includes(message.status)) return;
   const acceptedStatus=message.status==='carted'&&message.cartConfirmed!==true?'manual_review':message.status;
+  if(acceptedStatus!=='searching')chungoneCartCheckpoints.delete(chungoneCheckpointKey(message.jobId,message.groupId,message.itemId));
   item.status = acceptedStatus; item.message = String(acceptedStatus==='manual_review'&&message.status==='carted'?'장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.':message.message || '').slice(0, 1200);
   item.retryable = !!message.retryable;
   item.cartConfirmed=acceptedStatus==='carted'&&message.cartConfirmed===true;
@@ -705,6 +748,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if(message?.type==='ITEM_STATUS'){
     void updateItemStatus(message,sender).then(()=>reply({ok:true}),error=>reply({ok:false,error:error?.message||'품목 상태를 저장하지 못했습니다.'}));
     return true;
+  }
+  if(message?.type==='CHUNGONE_CART_CHECKPOINT'){
+    const tabId=sender.tab?.id;
+    if(tabId===undefined||!isChungoneDomainTab(sender.tab)||!message.jobId||!message.groupId||!message.itemId||!message.snapshot){reply({ok:false});return;}
+    const key=chungoneCheckpointKey(message.jobId,message.groupId,message.itemId);
+    chungoneCartCheckpoints.set(key,{tabId,order:message.order||{},snapshot:message.snapshot,at:Date.now()});
+    reply({ok:true});return;
   }
   if(message?.type==='GET_STATE'){
     void readState().then(reply,()=>reply({vendors:[],jobs:[]}));

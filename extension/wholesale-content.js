@@ -94,13 +94,17 @@
     return orderedSupplierSearchTerms(order);
   }
   function sanitizeSupplierSearchTerm(value) {
-    return Matcher.sanitize(value);
+    // Keep decimal medicine strengths intact while still letting the shared
+    // sanitizer remove all other punctuation.
+    const protectedValue=String(value??'').normalize('NFKC').replace(/(?<=\d)\.(?=\d)/g,'CLOVERDECIMALPOINTTOKEN');
+    return Matcher.sanitize(protectedValue).replace(/CLOVERDECIMALPOINTTOKEN/g,'.');
   }
   function orderedSupplierSearchTerms(order,customTerms=null) {
+    const sourceTerms=[order?.name,...(order?.aliases||[]),order?.manualSearchTerm,...(customTerms||[])].map(sanitizeSupplierSearchTerm).filter(Boolean);
     const full=[order?.name,...(order?.aliases||[])].map(sanitizeSupplierSearchTerm).filter(Boolean),expanded=full.flatMap(medicineNameVariants),aliases=drugNameSearchTerms(order);
     // The same staged fallback is shared by all supplier adapters. Keep each stage
     // together so abbreviated variants cannot precede the clean full product name.
-    return [...new Set([...Matcher.searchTerms(order,customTerms),order?.manualSearchTerm,...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
+    return [...new Set([...sourceTerms,...Matcher.searchTerms(order,customTerms),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
   }
   async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,exactTerms=false,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
     const terms=[...new Set((exactTerms?(customTerms||[]):orderedSupplierSearchTerms(order,customTerms)).map(sanitizeSupplierSearchTerm).filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))&&valid(term)))];
@@ -910,6 +914,38 @@
   function rightSectionSignature() {
     const section=query('#right-section');return section?`${section.innerText||section.textContent}|${valueOf(query('#order_cnt'))}`:'';
   }
+  function chungoneOrderSnapshot() {
+    const section=query('#right-section');
+    if(!section)return {count:0,total:0,rows:[],signature:''};
+    const text=String(section.innerText||section.textContent||'').replace(/\s+/g,' ').trim();
+    const countMatch=text.match(/총\s*([\d,]+)\s*건의?\s*주문/i)||text.match(/총\s*([\d,]+)\s*건/i);
+    const amounts=[...text.matchAll(/([\d,]+)\s*원/g)].map(match=>Number(match[1].replace(/,/g,''))).filter(Number.isFinite);
+    const rowElements=[...section.querySelectorAll('tr,[role="row"],li,article')].filter(visible);
+    const rows=rowElements.map(row=>{
+      const cells=[...row.querySelectorAll('th,td')],inputs=[...row.querySelectorAll('input,select')],rowText=String(row.innerText||row.textContent||'').replace(/\s+/g,' ').trim();
+      const code=(rowText.match(/\b\d{6,12}\b/)||[])[0]||'';
+      const quantityInput=inputs.find(input=>/qty|quantity|수량/i.test(`${input.name||''} ${input.id||''} ${input.className||''}`))||inputs.find(input=>/^\d+$/.test(String(valueOf(input)).trim()));
+      const quantity=Number(String(valueOf(quantityInput)||'').replace(/,/g,''))||((rowText.match(/(?:수량\s*[:：]?\s*|[×x]\s*)(\d+)/i)||[])[1]&&Number((rowText.match(/(?:수량\s*[:：]?\s*|[×x]\s*)(\d+)/i)||[])[1]))||0;
+      const candidateCells=cells.map(cell=>String(cell.innerText||cell.textContent||'').replace(/\s+/g,' ').trim()).filter(Boolean);
+      const name=candidateCells.join(' ')||rowText;
+      return {name,code,quantity,text:rowText};
+    }).filter(row=>row.text);
+    const snapshot={count:countMatch?Number(countMatch[1].replace(/,/g,'')):rows.length,total:amounts.at(-1)||0,rows};
+    snapshot.signature=JSON.stringify(snapshot);
+    return snapshot;
+  }
+  function chungoneOrderSnapshotHasAdded(before,after,order) {
+    const normalizeText=value=>String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g,'').replace(/[^\p{L}\p{N}]/gu,'');
+    const code=normalizeInsuranceCode(order?.code),names=orderNameTerms(order).map(normalizeText).filter(value=>value.length>=3);
+    const sameProduct=row=>!!(code&&normalizeInsuranceCode(row.code)===code)||names.some(name=>{const rowName=normalizeText(row.name);return rowName.includes(name)||name.includes(rowName);});
+    const beforeRows=before?.rows||[],afterRows=after?.rows||[];
+    for(const row of afterRows.filter(sameProduct)){
+      const prior=beforeRows.filter(sameProduct).reduce((sum,item)=>sum+(Number(item.quantity)||0),0);
+      if((Number(row.quantity)||0)>prior)return true;
+    }
+    const productVisible=afterRows.some(sameProduct),countIncreased=Number(after?.count)>Number(before?.count),totalIncreased=Number(after?.total)>Number(before?.total);
+    return productVisible&&(countIncreased||totalIncreased);
+  }
   async function waitForChungoneOrderCount(previousSignature,wasUpdated,timeoutMs=10000) {
     const started=Date.now(),deadline=started+timeoutMs;
     while(Date.now()<deadline){
@@ -940,7 +976,9 @@
         let quantity;
         try{matched.item.row.click();quantity=await waitForChungoneOrderCount(before,()=>rightUpdated);}
         finally{observer.disconnect();}
-        setField(quantity,order.quantity);const beforeAdd=rightSectionSignature();
+        setField(quantity,order.quantity);
+        const beforeAdd=chungoneOrderSnapshot();
+        await chrome.runtime.sendMessage({type:'CHUNGONE_CART_CHECKPOINT',jobId:message.jobId,groupId:message.groupId,itemId:order.id,order:{id:String(order.id||''),name:String(order.name||''),aliases:Array.isArray(order.aliases)?order.aliases:[],code:String(order.code||''),quantity:Number(order.quantity)||0},snapshot:beforeAdd});
         for(const type of ['keydown','keypress','keyup'])quantity.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
         if(!await waitForChungoneCartAdded(order,beforeAdd))throw new Error('청원양행 장바구니 반영을 확인하지 못했습니다. 주문은 대기 상태로 유지합니다.');
         await report(message,order,'carted',`청원양행 장바구니에 ${order.quantity}개 입력 후 Enter 처리했습니다. 주문확정은 실행하지 않았습니다.`);
@@ -948,15 +986,11 @@
     }
     return quotes;
   }
-  async function waitForChungoneCartAdded(order,beforeSignature,timeoutMs=8000) {
-    const deadline=Date.now()+timeoutMs,code=normalizeInsuranceCode(order?.code),names=orderNameTerms(order);
+  async function waitForChungoneCartAdded(order,beforeSnapshot,timeoutMs=12000) {
+    const deadline=Date.now()+timeoutMs;
     while(Date.now()<deadline){
-      const section=query('#right-section');
-      if(section&&visible(section)){
-        const rows=[...section.querySelectorAll('tr,[role="row"],li,article')].filter(visible);
-        const matched=rows.some(row=>{const text=normalize(`${textOf(row)} ${[...row.querySelectorAll('input,select')].map(valueOf).join(' ')}`),hasProduct=!!code&&text.includes(normalize(code))||names.some(name=>name.length>=3&&text.includes(name)),values=[...row.querySelectorAll('input,select')].map(valueOf).map(value=>String(value||'').trim());return hasProduct&&(values.includes(String(order.quantity))||new RegExp(`(?:^|\\D)${Number(order.quantity)}(?:\\D|$)`).test(text));});
-        if(matched&&rightSectionSignature()!==beforeSignature)return true;
-      }
+      const after=chungoneOrderSnapshot();
+      if(chungoneOrderSnapshotHasAdded(beforeSnapshot,after,order))return true;
       await sleep(150);
     }
     return false;
@@ -1750,6 +1784,9 @@
         void waitForBaekjePage(18000).then(result=>reply({loginRequired:!!result.loginRequired,empty:!!result.empty,ready:!!result.ready,url:String(result.url||location.href)}),error=>reply({loginRequired:false,empty:true,ready:document.readyState==='complete',error:error?.message||'백제약품 화면 확인 실패'}));return true;
       }
       try{reply(vendorLoginCheck(message.adapter||''));}catch(error){reply({loginRequired:false,empty:true,ready:false,error:error?.message||'거래처 화면 확인 실패'});}return;
+    }
+    if(message?.type==='GET_CHUNGONE_ORDER_SNAPSHOT'){
+      try{reply({ok:true,snapshot:chungoneOrderSnapshot()});}catch(error){reply({ok:false,error:error?.message||'청원양행 주문내역 확인 실패'});}return;
     }
     if(message?.type==='OPEN_UPHARM_SIMPLE_ORDER'){
       if(upharmLoginRequired()){reply({ok:false,loginRequired:true,error:'[신덕] 로그인이 필요합니다.'});return;}
