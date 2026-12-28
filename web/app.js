@@ -913,11 +913,11 @@ function renderMaster(force=false) {
 }
 
 function renderSupplierRules() {
-  const query=$('supplier-rule-keyword')?.value||'',normalized=canonical(query.normalize('NFKC'));
+  const query=$('supplier-rule-keyword')?.value||'';
   renderSupplierRuleKeywordOptions(query);
   const target=$('supplier-rules-list');if(!target)return;
-  const rules=[...normalized].length>=2?state.supplierRules.map((rule,index)=>({rule,index})).filter(({rule})=>canonical(rule.keyword.normalize('NFKC')).includes(normalized)):[];
-  target.innerHTML=rules.map(({rule,index})=>`<div class="supplier-rule-row"><strong>${escapeHtml(rule.keyword)}</strong><span>→ ${escapeHtml(rule.supplier)}</span><button type="button" class="text-button" data-rule-edit="${index}">수정</button><button type="button" class="text-button danger-text" data-rule-delete="${index}">삭제</button></div>`).join('');
+  const rules=state.supplierRules.map((rule,index)=>({rule,index}));
+  target.innerHTML=rules.map(({rule,index})=>`<div class="supplier-rule-row"><strong>${escapeHtml(rule.keyword)}</strong><span>→ ${escapeHtml(rule.supplier)}</span><button type="button" class="text-button" data-rule-edit="${index}">수정</button><button type="button" class="text-button danger-text" data-rule-delete="${index}">삭제</button></div>`).join('')||'<p class="list-empty">등록된 거래처 규칙이 없습니다.</p>';
   target.querySelectorAll('[data-rule-edit]').forEach(button=>button.onclick=()=>{const rule=state.supplierRules[Number(button.dataset.ruleEdit)];$('supplier-rule-keyword').value=rule.keyword;$('supplier-rule-vendor').value=rule.supplier;$('supplier-rule-save').dataset.editIndex=button.dataset.ruleEdit;$('supplier-rule-save').textContent='규칙 수정';renderSupplierRules();$('supplier-rule-keyword').focus();});
   target.querySelectorAll('[data-rule-delete]').forEach(button=>button.onclick=()=>removeSupplierRules([Number(button.dataset.ruleDelete)]));
 }
