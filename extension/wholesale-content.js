@@ -59,7 +59,7 @@
       const matches=[...document.querySelectorAll(selector)],signature=matches.map(el=>(el.innerText||el.textContent||'').trim()).join('\n');
       stable=signature&&signature===lastSignature?stable+1:0;
       const result=matches.find(el=>normalize(el.textContent).includes(normalize(name)));
-      if(result&&(signature!==previousSignature||didMutate())&&stable>=2)return result;
+      if(result&&signature!==previousSignature&&stable>=2)return result;
       lastSignature=signature;await sleep(200);
     }
     throw new Error(`검색 결과에서 “${name}”을 찾지 못했습니다.`);
@@ -861,7 +861,7 @@
     while(Date.now()<deadline){
       const doc=geoFrameDocument(frame),signature=geoListSignature(doc),loadingHidden=geoLoadingHidden(document)&&geoLoadingHidden(doc);
       stable=signature===lastSignature?stable+1:0;
-      const refreshed=doc!==beforeDoc||signature!==beforeSignature||didMutate();
+      const refreshed=signature!==beforeSignature;
       if(geoDocumentLoaded(doc)&&loadingHidden&&refreshed&&stable>=2){await sleep(120);return {doc,rows:geoListRows(doc)};}
       lastSignature=signature;await sleep(150);
     }
