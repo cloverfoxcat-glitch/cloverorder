@@ -1,0 +1,75 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const matcher = require('../matcher-core.js');
+
+const tests = [];
+function test(name, run) { tests.push({ name, run }); }
+
+test('오메틸큐티렛: 단일 보험코드 행은 상품명/포장 표기 차이를 허용', () => {
+  const result = matcher.matchRows(
+    { name: '오메틸큐티렛연질캡슐 (2g/80캡슐)', code: '644309320', pack: '2g/80캡슐' },
+    [{ name: '오메틸큐티렛', code: '644309320', pack: '2g*56P', stock: 12 }]
+  );
+  assert.equal(result.item?.name, '오메틸큐티렛');
+  assert.equal(result.reason, 'exact-code-single-stocked');
+});
+
+test('후시메드: 상품명에 같은 중량이 있고 단일 포장 표기면 재고행 선택', () => {
+  const result = matcher.matchRows({ name: '후시메드연고 10g', pack: '10g' }, [
+    { name: '후시메드연고10G', pack: '1EA', stock: 196 },
+    { name: '후시메드연고10G', pack: '1EA', stock: 0, note: '품절' }
+  ]);
+  assert.equal(result.item?.stock, 196);
+});
+
+test('심비코트: 괄호/특수문자 제거와 비율 용량 단계 생성', () => {
+  const stages = matcher.searchStages({ name: '심비코트라피헬러 160/4.5 (120회)' });
+  assert.equal(stages.full[0], '심비코트라피헬러 160 4 5');
+  assert.ok(stages.noDose.some(term => term.includes('심비코트라피헬러')));
+  assert.ok(matcher.searchTerms({ name: '심비코트라피헬러 160/4.5 (120회)' }).every(term => !/[()]/.test(term)));
+});
+
+test('트리돔: 복수 동일 코드/규격 후보에서 정상행, 재고 우선', () => {
+  const result = matcher.matchRows({ name: '트리돔캡슐 50mg', code: '642102520', pack: '100C' }, [
+    { name: '트리돔캡슐 50mg', code: '642102520', pack: '100C', stock: 4, note: '특가' },
+    { name: '트리돔캡슐 50mg', code: '642102520', pack: '100C', stock: 7 },
+    { name: '트리돔캡슐 50mg', code: '642102520', pack: '100C', stock: 0 }
+  ]);
+  assert.equal(result.item?.stock, 7);
+});
+
+test('아셀리온: 제형/숫자 단계 폴백어 생성', () => {
+  const stages = matcher.searchStages({ name: '아셀리온캡슐 100mg' });
+  assert.ok(stages.full.includes('아셀리온캡슐 100mg'));
+  assert.ok(stages.noDose.includes('아셀리온캡슐'));
+  assert.ok(stages.core.includes('아셀리온'));
+  assert.ok(stages.prefix.some(term => term.startsWith('아셀')));
+});
+
+test('보험코드 불일치는 같은 이름/규격이어도 절대 선택하지 않음', () => {
+  const result = matcher.matchRows({ name: '동일약품 10mg', code: '111111111', pack: '30T' }, [
+    { name: '동일약품 10mg', code: '222222222', pack: '30T', stock: 99 }
+  ]);
+  assert.equal(result.item, undefined);
+  assert.equal(result.error, '보험코드불일치');
+  assert.equal(matcher.insuranceCompatible('111111111', '222222222'), false);
+});
+
+test('기본 자동 우선순위는 청원양행 없이 네 거래처로 고정', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
+  const declaration = source.match(/const AUTOMATIC_FALLBACK_ORDER\s*=\s*\[([^\]]+)\]/);
+  assert.ok(declaration, 'background.js fallback constant exists');
+  assert.deepEqual([...declaration[1].matchAll(/'([^']+)'/g)].map(match => match[1]), ['신덕', '지오팜', '티제이팜', '백제약품']);
+  assert.deepEqual(matcher.FALLBACK_ORDER, ['신덕', '지오팜', '티제이팜', '백제약품']);
+});
+
+let failed = 0;
+for (const { name, run } of tests) {
+  try { run(); process.stdout.write(`✓ ${name}\n`); }
+  catch (error) { failed++; process.stderr.write(`✗ ${name}\n${error.stack}\n`); }
+}
+process.stdout.write(`${tests.length - failed}/${tests.length} matcher regression cases passed\n`);
+if (failed) process.exitCode = 1;

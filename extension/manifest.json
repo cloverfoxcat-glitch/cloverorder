@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "약국 주문작업대 거래처 장바구니 연결",
-  "version": "0.1.34",
+  "version": "0.1.35",
   "description": "약국 주문작업대의 승인된 수동주문을 도매처별 대기열로 전달합니다.",
   "permissions": [
     "storage",
@@ -50,6 +50,7 @@
         "https://orderpharm.geo-pharm.com/*"
       ],
       "js": [
+        "matcher-core.js",
         "wholesale-content.js"
       ],
       "run_at": "document_idle"
