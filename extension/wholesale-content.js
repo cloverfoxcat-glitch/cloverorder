@@ -103,18 +103,26 @@
     return String(value||'').normalize('NFKC')
       .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)|\{[^}]*(?:\}|$)/g,' ')
       .replace(/\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l|iu|%|meq)(?![a-z])/gi,' ')
+      .replace(/\d+(?:[.,]\d+)?\s*(?:caps?|c|tabs?|t|ea|p|bt|개|정|병|포|매)(?![a-z])/gi,' ')
       .replace(/\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?/g,' ')
       .replace(/\d+(?:[.,]\d+)?/g,' ')
       .replace(/[^\p{L}\s]/gu,' ').replace(/\s+/g,' ').trim()
       .replace(/(?:연질캡슐|캡슐제|캡슐|정제|정|연고|크림|로션|겔|젤|시럽|액제|액|주사제|주사|패치|흡입제|산제|산|tablet|capsule|ointment|cream|lotion|gel|syrup)$/i,'').trim();
   }
   function orderedSupplierSearchTerms(order,customTerms=null) {
-    const sourceTerms=[order?.name,...(order?.aliases||[]),order?.manualSearchTerm,...(customTerms||[])].map(sanitizeSupplierSearchTerm).filter(Boolean);
-    const full=[order?.name,...(order?.aliases||[])].map(sanitizeSupplierSearchTerm).filter(Boolean),expanded=full.flatMap(medicineNameVariants),aliases=drugNameSearchTerms(order);
-    // Start with Korean ingredient/brand cores so dose, punctuation and form
-    // suffixes never cause the first supplier lookup to return zero rows.
-    const core=[order?.name,...(order?.aliases||[]),...(customTerms||[])].map(pureProductCore).filter(value=>Array.from(value).length>=2);
-    return [...new Set([...core,...sourceTerms,...Matcher.searchTerms(order,customTerms),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
+    const rawNames=[order?.name,...(order?.aliases||[])],manualTerms=[order?.manualSearchTerm,...(customTerms||[])].filter(Boolean);
+    const basic=[...rawNames,...manualTerms].map(sanitizeSupplierSearchTerm).filter(Boolean);
+    const withoutDose=rawNames.map(value=>String(value||'').normalize('NFKC')
+      .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)|\{[^}]*(?:\}|$)/g,' ')
+      .replace(/\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l|iu|%|meq)?/gi,' ')
+      .replace(/\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l|iu|%|meq)(?![a-z])/gi,' ')
+      .replace(/\d+(?:[.,]\d+)?\s*(?:caps?|c|tabs?|t|ea|p|bt|개|정|병|포|매)(?![a-z])/gi,' ')
+      .replace(/\d+(?:[.,]\d+)?/g,' ')).map(sanitizeSupplierSearchTerm).map(value=>value.replace(/\s+/g,'')).filter(value=>Array.from(value).length>=2);
+    const core=[...rawNames,...manualTerms].map(pureProductCore).flatMap(value=>[value,value.replace(/^삼아(?=[가-힣])/,'')]).filter(value=>Array.from(value).length>=2),prefix=core.flatMap(value=>[5,4,3].map(size=>Array.from(value).slice(0,size).join('')).filter(value=>Array.from(value).length>=3));
+    const full=rawNames.map(sanitizeSupplierSearchTerm).filter(Boolean),expanded=full.flatMap(medicineNameVariants),aliases=drugNameSearchTerms(order);
+    // All suppliers share the same ordered stages: cleaned original, compact
+    // dose-free name, then short formulation-free Korean core and prefix.
+    return [...new Set([...basic,...withoutDose,...core,...prefix,...Matcher.searchTerms(order,customTerms),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
   }
   async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,exactTerms=false,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
     const terms=[...new Set((exactTerms?(customTerms||[]):orderedSupplierSearchTerms(order,customTerms)).map(sanitizeSupplierSearchTerm).filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))&&valid(term)))];

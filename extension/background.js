@@ -627,7 +627,7 @@ async function processJob(jobId) {
     if(!storedGroup||storedGroup.quoteOnly||storedGroup.comparisonAttempt)continue;
     for(const original of [...(storedGroup.orders||[])]){
       if(!['failed','manual_review'].includes(original.status)||/로그인 필요/i.test(original.message||'')||!supplierFallbackReason(original.message))continue;
-      const priority=original.supplierPriority?.length?[...original.supplierPriority,...fallbackOrder]:fallbackOrder;
+      const priority=fallbackOrder;
       const normalizedPriority=[...new Set(priority.map(name=>vendorFor(currentState.vendors,name)?.adapter||String(name).replace(/[\s._-]/g,'').toLowerCase()))];
       const originalAdapter=vendorFor(currentState.vendors,storedGroup.supplier)?.adapter||String(storedGroup.supplier).replace(/[\s._-]/g,'').toLowerCase();
       const start=normalizedPriority.indexOf(originalAdapter),ordered=[...(start>=0?normalizedPriority.slice(start+1):normalizedPriority)];

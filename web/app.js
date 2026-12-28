@@ -883,12 +883,23 @@ function ordersForSupplier(supplier,orders=readyCartOrders()) { return orders.fi
 function displayOrderDate(order) { const overdue=order.workDate&&order.workDate<todayLocal()&&!order.cartedAt&&!isGloballyOutOfStock(order);return order.workDate&&order.workDate!==todayLocal()?`<span class="order-date-badge${overdue?' is-overdue':''}">${escapeHtml(order.workDate.slice(5).replace('-','/'))}</span>`:''; }
 function extensionFailureMarkup(order) {
   if(order.extensionMessage&&!order.cartedAt){
-    const detail=String(order.extensionMessage),reason=detail.slice(0,500);
-    return `<span class="retry-error-wrap"><button type="button" class="retry-error-text" data-open-order-error="${escapeHtml(order.id)}" title="오류 내용을 눌러 해결 옵션 열기">${escapeHtml(reason)}</button><button type="button" class="retry-error-open" data-open-order-error="${escapeHtml(order.id)}">해결</button></span>`;
+    const detail=String(order.extensionMessage),reason=shortOrderFailureSummary(detail);
+    return `<span class="retry-error-wrap"><button type="button" class="retry-error-text" data-open-order-error="${escapeHtml(order.id)}" title="${escapeHtml(detail)}" aria-label="${escapeHtml(reason)} · 상세 오류 보기">${escapeHtml(reason)}</button><button type="button" class="retry-error-open" data-open-order-error="${escapeHtml(order.id)}" title="${escapeHtml(detail)}">해결</button></span>`;
   }
   if(order.status==='전 도매처 품절')return '<em class="retry-error">전 도매처 품절</em>';
   if(order.status==='거래처 확인 필요')return '<em class="retry-error">거래처 확인 필요</em>';
   return '';
+}
+function shortOrderFailureSummary(detail) {
+  const text=String(detail||''),supplier=text.match(/^\[([^\]]+)\]/)?.[1]||text.match(/(신덕|지오팜|티제이팜|백제약품|청원양행)/)?.[1]||'거래처';
+  let reason='담기 확인 필요';
+  if(/#overlay_1|오버레이|로딩.*(?:지연|타임아웃)|타임아웃/i.test(text))reason='로딩 지연';
+  else if(/검색\s*0\s*건|검색.*결과.*없|결과가 없습니다/i.test(text))reason='검색 결과 없음';
+  else if(/품절|재고\s*0|재고 부족/i.test(text))reason='재고 없음';
+  else if(/보험\s*코드|기준가코드|EDI/i.test(text))reason='보험코드 매칭 실패';
+  else if(/규격|함량|포장/i.test(text))reason='규격 불일치';
+  else if(/Receiving end|Could not establish connection|탭.*연결|응답.*끊/i.test(text))reason='거래처 연결 끊김';
+  return `${supplier} ${reason}`;
 }
 
 function renderMaster(force=false) {
@@ -958,7 +969,8 @@ function renderOrders(force=false) {
   if(editor){const selector=editor.tagName==='INPUT'&&editor.field&&document.querySelector(`#vendor-cart-groups [data-unit-price-order="${CSS.escape(editor.field)}"]`)?`[data-unit-price-order="${CSS.escape(editor.field)}"]`:`[data-field="${CSS.escape(editor.field)}"][data-order="${CSS.escape(editor.orderId)}"]`,replacement=$(`#vendor-cart-groups ${selector}`);if(replacement){replacement.value=editor.value;replacement.focus({preventScroll:true});if(Number.isInteger(editor.selectionStart)&&Number.isInteger(editor.selectionEnd))try{replacement.setSelectionRange(editor.selectionStart,editor.selectionEnd);}catch{}}}
 }
 function updateBottomBar() {
-  const ready=readyCartOrders().filter(order=>!order.cartedAt).length;
+  const visible=visibleOrders(),pendingCount=visible.filter(order=>isPendingOrder(order)&&!isGloballyOutOfStock(order)).length,ready=readyCartOrders(visible).filter(order=>!order.cartedAt).length;
+  const cartOrderCount=$('cart-order-count');if(cartOrderCount)cartOrderCount.textContent=String(pendingCount);
   const outOfStockCount=state.orders.filter(isGloballyOutOfStock).length, outOfStockButton=$('all-out-of-stock-open'),outOfStockBadge=$('all-out-of-stock-count');
   if(outOfStockButton){outOfStockButton.classList.toggle('has-items',outOfStockCount>0);outOfStockButton.setAttribute('aria-label',`전체 품절 ${outOfStockCount}건`);outOfStockButton.title=outOfStockCount?`전체 품절 품목 ${outOfStockCount}건을 확인합니다.`:'전체 품절 품목이 없습니다.';}
   if(outOfStockBadge)outOfStockBadge.textContent=String(outOfStockCount);
@@ -1279,7 +1291,7 @@ async function sendCartOrders(orders,supplier='',{preserveStockOffers=false}={})
   if(!ready.length)return toast(supplier?`${supplier}에 담을 주문이 없습니다.`:'장바구니 대기 주문이 없습니다.');
   if(!await ensureExtensionConnection()){console.info('[CloverOrder Extension] ping-timeout',location.hostname);return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');}
   if(!preserveStockOffers){let changed=false;for(const order of ready)if(order.stockOffers){delete order.stockOffers;changed=true;}if(changed)saveOrders(ready.map(order=>order.id));}
-  const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId),code=String(product?.code||order.code||'').trim(),supplier=normalizeOrderSupplier(order.supplier),hasInsuranceCode=/^\d{6,}$/.test(insuranceCodeDigits(code));if(!order.code&&code)order.code=code;if(hasInsuranceCode){order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType=product?.orderType&&product.orderType!=='lowest_price'?product.orderType:'manual';}if(supplier===EXCLUSIVE_SUPPLIER&&order.lowestPriceCompare){order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType='unclassified';}const lowestPriceCompare=order.supplierManuallySelected?!!order.lowestPriceCompare:orderNeedsLowestPriceCompare({...order,code});if(lowestPriceCompare&&!order.lowestPriceCompare){order.lowestPriceCompare=true;order.orderType='lowest_price';order.updatedAt=new Date().toISOString();}const mapping=state.supplierMatchMappings[supplierMatchKey(supplier,code,order.pack)]||orderManualMapping(order,supplier,code,order.pack);return{id:order.id,productId:order.productId||'',code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,lowestPriceCompare,supplier,fixedSupplier:!!order.fixedSupplier,manualSupplierSelection:!!order.supplierManuallySelected,manualSearchTerm:order.manualSearchTerm||'',attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority(),manualMapping:mapping};})};
+  const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId),code=String(product?.code||order.code||'').trim(),supplier=normalizeOrderSupplier(order.supplier),hasInsuranceCode=/^\d{6,}$/.test(insuranceCodeDigits(code));if(!order.code&&code)order.code=code;if(hasInsuranceCode){order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType=product?.orderType&&product.orderType!=='lowest_price'?product.orderType:'manual';}if(supplier===EXCLUSIVE_SUPPLIER&&order.lowestPriceCompare){order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType='unclassified';}const lowestPriceCompare=order.supplierManuallySelected?!!order.lowestPriceCompare:orderNeedsLowestPriceCompare({...order,code});if(lowestPriceCompare&&!order.lowestPriceCompare){order.lowestPriceCompare=true;order.orderType='lowest_price';order.updatedAt=new Date().toISOString();}const mapping=state.supplierMatchMappings[supplierMatchKey(supplier,code,order.pack)]||orderManualMapping(order,supplier,code,order.pack);return{id:order.id,productId:order.productId||'',code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,lowestPriceCompare,supplier,fixedSupplier:!!order.fixedSupplier,manualSupplierSelection:!!order.supplierManuallySelected,manualSearchTerm:order.manualSearchTerm||'',attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:FALLBACK_SUPPLIERS,manualMapping:mapping};})};
   saveOrders(ready.map(order=>order.id));
   markCartRequests(ready);
   beginCartProgress(ready);
@@ -1582,6 +1594,7 @@ function supplierFallbackReason(detail) {
   const message=String(detail||'');
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(message)
     || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(message)
+    || /티제이팜\s*#overlay_1.*(?:타임아웃|재시도\s*실패)/i.test(message)
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|검색\s*0\s*건|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(message)
     || /(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장).{0,100}(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다|후보가\s*여러|단일\s*후보가\s*없)|(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다).{0,100}(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장)|No\s+tab\s+with\s+id/i.test(message);
 }
@@ -1703,7 +1716,7 @@ function extensionMessage(event) {
     if(data.status==='carted'){appendCartHistory(order,current,cartHistoryStatus(order.extensionMessage,'carted',false,!!order.historySplitBatch),order.extensionMessage||'장바구니 담기 완료',order.quantity);clearCartRequest(order.id);if(data.priceComparison)order.priceComparison=data.priceComparison;order.supplier=current;order.status='장바구니 담기 완료';order.cartedAt=todayLocal();order.cartedSupplier=current;order.pendingDuplicateMerge=false;delete order.retryQuantity;delete order.stockOffers;order.attemptedSuppliers=normalizeAttemptedSuppliers([...(order.attemptedSuppliers||[]),current]);saveOrders([order.id]);void flushPendingOrderSync();refreshOrders();renderCartProgress();toast(`${order.name} · ${current} 장바구니 담기 완료`);return;}
     if(['failed','manual_review','login_required'].includes(data.status)){
       order.attemptedSuppliers=normalizeAttemptedSuppliers([...(order.attemptedSuppliers||[]),current]);
-      const priority=enabledSupplierPriority(),tried=new Set(order.attemptedSuppliers),next=priority.find(name=>!tried.has(name));
+      const priority=FALLBACK_SUPPLIERS,tried=new Set(order.attemptedSuppliers),currentIndex=priority.indexOf(current),next=currentIndex>=0?priority.slice(currentIndex+1).find(name=>!tried.has(name)):priority.find(name=>!tried.has(name));
       const retryable=['failed','manual_review'].includes(data.status)&&data.retryable===true&&supplierFallbackReason(order.extensionMessage),canAutoFallback=retryable&&!order.fixedSupplier&&!order.supplierManuallySelected&&current!==EXCLUSIVE_SUPPLIER;
       const failureStatus=cartHistoryStatus(order.extensionMessage,data.status,!!(canAutoFallback&&next),!!order.historySplitBatch);
       appendCartHistory(order,current,failureStatus,`${order.extensionMessage||'도매상 장바구니 처리 실패'}${canAutoFallback&&next?` → ${next}로 전환`:''}`,order.quantity);
