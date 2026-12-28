@@ -769,15 +769,19 @@ body[data-device-mode="mobile"]{padding-bottom:calc(160px + env(safe-area-inset-
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active{border-color:#ca8a04;background:linear-gradient(135deg,#eab308,#ca8a04);color:#fff;box-shadow:0 3px 9px rgba(202,138,4,.24)}
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active .amount.is-zero,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active .amount.is-zero{color:#fff}
 
-/* Character sprite background */
+/* Miniature character scenes stay visible without reserving side gutters.
+   The 1672:941 artwork renders at <=10% of its former cover size, capped at 144px. */
 html,body{min-height:100vh;height:100%;margin:0}
 html{background-color:#fcfaf7}
-body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:url("./assets/clover-cat-bg.png");background-size:cover;background-position:center bottom;background-repeat:no-repeat;background-attachment:fixed}
+body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:url("./assets/clover-cat-bg.png");background-size:min(144px,max(10vw,17.768vh)) auto;background-position:center bottom;background-repeat:repeat-x;background-attachment:fixed}
 body:not([data-device-mode="mobile"]){padding-bottom:120px!important}
 body[data-device-mode="mobile"]{padding-bottom:calc(120px + env(safe-area-inset-bottom))!important}
 main,.app,.page,#app,#root,.view,#orders-view,.results-section,.vendor-cart-groups,.vendor-cart-detail{background:transparent;background-color:transparent}
 .topbar,.order-stage,.card,.vendor-cart-supplier-list,.vendor-cart-group,.master-admin-section,.master-item,.supplier-settings-list-item{background:rgba(255,255,255,.84);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
-@media(min-width:761px){.topbar,main{width:min(100%,1040px);max-width:1040px}}
+.topbar,main{width:100%;max-width:none;margin-inline:0}
+main{padding-inline:12px}
+main>.tabs{margin-inline:0;padding-inline:0}
+@media(max-width:760px){main{padding-inline:8px}}
 .vendor-cart-title{flex-wrap:nowrap}
 .vendor-cart-summary-line.supplier-summary{justify-content:flex-start}
 .vendor-cart-summary-line.supplier-summary .amount{margin-left:auto}
@@ -790,3 +794,12 @@ main,.app,.page,#app,#root,.view,#orders-view,.results-section,.vendor-cart-grou
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active{border-color:#2563eb;background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;box-shadow:0 3px 9px rgba(37,99,235,.24)}
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"].active .amount.is-zero,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active .amount,.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"].active .amount.is-zero{color:#fff}
 .toast.is-top-notice{top:64px;bottom:auto}
+
+@media(max-width:600px){
+  main>.tabs{position:relative;top:auto;flex-wrap:wrap;overflow:visible;row-gap:8px;padding-bottom:8px}
+  .cart-stage .order-stage-heading{flex-wrap:wrap}
+  .cart-stage-heading-main{flex-basis:100%}
+  .cart-stage .bottom-order-actions{flex:1 1 100%;width:100%;max-width:100%;min-width:0;margin-left:0}
+  .vendor-cart-title,.vendor-cart-status-group{flex-wrap:wrap}
+  .vendor-cart-status-group{max-width:100%;margin-left:0}
+}
