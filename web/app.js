@@ -383,6 +383,31 @@ function deduplicateMasterProducts(products) {
   }
   return result;
 }
+const ASELION_CANONICAL_NAME=canonical('아셀리온캡슐 100mg'),ASELION_INSURANCE_CODE='693902650';
+function isAselionMasterProduct(product){return canonical(product?.name)===ASELION_CANONICAL_NAME||insuranceCodeDigits(product?.code)===ASELION_INSURANCE_CODE;}
+function repairAselionCatalog(){
+  const matches=state.master.filter(isAselionMasterProduct),ordered=[...matches].sort((a,b)=>(insuranceCodeDigits(b.code)===ASELION_INSURANCE_CODE?1:0)-(insuranceCodeDigits(a.code)===ASELION_INSURANCE_CODE?1:0)||(Date.parse(b.updatedAt||0)||0)-(Date.parse(a.updatedAt||0)||0));
+  let product=ordered[0],changedMaster=false;
+  if(!product){product=normalizeProduct({id:crypto.randomUUID(),name:'아셀리온캡슐 100mg',supplier:'신덕',supplierSource:'default'});state.master.push(product);matches.push(product);changedMaster=true;}
+  const manualSupplier=ordered.map(configuredManualWholesaler).find(Boolean)||configuredManualWholesaler(product)||state.manualWholesalers?.[`code:${ASELION_INSURANCE_CODE}`]||'',aliases=[...new Set(matches.flatMap(item=>item.aliases||[]))],barcodes=[...new Set(matches.flatMap(item=>item.barcodes||[]))],packs=[...new Set(['100C',...matches.flatMap(item=>item.packs||[])])];
+  const corrected=normalizeProduct({...product,name:'아셀리온캡슐 100mg',code:ASELION_INSURANCE_CODE,manufacturer:'셀트리온제약',aliases,barcodes,packs,orderType:'manual',lowestPriceCompare:false,supplier:manualSupplier||'신덕',supplierSource:manualSupplier?'manual':'default',manualWholesaler:!!manualSupplier,fixedSupplier:!!manualSupplier,updatedAt:product.updatedAt});
+  if(JSON.stringify(corrected)!==JSON.stringify(product)){Object.assign(product,corrected);changedMaster=true;}
+  const duplicateIds=matches.filter(item=>item.id!==product.id).map(item=>item.id);
+  if(duplicateIds.length){state.master=state.master.filter(item=>!duplicateIds.includes(item.id));changedMaster=true;deleteSupabaseMasterIds(duplicateIds);}
+  if(manualSupplier&&!manualWholesalerKeys(product).every(key=>state.manualWholesalers?.[key]===manualSupplier))saveManualWholesalerConfiguration(product,manualSupplier);
+  const expectedPrices={};
+  for(const pack of packs){const match=String(pack).normalize('NFKC').trim().toUpperCase().replace(/\s+/g,'').match(/^(\d+)C$/);if(match)expectedPrices[normalizeUnitPriceKey(ASELION_INSURANCE_CODE,pack)]=Number(match[1])*179;}
+  let changedPrices=false;state.unitPrices={...state.unitPrices};
+  for(const [key,price] of Object.entries(expectedPrices)){const current=state.unitPrices[key];if(!current||Number(current.price)!==price){state.unitPrices[key]={price,date:todayLocal(),source:'수동'};changedPrices=true;}}
+  if(changedMaster)saveMaster([product.id]);
+  if(changedPrices)persistUnitPrices();
+  const matchingOrders=state.orders.filter(order=>matches.some(item=>item.id===order.productId)||canonical(order.name)===ASELION_CANONICAL_NAME||insuranceCodeDigits(order.code)===ASELION_INSURANCE_CODE),changedOrderIds=[];
+  for(const order of matchingOrders){let changed=false;if(order.productId!==product.id){order.productId=product.id;changed=true;}if(insuranceCodeDigits(order.code)!==ASELION_INSURANCE_CODE){order.code=ASELION_INSURANCE_CODE;changed=true;}if(!String(order.pack||'').trim()){order.pack='100C';order.customPack='100C';changed=true;}if(manualSupplier){if(normalizeOrderSupplier(order.supplier)!==manualSupplier){order.supplier=manualSupplier;changed=true;}order.supplierManuallySelected=true;order.fixedSupplier=true;}else if(!order.cartedAt&&!order.supplierManuallySelected&&!order.fixedSupplier){if(order.supplier!=='신덕'||(order.attemptedSuppliers||[]).length){order.supplier='신덕';order.attemptedSuppliers=[];changed=true;}order.retryExhausted=false;if(order.extensionMessage||order.matchNeedsReview){order.extensionMessage='';order.matchNeedsReview=false;order.matchSuggestions=[];changed=true;}if(order.status!=='확정'&&order.status!=='검토 필요'){order.status=orderCanEnterCart(order)?'확정':'검토 필요';changed=true;}}
+    if(changed)changedOrderIds.push(order.id);
+  }
+  if(changedOrderIds.length)saveOrders(changedOrderIds);
+  return changedMaster||changedPrices||changedOrderIds.length>0;
+}
 function parseMasterCache(raw) { try { const value=JSON.parse(raw||'[]');return Array.isArray(value)?deduplicateMasterProducts(value.filter(p=>p&&p.name&&p.id!==SUPPLIER_SETTINGS_PRODUCT_ID&&p.code!=='__CLOVER_SETTINGS__')):[]; } catch { return []; } }
 function loadMasterForRoom(roomKey) {
   const scopedKey=`${MASTER_ROOM_PREFIX}${roomKey}`;const scoped=localStorage.getItem(scopedKey);if(scoped!==null)return parseMasterCache(scoped);
@@ -474,7 +499,7 @@ function mergeMasterRows(rows) {
   const byId=new Map(state.master.map(p=>[p.id,p])),supplierRepairs=[];
   for(const row of rows){if(!row?.id||!row.drug_name||isSupplierSettingsRow(row))continue;const product=remoteMaster(row);if(row.wholesaler&&!product.manualWholesaler&&normalizeOrderSupplier(row.wholesaler)!==product.supplier)supplierRepairs.push(product.id);byId.set(row.id,product);}
   const before=[...byId.values()],deduped=deduplicateMasterProducts(before),keepIds=new Set(deduped.map(p=>p.id));
-  state.master=deduped;collectProductManufacturers(state.master);applySupplierRulesToMaster({notify:false});storeMasterCache();renderMaster();updateCounts();refreshOrders();if(supplierRepairs.length)queueMasterSync(supplierRepairs.filter(id=>keepIds.has(id)));
+  state.master=deduped;collectProductManufacturers(state.master);applySupplierRulesToMaster({notify:false});storeMasterCache();renderMaster();updateCounts();refreshOrders();repairAselionCatalog();if(supplierRepairs.length)queueMasterSync(supplierRepairs.filter(id=>keepIds.has(id)));
   deleteSupabaseMasterIds(before.filter(product=>!keepIds.has(product.id)).map(product=>product.id));
 }
 function replaceMasterRows(rows,localChangesAfter=Date.now()) {
@@ -489,7 +514,7 @@ function replaceMasterRows(rows,localChangesAfter=Date.now()) {
   const before=[...byId.values()],deduped=deduplicateMasterProducts(before),keepIds=new Set(deduped.map(product=>product.id));
   const remoteDuplicateIds=rawRows.filter(row=>!keepIds.has(row.id)).map(row=>row.id);
   state.masterSnapshotReady=true;
-  state.master=deduped;collectProductManufacturers(state.master);applySupplierRulesToMaster({notify:false});storeMasterCache();renderMaster();updateCounts();refreshOrders();if(supplierRepairs.length)queueMasterSync(supplierRepairs.filter(id=>keepIds.has(id)));
+  state.master=deduped;collectProductManufacturers(state.master);applySupplierRulesToMaster({notify:false});storeMasterCache();renderMaster();updateCounts();refreshOrders();repairAselionCatalog();if(supplierRepairs.length)queueMasterSync(supplierRepairs.filter(id=>keepIds.has(id)));
   deleteSupabaseMasterIds(remoteDuplicateIds);
 }
 function deleteSupabaseMasterIds(ids) {
@@ -1773,6 +1798,7 @@ async function initializeApp(){
   try{bindSerialBarcode();}catch(error){console.error('[CloverOrder Serial] startup failed',error);}
   phases.serialKickoff=Math.round(performance.now()-mark);
   mark=performance.now();try{bind();}catch(error){console.error('[CloverOrder Init] bind failed',error);}
+  try{repairAselionCatalog();}catch(error){console.error('[CloverOrder Init] 아셀리온 마스터 보정 실패',error);}
   try{processIncomingOrderQueue();}catch(error){console.error('[CloverOrder Init] pending scan restore failed',error);}
   try{refreshOrders(true);updateCounts();}catch(error){console.error('[CloverOrder Init] first render failed',error);const target=$('vendor-cart-groups');if(target)target.innerHTML='<p class="small center">주문 화면을 불러오지 못했습니다. 새로고침 후에도 계속되면 개발자 도구 로그를 확인하세요.</p>';}
   phases.visibleOrders=Math.round(performance.now()-mark);
