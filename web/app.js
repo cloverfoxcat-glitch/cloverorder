@@ -839,8 +839,7 @@ function ordersForSupplier(supplier,orders=readyCartOrders()) { return orders.fi
 function displayOrderDate(order) { const overdue=order.workDate&&order.workDate<todayLocal()&&!order.cartedAt&&!isGloballyOutOfStock(order);return order.workDate&&order.workDate!==todayLocal()?`<span class="order-date-badge${overdue?' is-overdue':''}">${escapeHtml(order.workDate.slice(5).replace('-','/'))}</span>`:''; }
 function extensionFailureMarkup(order) {
   if(order.extensionMessage&&!order.cartedAt){
-    const detail=String(order.extensionMessage),supplier=ORDER_SUPPLIERS.find(name=>detail.includes(name))||normalizeOrderSupplier(order.supplier),shortage=detail.match(/재고\s*부족\s*(\d+)\s*<\s*(\d+)/);
-    const reason=shortage?`${supplier} 재고 부족 ${shortage[1]}<${shortage[2]}`:/검색.{0,30}0\s*건|0\s*건.{0,30}검색/i.test(detail)?`${supplier} 검색 0건`:/규격\s*불일치/.test(detail)?`${supplier} 규격 불일치`:detail.slice(0,400);
+    const detail=String(order.extensionMessage),reason=detail.slice(0,500);
     return `<em class="retry-error" title="${escapeHtml(detail)}">${escapeHtml(reason)}</em>`;
   }
   if(order.status==='전 도매처 품절')return '<em class="retry-error">전 도매처 품절</em>';
