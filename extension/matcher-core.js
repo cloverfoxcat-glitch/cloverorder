@@ -41,8 +41,8 @@
   function isStocked(item) { return !(item?.stock === 0 || item?.stock === '0'); }
   function isAselionPackCandidate(order, actualPack) {
     const code=normalizeCode(order?.code),isAselion=code?code==='693902650':normalizeText(order?.name).startsWith(normalizeText('아셀리온캡슐'));
-    const pack=normalizeText(actualPack);
-    return isAselion&&/^(?:30|100|300)(?:c|캡슐(?:제)?)$/.test(pack);
+    const requestedPack=normalizeText(order?.pack),pack=normalizeText(actualPack);
+    return isAselion&&requestedPack==='100c'&&/^(?:30|300)(?:c|캡슐(?:제)?)$/.test(pack);
   }
   function selectCandidates(items) {
     const available = (items || []).filter(isStocked);

@@ -52,6 +52,7 @@ test('아셀리온: 제형/숫자 단계 폴백어 생성', () => {
   assert.equal(matcher.isAselionPackCandidate(aselion,'300캡슐'),true);
   assert.equal(matcher.isAselionPackCandidate(aselion,'30T'),false);
   assert.equal(matcher.isAselionPackCandidate({...aselion,code:'693902651'},'30C'),false);
+  assert.equal(matcher.isAselionPackCandidate({...aselion,pack:'300C'},'30C'),false);
 });
 
 test('보험코드 검색이 거래처 공통 검색어의 첫 단계이고 이름 폴백이 유지됨', () => {

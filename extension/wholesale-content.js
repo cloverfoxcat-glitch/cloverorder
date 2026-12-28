@@ -1626,7 +1626,7 @@
       const cells = [...row.querySelectorAll(':scope > td')];
       const name=textOf(cells[nameIndex]),pack=preferredPackSpecification(textOf(cells[packIndex]),name),item={code:normalizeInsuranceCode(textOf(cells[codeIndex])),name,pack,stock:stockOf(row)},codeExact=hasCode&&item.code===expectedCode;
       if(hasCode&&item.code&&!codeExact)return false;
-      if(codeExact)return codeRows.length===1||orderPackMatches(pack,order,item.code)||unitPackCodeMatch(item,order,codeRows.length);
+      if(codeExact)return !String(order?.pack||'').trim()||orderPackMatches(pack,order,item.code)||unitPackCodeMatch(item,order,codeRows.length);
       return baekjeStrengthMatches(item,order)&&(orderPackMatches(pack,order,item.code)||orderPackMatches(name,order,item.code));
     };
     const codePackMatches=codeRows.filter(matchesRequestedPack);
