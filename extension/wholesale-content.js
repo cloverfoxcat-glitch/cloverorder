@@ -766,8 +766,9 @@
       .replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-z\s]/gi,' ').replace(/\s+/g,' ').trim();
   }
   function chungoneSearchTerms(order) {
-    const full=[order?.name,...(order?.aliases||[])].map(cleanChungoneSearchTerm).filter(Boolean),core=full.map(value=>value.replace(/(?:연질캡슐|캡슐제|캡슐|연질C|정제|정|시럽|연고|크림)$/i,'').trim()).filter(Boolean),prefix=[...full,...core].map(value=>Array.from(value.replace(/\s/g,'')).slice(0,5).join('')).filter(value=>value.length>=2),code=String(order?.code||'').replace(/\D/g,'');
-    return [...new Set([/^\d{6,}$/.test(code)?code:'',order?.manualSearchTerm,...full,...core,...prefix].map(cleanChungoneSearchTerm).filter(Boolean))];
+    const full=[order?.name,...(order?.aliases||[])].map(cleanChungoneSearchTerm).filter(Boolean),core=full.map(value=>value.replace(/(?:연질캡슐|캡슐제|캡슐|연질C|정제|정|시럽|연고|크림)$/i,'').trim()).filter(Boolean),prefix=[...full,...core].map(value=>Array.from(value.replace(/\s/g,'')).slice(0,5).join('')).filter(value=>value.length>=2),code=String(order?.code||'').normalize('NFKC').replace(/\D/g,'');
+    // A standalone insurance code must bypass name cleanup, which strips strength digits.
+    return [...new Set([/^\d{6,}$/.test(code)?code:'',order?.manualSearchTerm,...full,...core,...prefix].map(value=>/^\d{6,}$/.test(String(value||'').trim())?String(value).trim():cleanChungoneSearchTerm(value)).filter(Boolean))];
   }
   function matchChungoneRows(rows,order) {
     const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')],name=textOf(cells[1]),pack=preferredPackSpecification(textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),name),codes=chungoneRowInsuranceCodes(row);return {row,company:textOf(cells[0]),name,pack,code:codes[0]||'',codes,stock:chungoneStock(row)};}).filter(item=>visible(item.row));
