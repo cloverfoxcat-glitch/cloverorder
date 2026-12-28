@@ -1650,6 +1650,12 @@
     const manualUnknown=savedRows.length===1&&stockOf(savedRows[0])===null;
     return { matched, inStock, zeroStock, stocked, selected:selection?.item?.row||null, manualUnknown, actualPack, nameIndex, packIndex, codeIndex, stockIndex, quantityIndex };
   }
+  function assertUpharmRequestedPack(row,order) {
+    const cells=[...row.querySelectorAll(':scope > td')],name=textOf(cells[2]),actualPack=preferredPackSpecification(textOf(cells[4]),name),item={name,pack:actualPack,code:normalizeInsuranceCode(textOf(cells[0]))};
+    const requested=String(order?.pack||'').trim(),packMatches=!requested||orderPackMatches(actualPack,order,item.code)||unitPackCodeMatch(item,order,1)||Matcher.isAselionPackCandidate(order,actualPack);
+    if(!packMatches)throw new Error(`규격 불일치: 요청 ${requested} / 신덕 선택 행 ${actualPack||'규격 없음'} · 잘못된 규격을 담지 않았습니다.`);
+    return actualPack;
+  }
   function upharmRowCartButton(row) {
     const button = row.querySelector(':scope > td:nth-child(9) button');
     if (!button) return null;
@@ -1717,7 +1723,7 @@
           await upharmReportAll(message, orders.slice(index), 'login_required', '[신덕] 로그인이 필요합니다.');
           break;
         }
-        await report(message, order, 'searching', '유팜몰 상품 검색 중');
+        await report(message, order, 'searching', `유팜몰 상품 검색 중 · 요청 규격 ${order.pack||'미지정'}`);
         let info=null,bestMatchingInfo=null,bestMatchingTerm='',searchTerm='';
         for(const term of upharmSearchTerms(order)){
           searchTerm=term;
@@ -1759,7 +1765,7 @@
           await report(message, order, productRows.length===0?'failed':'manual_review', searchFailureText('신덕',{term:searchTerm,result:info},`${productRows.length?'재고0품절 · ':'검색0건 · '}${note}`),reviewCandidates('upharm-wos',info.rows));
           continue;
         }
-        const row = candidates.manualUnknown?candidates.matched[0]:candidates.selected;
+        const row = candidates.manualUnknown?candidates.matched[0]:candidates.selected,selectedPack=assertUpharmRequestedPack(row,order);
         if(!message.quoteOnly){const cells=[...row.querySelectorAll(':scope > td')],stock=parseSupplierStock(textOf(cells[6])),stockShortage=insufficientStockReason('신덕',{stock},order);if(stockShortage){await report(message,order,'failed',searchFailureText('신덕',{term:searchTerm,result:info},`재고부족 · ${stockShortage}`),[],stock);continue;}}
         if(message.quoteOnly){const cells=[...row.querySelectorAll(':scope > td')],stockText=textOf(row.querySelector(':scope > td:nth-child(7)')).replace(/,/g,'').trim(),item={code:textOf(cells[0]),name:textOf(cells[2]),pack:textOf(cells[4]),stock:/^-?\d+(?:\.\d+)?$/.test(stockText)?Number(stockText):null};if(quoteEligible(item,order)){const price=extractUnitPrice(row);quotes.push({supplier:'신덕',price:Number(price)>0?Number(price):null});}continue;}
         const quantityInput = [...row.querySelectorAll(':scope > td:nth-child(8) input:not([type="hidden"])')].find(visible);
@@ -1781,7 +1787,7 @@
           previousQuery = normalize(order.name);
           continue;
         }
-        await report(message, order, 'carted', '장바구니 반영을 확인했습니다. 주문하기는 누르지 않았습니다.');
+        await report(message, order, 'carted', `장바구니 반영 확인 · 요청 규격 ${order.pack} / 신덕 행 ${selectedPack||'확인 불가'}. 주문하기는 누르지 않았습니다.`);
       } catch (error) {
         await report(message, order, 'manual_review', `${error.message || '유팜몰 처리 중 오류'} · 수동 확인 필요`);
         previousQuery = normalize(order.name);

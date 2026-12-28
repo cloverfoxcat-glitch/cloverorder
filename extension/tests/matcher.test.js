@@ -67,6 +67,13 @@ test('아셀리온 주문 전송은 300C 규격으로 고정', () => {
   assert.match(web, /pack=aselion\?ASELION_ORDER_PACK:order\.pack/);
 });
 
+test('유팜몰은 요청 포장과 선택 행 포장을 마지막에 다시 확인', () => {
+  const wholesale = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
+  assert.match(wholesale, /function assertUpharmRequestedPack\(row,order\)/);
+  assert.match(wholesale, /selectedPack=assertUpharmRequestedPack\(row,order\)/);
+  assert.match(wholesale, /잘못된 규격을 담지 않았습니다/);
+});
+
 test('보험코드 검색이 거래처 공통 검색어의 첫 단계이고 이름 폴백이 유지됨', () => {
   const wholesale = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
   assert.match(wholesale, /\[\.\.\.\(codeTerm\?\[codeTerm\]:\[\]\),\.\.\.basic,\.\.\.withoutDose,\.\.\.core/);
