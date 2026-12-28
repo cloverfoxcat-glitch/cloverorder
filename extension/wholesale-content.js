@@ -1780,6 +1780,7 @@
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     let responded=false;
     const reply=value=>{if(responded)return;responded=true;try{sendResponse(value);}catch{}};
+    if(message?.type==='PING'){reply({ok:true,version:chrome.runtime.getManifest().version});return;}
     if(message?.type==='RUN_VENDOR_LOGIN_ASSIST'){
       void runVendorLoginAssist().catch(error=>logAutoLogin('skipped',`unexpected-error:${error?.name||'Error'}`));reply({ok:true});return;
     }

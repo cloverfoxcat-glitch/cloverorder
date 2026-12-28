@@ -175,6 +175,17 @@ function isUnavailableWholesaleReceiver(error) {
 async function injectWholesaleScripts(tabId) {
   await chrome.scripting.executeScript({target:{tabId},files:['matcher-core.js','wholesale-content.js']});
 }
+async function prepareWholesaleTabForRetry(tabId) {
+  let tab=await chrome.tabs.get(tabId);
+  const blank=!String(tab.url||'').trim()||/^about:blank(?:#.*)?$/i.test(String(tab.url||''));
+  if(tab.discarded||blank){
+    await chrome.tabs.reload(tabId);
+    tab=await waitForTab(tabId,60000);
+  }else if(tab.status!=='complete')tab=await waitForTab(tabId,60000);
+  await injectWholesaleScripts(tabId);
+  const ping=await chrome.tabs.sendMessage(tabId,{type:'PING'});
+  if(!ping?.ok)throw new Error('거래처 content script PING 응답을 확인하지 못했습니다.');
+}
 async function sendWholesaleMessage(tabId,message) {
   try { return await chrome.tabs.sendMessage(tabId,message); }
   catch (error) {
@@ -183,9 +194,8 @@ async function sendWholesaleMessage(tabId,message) {
     // whole queue here could add the same order twice; its caller reconciles
     // the saved cart snapshot after the new document has loaded.
     if(message?.type==='RUN_VENDOR_QUEUE'&&message.adapter==='chungone')throw error;
-    try { await injectWholesaleScripts(tabId); }
-    catch (recoveryError) { throw new Error(`거래처 탭 F5 새로고침 필요: content script 재주입 실패 (${recoveryError?.message||'알 수 없는 오류'})`); }
-    await new Promise(resolve=>setTimeout(resolve,120));
+    try { await prepareWholesaleTabForRetry(tabId); }
+    catch (recoveryError) { throw new Error(`거래처 탭 F5 새로고침 필요: 자동 복구 실패 (${recoveryError?.message||'알 수 없는 오류'})`); }
     try { return await chrome.tabs.sendMessage(tabId,message); }
     catch (retryError) {
       if(isUnavailableWholesaleReceiver(retryError))throw new Error(`거래처 탭 F5 새로고침 필요: 재주입 후에도 수신기가 없습니다 (${retryError?.message||'Receiving end does not exist'})`);
