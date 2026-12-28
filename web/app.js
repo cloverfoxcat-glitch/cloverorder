@@ -85,6 +85,7 @@ let cartListMode='pending';
 let cartOrderSort=localStorage.getItem('cloverorder.cart-order-sort.v1')==='name'?'name':'entry';
 let cartSearchQuery='';
 let pendingSupplierMatchReviews=[];
+let orderErrorDialogId='';
 let editingUnitPriceOrderId='';
 let pendingDesktopBarcodeCode='';
 let cartProgressState=null;
@@ -170,6 +171,7 @@ function loadBarcodePackVerified() { try{return normalizeBarcodePackVerified(JSO
 function normalizeProductManufacturers(value) { const result={};for(const [key,manufacturer] of Object.entries(value&&typeof value==='object'?value:{})){const cleanKey=String(key||'').trim(),name=String(manufacturer||'').trim();if(cleanKey&&name)result[cleanKey]=name;}return result; }
 function loadProductManufacturers() { try{return normalizeProductManufacturers(JSON.parse(localStorage.getItem(PRODUCT_MANUFACTURERS_KEY)||'{}'));}catch{return{};} }
 function supplierMatchKey(supplier,code,pack) { const vendor=normalizeOrderSupplier(supplier),insurance=String(code||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,''),unit=String(pack||'').normalize('NFKC').toLocaleUpperCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');return vendor&&insurance&&unit?`${vendor}|${insurance}|${unit}`:''; }
+function orderManualMapping(order,supplier,code,pack) { const mapping=order?.manualMapping;if(!mapping||normalizeOrderSupplier(mapping.supplier)!==normalizeOrderSupplier(supplier)||insuranceCodeDigits(mapping.code)!==insuranceCodeDigits(code)||canonical(mapping.pack)!==canonical(pack))return null;return mapping; }
 function normalizeSupplierMatchMappings(value) { const result={};for(const entry of Object.values(value&&typeof value==='object'&&!Array.isArray(value)?value:{})){const supplier=normalizeOrderSupplier(entry?.supplier),code=String(entry?.code||'').trim(),pack=String(entry?.pack||'').trim(),vendorName=String(entry?.vendorName||'').trim(),vendorPack=String(entry?.vendorPack||'').trim(),vendorCode=String(entry?.vendorCode||'').trim(),vendorRowSignature=String(entry?.vendorRowSignature||'').slice(0,600),key=supplierMatchKey(supplier,code,pack);if(key&&vendorName&&vendorPack)result[key]={supplier,code,pack,vendorCode,vendorName,vendorPack,vendorRowSignature};}return result; }
 function loadSupplierMatchMappings() { try{return normalizeSupplierMatchMappings(JSON.parse(localStorage.getItem(SUPPLIER_MATCH_MAPPINGS_KEY)||'{}'));}catch{return{};} }
 function normalizeUnitPriceKey(code,pack) {
@@ -827,7 +829,7 @@ function defaultOrderSupplier(productOrName,explicit='') {
 }
 function isSupplierFixed(productOrName) { const rule=supplierRuleFor(productOrName);return !!(rule?.fixed&&(!productOrName?.supplier||normalizeOrderSupplier(productOrName.supplier)===rule.supplier)); }
 function orderCanEnterCart(order) { return !!(!order.matchNeedsReview&&String(order.pack||'').trim()&&(order.lowestPriceCompare||ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier)))&&Number.isInteger(Number(order.quantity))&&Number(order.quantity)>0); }
-function orderNeedsLowestPriceCompare(order) { if(normalizeOrderSupplier(order?.supplier)===EXCLUSIVE_SUPPLIER)return false;const product=state.master.find(item=>item.id===order?.productId),digits=insuranceCodeDigits(order?.code||product?.code);if(/^\d{6,}$/.test(digits))return false;return !!(order?.lowestPriceCompare||!orderPrice(order)); }
+function orderNeedsLowestPriceCompare(order) { if(normalizeOrderSupplier(order?.supplier)===EXCLUSIVE_SUPPLIER)return false;if(order?.supplierManuallySelected)return !!order.lowestPriceCompare;const product=state.master.find(item=>item.id===order?.productId),digits=insuranceCodeDigits(order?.code||product?.code);if(/^\d{6,}$/.test(digits))return false;return !!(order?.lowestPriceCompare||!orderPrice(order)); }
 function applySupplierRulesToOrders(orders=state.orders,matchedRules=null) {
   const changed=[],productsById=new Map(state.master.map(item=>[item.id,item])),fallbackRules=compiledSupplierRules();for(const order of orders||[]){if(order.supplierManuallySelected)continue;const product=productsById.get(order.productId)||findProduct(order),rule=product&&(matchedRules?matchedRules.get(product.id)||null:supplierRuleForCompiled(product,fallbackRules));if(!rule||normalizeOrderSupplier(order.supplier)===rule.supplier)continue;order.supplier=rule.supplier;order.fixedSupplier=!!rule.fixed;order.status=orderCanEnterCart(order)?'확정':'검토 필요';order.updatedAt=new Date().toISOString();changed.push(order.id);}
   if(changed.length)saveOrders(changed);return changed;
@@ -840,7 +842,7 @@ function displayOrderDate(order) { const overdue=order.workDate&&order.workDate<
 function extensionFailureMarkup(order) {
   if(order.extensionMessage&&!order.cartedAt){
     const detail=String(order.extensionMessage),reason=detail.slice(0,500);
-    return `<em class="retry-error" title="${escapeHtml(detail)}">${escapeHtml(reason)}</em>`;
+    return `<span class="retry-error-wrap"><button type="button" class="retry-error-text" data-open-order-error="${escapeHtml(order.id)}" title="오류 내용을 눌러 해결 옵션 열기">${escapeHtml(reason)}</button><button type="button" class="retry-error-open" data-open-order-error="${escapeHtml(order.id)}">해결</button></span>`;
   }
   if(order.status==='전 도매처 품절')return '<em class="retry-error">전 도매처 품절</em>';
   if(order.status==='거래처 확인 필요')return '<em class="retry-error">거래처 확인 필요</em>';
@@ -988,6 +990,7 @@ function renderVendorCartGroups(orders) {
   target.querySelectorAll('[data-delete-vendor-pending]').forEach(button=>button.onclick=()=>clearVendorOrders(button.dataset.deleteVendorPending,'pending'));
   target.querySelectorAll('[data-delete-vendor-completed]').forEach(button=>button.onclick=()=>clearVendorOrders(button.dataset.deleteVendorCompleted,'completed'));
   target.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>handleOrderAction(button.dataset.action,button.dataset.order));
+  target.querySelectorAll('[data-open-order-error]').forEach(button=>button.onclick=event=>{event.preventDefault();openOrderErrorDialog(button.dataset.openOrderError);});
   target.querySelectorAll('.cart-edit-supplier [data-field="supplier"]').forEach(select=>{const commit=()=>{const value=select.value;if(select.dataset.committedSupplier===value)return;select.dataset.committedSupplier=value;updateOrderField(select.dataset.order,'supplier',value,true);};select.oninput=commit;select.onchange=commit;});
   target.querySelectorAll('.review-supplier [data-field="supplier"]').forEach(select=>select.onchange=()=>updateOrderField(select.dataset.order,'supplier',select.value));
   target.querySelectorAll('[data-field="quantity"]').forEach(input=>input.onchange=()=>updateOrderField(input.dataset.order,'quantity',input.value));
@@ -1058,6 +1061,67 @@ function handleOrderAction(action,id) {
     }
     refreshOrders();return;
   }
+}
+function errorResolutionKind(order) {
+  const message=String(order?.extensionMessage||'');
+  if(/장바구니 반영 완료 신호|완료 신호를 확인하지 못|담기 확인 실패|반영 확인 실패/i.test(message))return 'cart-confirmation';
+  if(/후보(?:가|\s*)\s*\d+개|후보.*여러|수동 확인 필요|동일 .* 후보 \d+행/i.test(message)||(order?.matchCandidates||[]).length>1)return 'candidates';
+  return 'search';
+}
+function openOrderErrorDialog(id) {
+  const order=state.orders.find(item=>String(item.id)===String(id));if(!order||!order.extensionMessage)return;
+  orderErrorDialogId=String(id);renderOrderErrorDialog();const dialog=$('order-error-dialog');if(dialog&&!dialog.open)dialog.showModal();
+}
+function closeOrderErrorDialog() { const dialog=$('order-error-dialog');if(dialog?.open)dialog.close();orderErrorDialogId=''; }
+function renderOrderErrorDialog() {
+  const order=state.orders.find(item=>String(item.id)===orderErrorDialogId),content=$('order-error-content');if(!order||!content){closeOrderErrorDialog();return;}
+  const supplier=normalizeOrderSupplier(order.supplier),kind=errorResolutionKind(order),candidates=Array.isArray(order.matchCandidates)?order.matchCandidates:[],requestedCode=supplierReviewCode(order.code),safeCandidates=candidates.filter(candidate=>{const code=supplierCandidateCode(candidate);return !requestedCode||!code||code===requestedCode;}),blockedCandidates=candidates.filter(candidate=>requestedCode&&supplierCandidateCode(candidate)&&supplierCandidateCode(candidate)!==requestedCode);
+  const candidateRows=safeCandidates.map(candidate=>{const index=candidates.indexOf(candidate),stock=candidate.stock===null||candidate.stock===undefined?'확인 불가':Number(candidate.stock)>0?Number(candidate.stock).toLocaleString('ko-KR'):'0',rowId=candidate.vendorRowSignature||candidate.vendorCode||'행 ID 미제공';return `<button type="button" class="order-error-candidate" data-error-candidate="${index}"><strong>${escapeHtml(candidate.vendorName||'상품명 미확인')}</strong><span>제약사 ${escapeHtml(candidate.vendorManufacturer||'확인 불가')} · 규격 ${escapeHtml(candidate.vendorPack||'확인 불가')}</span><span>보험코드 ${escapeHtml(supplierCandidateCode(candidate)||'미등록')} · 단가 ${candidate.price===null||candidate.price===undefined?'미확인':`₩${Number(candidate.price).toLocaleString('ko-KR')}`} · 재고 ${escapeHtml(stock)}</span><small title="${escapeHtml(rowId)}">행 ${escapeHtml(String(rowId).slice(0,120))}</small><em>이 후보로 담기</em></button>`;}).join('');
+  const modeContent=kind==='candidates'?`<section class="order-error-section"><h3>일치 후보 선택</h3><p class="small">보험코드가 다른 후보는 제외했습니다. 후보를 선택하면 해당 거래처에서 다시 담기를 시도합니다.</p>${candidateRows||'<p class="small">선택 가능한 일치 후보가 없습니다. 직접 검색어나 약품 설정을 확인하세요.</p>'}${blockedCandidates.length?`<p class="order-error-blocked">보험코드 불일치 후보 ${blockedCandidates.length}개는 선택할 수 없습니다.</p>`:''}</section>`:kind==='cart-confirmation'?`<section class="order-error-section"><p>거래처 장바구니에 실제로 들어갔는지 확인한 뒤 완료 처리하거나 다시 담기를 선택하세요.</p><div class="order-error-actions"><button type="button" class="button primary" data-error-mark-complete>이미 담김 (완료 처리)</button><button type="button" class="button secondary" data-error-retry>다시 담기</button></div></section>`:`<section class="order-error-section"><label class="order-error-search-label">직접 검색어로 재시도<input type="search" id="order-error-search-term" maxlength="100" placeholder="예: 아셀리온" value="${escapeHtml(order.manualSearchTerm||'')}" /></label><button type="button" class="button primary" data-error-search>직접 검색어로 재시도</button><div class="order-error-actions"><button type="button" class="button secondary" data-error-edit>약품 설정 열기</button><button type="button" class="button secondary" data-error-copy>약품명 복사</button></div></section>`;
+  content.innerHTML=`<section class="order-error-summary"><div><strong>${escapeHtml(order.name)}</strong><span>규격 ${escapeHtml(order.pack||'미등록')} · 수량 ${escapeHtml(order.quantity)}개</span></div><dl><dt>보험코드</dt><dd>${escapeHtml(order.code||'미등록')}</dd><dt>현재 거래처</dt><dd>${escapeHtml(supplier||'미지정')}</dd></dl><p>${escapeHtml(order.extensionMessage)}</p></section>${modeContent}<section class="order-error-section order-error-common"><h3>공통 작업</h3><label class="order-error-supplier-label">다른 거래처 선택<select id="order-error-supplier">${ORDER_SUPPLIERS.map(name=>`<option value="${escapeHtml(name)}" ${name===supplier?'selected':''}>${escapeHtml(name)}</option>`).join('')}</select></label><div class="order-error-actions"><button type="button" class="button secondary" data-error-switch-retry>다른 거래처로 변경 후 재시도</button><button type="button" class="button secondary" data-error-out>전체 품절로 이동</button><button type="button" class="button secondary" data-error-clear>오류 문구 지우기</button><button type="button" class="button danger-quiet" data-error-delete>품목 삭제</button></div></section>`;
+  content.querySelectorAll('[data-error-candidate]').forEach(button=>button.onclick=()=>resolveOrderErrorCandidate(order.id,Number(button.dataset.errorCandidate)));
+  content.querySelector('[data-error-search]')?.addEventListener('click',()=>{const term=String($('order-error-search-term')?.value||'').trim();if(!term)return toast('거래처에서 검색할 단어를 입력해주세요.');retryOrderFromError(order.id,{manualSearchTerm:term});});
+  content.querySelector('[data-error-retry]')?.addEventListener('click',()=>retryOrderFromError(order.id));
+  content.querySelector('[data-error-mark-complete]')?.addEventListener('click',()=>markErrorOrderCompleted(order.id));
+  content.querySelector('[data-error-switch-retry]')?.addEventListener('click',()=>retryOrderFromError(order.id,{supplier:$('order-error-supplier')?.value}));
+  content.querySelector('[data-error-out]')?.addEventListener('click',()=>moveErrorOrderToOutOfStock(order.id));
+  content.querySelector('[data-error-clear]')?.addEventListener('click',()=>clearOrderError(order.id));
+  content.querySelector('[data-error-delete]')?.addEventListener('click',()=>{closeOrderErrorDialog();handleOrderAction('delete',order.id);});
+  content.querySelector('[data-error-copy]')?.addEventListener('click',()=>copyOrderName(order.name));
+  content.querySelector('[data-error-edit]')?.addEventListener('click',()=>openOrderProductSettings(order));
+}
+async function copyOrderName(name) {
+  const value=String(name||'');try{await navigator.clipboard.writeText(value);}catch{const input=document.createElement('textarea');input.value=value;input.style.position='fixed';input.style.opacity='0';document.body.append(input);input.select();document.execCommand('copy');input.remove();}toast('약품명을 복사했습니다.');
+}
+async function retryOrderFromError(id,{supplier=null,manualSearchTerm=null,candidate=null}={}) {
+  const order=state.orders.find(item=>String(item.id)===String(id));if(!order)return;
+  if(!await ensureExtensionConnection())return toast('확장프로그램이 연결된 뒤 다시 시도해주세요.');
+  const targetSupplier=normalizeOrderSupplier(supplier||order.supplier);if(!ORDER_SUPPLIERS.includes(targetSupplier)){toast('재시도할 거래처를 선택해주세요.');return;}
+  if(candidate){const expected=supplierReviewCode(order.code),actual=supplierCandidateCode(candidate);if(expected&&actual&&expected!==actual){toast('보험코드가 다른 후보는 선택할 수 없습니다.');return;}const mapping={supplier:targetSupplier,code:order.code||'',pack:order.pack||'',vendorCode:candidate.vendorCode||'',vendorName:candidate.vendorName||'',vendorPack:candidate.vendorPack||'',vendorRowSignature:candidate.vendorRowSignature||''};order.manualMapping=mapping;if(supplierMatchKey(targetSupplier,order.code,order.pack))saveSupplierMatchMapping(mapping);}
+  if(manualSearchTerm!==null)order.manualSearchTerm=String(manualSearchTerm).trim();
+  if(targetSupplier!==normalizeOrderSupplier(order.supplier))order.fixedSupplier=false;
+  order.supplier=targetSupplier;order.supplierManuallySelected=true;order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType='manual';order.status='확정';order.retryExhausted=false;order.extensionMessage='';order.attemptedSuppliers=[];clearCartRequest(order.id);order.updatedAt=new Date().toISOString();
+  saveOrders([order.id]);refreshOrders();closeOrderErrorDialog();sendCartOrders([order],targetSupplier,{preserveStockOffers:true});
+}
+function resolveOrderErrorCandidate(id,index) {
+  const order=state.orders.find(item=>String(item.id)===String(id)),candidate=order?.matchCandidates?.[index];if(!candidate)return toast('선택할 후보를 찾지 못했습니다. 다시 검색해주세요.');retryOrderFromError(id,{candidate});
+}
+function markErrorOrderCompleted(id) {
+  const order=state.orders.find(item=>String(item.id)===String(id));if(!order)return;
+  if(!window.confirm('도매몰 장바구니에서 이 품목이 실제로 담긴 것을 확인했나요? 확인 후에만 완료로 이동합니다.'))return;
+  const supplier=normalizeOrderSupplier(order.supplier);appendCartHistory(order,supplier,'담기 완료','사용자가 실제 거래처 장바구니를 확인 후 완료 처리했습니다.',order.quantity);clearCartRequest(order.id);order.status='장바구니 담기 완료';order.cartedAt=todayLocal();order.cartedSupplier=supplier;order.extensionMessage='';order.pendingDuplicateMerge=false;order.retryExhausted=false;order.updatedAt=new Date().toISOString();saveOrders([order.id]);closeOrderErrorDialog();refreshOrders();toast(`${order.name} · 실제 장바구니 확인 후 완료 처리했습니다.`);
+}
+function moveErrorOrderToOutOfStock(id) {
+  const order=state.orders.find(item=>String(item.id)===String(id));if(!order)return;
+  if(!window.confirm('이 품목을 대기 목록에서 빼고 전체 품절 목록으로 이동할까요?'))return;
+  clearCartRequest(order.id);order.status='전 도매처 품절';order.supplier='';order.retryExhausted=true;order.updatedAt=new Date().toISOString();saveOrders([order.id]);closeOrderErrorDialog();refreshOrders();toast(`${order.name}을 전체 품절 목록으로 이동했습니다.`);
+}
+function clearOrderError(id) {
+  const order=state.orders.find(item=>String(item.id)===String(id));if(!order)return;
+  order.extensionMessage='';order.status=orderCanEnterCart(order)?'확정':'검토 필요';order.retryExhausted=false;order.updatedAt=new Date().toISOString();saveOrders([order.id]);closeOrderErrorDialog();refreshOrders();toast('오류 문구를 지웠습니다.');
+}
+function openOrderProductSettings(order) {
+  closeOrderErrorDialog();const product=state.master.find(item=>item.id===order.productId);openProduct(product?.id||'');if(!product){$('product-name').value=order.name||'';$('product-code').value=order.code||'';$('product-packs').value=order.pack||'';$('product-supplier').value=normalizeOrderSupplier(order.supplier);}
 }
 function deleteOrdersByIds(orders,label,{confirmDeletion=true,refresh=true,notify=true}={}) {
   const ids=[...new Set(orders.map(order=>order.id))];if(!ids.length)return toast('삭제할 주문 항목이 없습니다.');
@@ -1168,7 +1232,7 @@ async function sendCartOrders(orders,supplier='',{preserveStockOffers=false}={})
   if(!ready.length)return toast(supplier?`${supplier}에 담을 주문이 없습니다.`:'장바구니 대기 주문이 없습니다.');
   if(!await ensureExtensionConnection()){console.info('[CloverOrder Extension] ping-timeout',location.hostname);return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');}
   if(!preserveStockOffers){let changed=false;for(const order of ready)if(order.stockOffers){delete order.stockOffers;changed=true;}if(changed)saveOrders(ready.map(order=>order.id));}
-  const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId),code=String(product?.code||order.code||'').trim(),supplier=normalizeOrderSupplier(order.supplier),hasInsuranceCode=/^\d{6,}$/.test(insuranceCodeDigits(code));if(!order.code&&code)order.code=code;if(hasInsuranceCode){order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType=product?.orderType&&product.orderType!=='lowest_price'?product.orderType:'manual';}if(supplier===EXCLUSIVE_SUPPLIER&&order.lowestPriceCompare){order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType='unclassified';}const lowestPriceCompare=orderNeedsLowestPriceCompare({...order,code});if(lowestPriceCompare&&!order.lowestPriceCompare){order.lowestPriceCompare=true;order.orderType='lowest_price';order.updatedAt=new Date().toISOString();}return{id:order.id,productId:order.productId||'',code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,lowestPriceCompare,supplier,fixedSupplier:!!order.fixedSupplier,manualSupplierSelection:!!order.supplierManuallySelected,manualSearchTerm:order.manualSearchTerm||'',attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority(),manualMapping:state.supplierMatchMappings[supplierMatchKey(supplier,code,order.pack)]||null};})};
+  const payload={source:'cloverorder-web',type:'CLOVERORDER_APPROVED_MANUAL_ORDERS',version:1,nonce:state.extensionNonce,orders:ready.map(order=>{const product=state.master.find(item=>item.id===order.productId),code=String(product?.code||order.code||'').trim(),supplier=normalizeOrderSupplier(order.supplier),hasInsuranceCode=/^\d{6,}$/.test(insuranceCodeDigits(code));if(!order.code&&code)order.code=code;if(hasInsuranceCode){order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType=product?.orderType&&product.orderType!=='lowest_price'?product.orderType:'manual';}if(supplier===EXCLUSIVE_SUPPLIER&&order.lowestPriceCompare){order.lowestPriceCompare=false;if(order.orderType==='lowest_price')order.orderType='unclassified';}const lowestPriceCompare=order.supplierManuallySelected?!!order.lowestPriceCompare:orderNeedsLowestPriceCompare({...order,code});if(lowestPriceCompare&&!order.lowestPriceCompare){order.lowestPriceCompare=true;order.orderType='lowest_price';order.updatedAt=new Date().toISOString();}const mapping=state.supplierMatchMappings[supplierMatchKey(supplier,code,order.pack)]||orderManualMapping(order,supplier,code,order.pack);return{id:order.id,productId:order.productId||'',code,name:order.name,aliases:product?.aliases||[],pack:order.pack,packs:product?.packs||[],quantity:Number(order.retryQuantity)||order.quantity,lowestPriceCompare,supplier,fixedSupplier:!!order.fixedSupplier,manualSupplierSelection:!!order.supplierManuallySelected,manualSearchTerm:order.manualSearchTerm||'',attemptedSuppliers:order.attemptedSuppliers||[],supplierPriority:enabledSupplierPriority(),manualMapping:mapping};})};
   saveOrders(ready.map(order=>order.id));
   markCartRequests(ready);
   beginCartProgress(ready);
@@ -1573,6 +1637,7 @@ function extensionMessage(event) {
     const current=normalizeOrderSupplier(data.supplier||request.supplier||order.supplier);
     if(!request.lowestPriceCompare&&request.supplier&&current!==request.supplier)return;
     order.extensionMessage=String(data.message||'');
+    if(Array.isArray(data.candidates))order.matchCandidates=data.candidates;
     order.attemptedSuppliers=normalizeAttemptedSuppliers([...(order.attemptedSuppliers||[]),...(Array.isArray(data.attemptedSuppliers)?data.attemptedSuppliers:[])]);
     renderCartProgress(order,current,order.extensionMessage);
     if(Number.isFinite(data.stockAvailable)&&data.stockAvailable>=0){order.stockOffers={...(order.stockOffers||{}),[current]:Math.floor(data.stockAvailable)};}
@@ -1630,6 +1695,7 @@ function bind() {
   $('today').textContent=displayTodayDate();
   window.addEventListener('message',extensionMessage);updateExtensionVersionStatus();pingExtension();setInterval(()=>{if(state.extensionConnected&&Date.now()-state.extensionLastSeen>25000){state.extensionConnected=false;state.extensionVersion='';updateBottomBar();updateExtensionVersionStatus();}pingExtension();},10000);
   $('supplier-match-close').onclick=()=>$('supplier-match-dialog').close();
+  $('order-error-close').onclick=closeOrderErrorDialog;$('order-error-dialog').addEventListener('close',()=>{orderErrorDialogId='';});
   document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`${b.dataset.view}-view`));if(b.dataset.view==='history')renderCartHistory();if(b.dataset.view==='suppliers'){renderSupplierRules();renderSupplierPriority();}});
   bindCartHistory();
   bindCartOrderSearch();

@@ -138,7 +138,7 @@ async function setMainWorldDialogInterception(tabId,active) {
 }
 async function reportItemToApp(job,order,supplier) {
   if(!job?.sourceTabId)return;
-  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:supplier||order.supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,cartConfirmed:order.cartConfirmed===true,attemptedSuppliers:order.attemptedSuppliers||[],stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null}});}catch{}
+  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:supplier||order.supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,cartConfirmed:order.cartConfirmed===true,attemptedSuppliers:order.attemptedSuppliers||[],stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null,candidates:Array.isArray(order.matchCandidates)?order.matchCandidates:[]}});}catch{}
 }
 async function setGroupLoginRequired(jobId, groupId, message) {
   const state=await readState();const job=state.jobs.find(x=>x.id===jobId);const group=job?.groups.find(x=>x.id===groupId);if(!group)return;
@@ -628,7 +628,7 @@ async function updateItemStatus(message, sender) {
   const item = group.orders.find(x => x.id === message.itemId);
   if (!item || !['searching', 'carted', 'failed', 'login_required', 'manual_review'].includes(message.status)) return;
   const acceptedStatus=message.status==='carted'&&message.cartConfirmed!==true?'manual_review':message.status;
-  item.status = acceptedStatus; item.message = String(acceptedStatus==='manual_review'&&message.status==='carted'?'장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.':message.message || '').slice(0, 240);
+  item.status = acceptedStatus; item.message = String(acceptedStatus==='manual_review'&&message.status==='carted'?'장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.':message.message || '').slice(0, 1200);
   item.retryable = !!message.retryable;
   item.cartConfirmed=acceptedStatus==='carted'&&message.cartConfirmed===true;
   if(Number.isFinite(Number(message.stockAvailable))&&message.stockAvailable!==null)item.stockAvailable=Math.max(0,Number(message.stockAvailable));

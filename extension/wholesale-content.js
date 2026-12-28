@@ -115,7 +115,7 @@
     const code=String(order?.code||'').trim(),expanded=full.flatMap(medicineNameVariants),aliases=drugNameSearchTerms(order);
     // The same staged fallback is shared by all supplier adapters. Keep each stage
     // together so abbreviated variants cannot precede the clean full product name.
-    return [...new Set([...(code?[code]:[]),...full,...base,...core,...prefixes,...(customTerms||[]),order?.manualSearchTerm,...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
+    return [...new Set([...(code?[code]:[]),order?.manualSearchTerm,...full,...base,...core,...prefixes,...(customTerms||[]),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
   }
   async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,exactTerms=false,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
     const terms=[...new Set((exactTerms?(customTerms||[]):orderedSupplierSearchTerms(order,customTerms)).map(sanitizeSupplierSearchTerm).filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))&&valid(term)))];
@@ -164,7 +164,7 @@
   function savedMatchForOrder(items,order,{allowManualPackageOverride=false}={}) {
     const saved=matchSavedVendorProduct(items,order);if(!saved)return null;
     const requestedCode=normalizeInsuranceCode(order?.code),savedCode=normalizeInsuranceCode(saved.code);
-    if(requestedCode&&savedCode!==requestedCode&&!allowManualPackageOverride)return null;
+    if(requestedCode&&savedCode&&savedCode!==requestedCode&&!allowManualPackageOverride)return null;
     if(!allowManualPackageOverride&&!orderPackMatches(saved.pack||saved.name,order,saved.code))return null;
     return saved;
   }
