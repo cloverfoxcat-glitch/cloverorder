@@ -78,6 +78,34 @@ async function setGroupFailure(jobId, groupId, error) {
   await writeState(state);
   if(!group.quoteOnly&&!group.comparisonAttempt)for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
 }
+async function reconcileInterruptedGroup(jobId,groupId,detail) {
+  const state=await readState(),job=state.jobs.find(item=>item.id===jobId),group=job?.groups.find(item=>item.id===groupId);if(!group)return;
+  const uncertain=[];
+  for(const order of group.orders){
+    if(['waiting','searching'].includes(order.status)){order.status='manual_review';order.retryable=false;order.message=`거래처 탭 응답이 끊겼습니다. 장바구니 상태를 확인한 뒤 다시 시도하세요. (${String(detail||'탭 재로드').slice(0,100)})`;uncertain.push(order);}
+  }
+  group.status=group.orders.some(order=>order.status==='manual_review')?'manual_review':group.orders.some(order=>order.status==='failed')?'failed':group.orders.every(order=>order.status==='carted')?'carted':'searching';
+  group.message=uncertain[0]?.message||group.message;await writeState(state);
+  if(!group.quoteOnly&&!group.comparisonAttempt)for(const order of uncertain)await reportItemToApp(job,order,group.supplier);
+}
+async function waitForUpharmGroup(jobId,groupId,tabId,timeoutMs=180000) {
+  const deadline=Date.now()+timeoutMs;let sawLoading=false,reloaded=false;
+  const onUpdated=(updatedId,changeInfo)=>{if(updatedId!==tabId)return;if(changeInfo.status==='loading')sawLoading=true;else if(sawLoading&&changeInfo.status==='complete')reloaded=true;};
+  chrome.tabs.onUpdated.addListener(onUpdated);
+  try{
+    while(Date.now()<deadline){
+      const state=await readState(),job=state.jobs.find(item=>item.id===jobId),group=job?.groups.find(item=>item.id===groupId);
+      if(!group)return {done:true};
+      if(group.orders.length&&group.orders.every(order=>['carted','failed','login_required','manual_review'].includes(order.status)))return {done:true};
+      if(reloaded)return {done:false,reloaded:true};
+      try{const tab=await chrome.tabs.get(tabId);if(tab.status==='loading')sawLoading=true;}
+      catch{return {done:false,reloaded:true};}
+      await new Promise(resolve=>setTimeout(resolve,350));
+    }
+    return {done:false,timeout:true};
+  }finally{chrome.tabs.onUpdated.removeListener(onUpdated);}
+}
+function isClosedTabMessageChannel(error) { return /message channel closed|asynchronous response by returning true|receiving end does not exist|frame with id .* removed|tab.*closed/i.test(String(error?.message||error||'')); }
 function supplierFallbackReason(detail) {
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
     || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(String(detail||''))
@@ -454,6 +482,11 @@ async function processGroup(jobId, groupId) {
       finally{await setMainWorldDialogInterception(tab.id,false).catch(()=>{});}
     };
     let result=await sendVendorQueue(group.orders);
+    if(vendor.adapter==='upharm-wos'&&!group.quoteOnly&&result?.accepted){
+      const progress=await waitForUpharmGroup(jobId,groupId,tab.id);
+      if(!progress.done){await reconcileInterruptedGroup(jobId,groupId,progress.reloaded?'신덕 탭이 재로드되었습니다.':'신덕 처리 시간이 초과되었습니다.');return;}
+      return;
+    }
     if(vendor.adapter==='tjp-darami'&&Number.isInteger(result?.tjpOverlayRecoveryFrom)){
       const retryFrom=Math.max(0,Math.min(group.orders.length,result.tjpOverlayRecoveryFrom));
       await mutateGroup(jobId,groupId,g=>{g.message='티제이팜 검색 오버레이 복구 중 · 새로고침 후 1회 재시도';});
@@ -465,7 +498,8 @@ async function processGroup(jobId, groupId) {
     if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[]};
   } catch (error) {
     const message = error.message || '도매몰 탭 처리 실패';
-    if (/유팜몰 로그인 필요|\[[^\]]+\] 로그인이 필요합니다\.|(?:백제약품|청원양행|지오팜|티제이팜) 로그인 필요/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
+    if(isClosedTabMessageChannel(error))await reconcileInterruptedGroup(jobId,groupId,message);
+    else if (/유팜몰 로그인 필요|\[[^\]]+\] 로그인이 필요합니다\.|(?:백제약품|청원양행|지오팜|티제이팜) 로그인 필요/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
     else await setGroupFailure(jobId, groupId, message);
     if(group.quoteOnly)return {quotes:[],diagnostics:[{supplier:group.supplier,status:/로그인/.test(message)?'login_required':'failed',message}]};
   }
@@ -597,7 +631,7 @@ async function updateItemStatus(message, sender) {
   item.retryable = !!message.retryable;
   item.cartConfirmed=acceptedStatus==='carted'&&message.cartConfirmed===true;
   if(Number.isFinite(Number(message.stockAvailable))&&message.stockAvailable!==null)item.stockAvailable=Math.max(0,Number(message.stockAvailable));
-  item.matchCandidates=Array.isArray(message.candidates)?message.candidates.slice(0,12).map(candidate=>({vendorCode:String(candidate.vendorCode||''),vendorName:String(candidate.vendorName||'').slice(0,160),vendorPack:String(candidate.vendorPack||'').slice(0,80),insuranceCode:String(candidate.insuranceCode||''),stock:candidate.stock===null?null:Number(candidate.stock),price:candidate.price===null?null:Number(candidate.price)})).filter(candidate=>candidate.vendorName):[];
+  item.matchCandidates=Array.isArray(message.candidates)?message.candidates.slice(0,12).map(candidate=>({vendorCode:String(candidate.vendorCode||''),vendorName:String(candidate.vendorName||'').slice(0,160),vendorPack:String(candidate.vendorPack||'').slice(0,80),vendorManufacturer:String(candidate.vendorManufacturer||'').slice(0,120),insuranceCode:String(candidate.insuranceCode||''),stock:candidate.stock===null?null:Number(candidate.stock),price:candidate.price===null?null:Number(candidate.price)})).filter(candidate=>candidate.vendorName):[];
   group.status = group.orders.some(x => x.status === 'login_required') ? 'login_required'
     : group.orders.some(x => x.status === 'manual_review') ? 'manual_review'
       : group.orders.some(x => x.status === 'failed') ? 'failed'
@@ -608,23 +642,25 @@ async function updateItemStatus(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  let responded=false;
+  const reply=value=>{if(responded)return;responded=true;try{sendResponse(value);}catch{}};
   if(message?.type==='VENDOR_LOGIN_ASSIST_REQUIRED'){
     const tabId=sender.tab?.id,vendor=loginAssistVendorName(sender.tab?.url);
-    if(tabId&&vendor)focusLoginNotice(tabId,vendor);
-    sendResponse({ok:!!(tabId&&vendor)});return;
+    if(tabId&&vendor)void focusLoginNotice(tabId,vendor);
+    reply({ok:!!(tabId&&vendor)});return;
   }
-  if (message?.type === 'PING') { sendResponse({ ok: true, version: chrome.runtime.getManifest().version }); return; }
-  if (message?.type === 'QUEUE_APPROVED_ORDERS') {
-    if (!trustedAppSender(sender)) { sendResponse({ ok: false, error: '허용된 약국 주문작업대 페이지에서만 주문을 받을 수 있습니다.' }); return; }
-    queueOrders(Array.isArray(message.orders) ? message.orders.slice(0, 250) : [],sender.tab.id).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
+  if(message?.type==='PING'){reply({ok:true,version:chrome.runtime.getManifest().version});return;}
+  if(message?.type==='QUEUE_APPROVED_ORDERS'){
+    if(!trustedAppSender(sender)){reply({ok:false,error:'허용된 약국 주문작업대 페이지에서만 주문을 받을 수 있습니다.'});return;}
+    void queueOrders(Array.isArray(message.orders)?message.orders.slice(0,250):[],sender.tab.id).then(reply,error=>reply({ok:false,error:error?.message||'주문 대기열을 저장하지 못했습니다.'}));
     return true;
   }
-  if (message?.type === 'ITEM_STATUS') {
-    updateItemStatus(message, sender).then(() => sendResponse({ ok: true })).catch(error => sendResponse({ ok: false, error: error.message }));
+  if(message?.type==='ITEM_STATUS'){
+    void updateItemStatus(message,sender).then(()=>reply({ok:true}),error=>reply({ok:false,error:error?.message||'품목 상태를 저장하지 못했습니다.'}));
     return true;
   }
-  if (message?.type === 'GET_STATE') {
-    readState().then(sendResponse).catch(() => sendResponse({ vendors: [], jobs: [] }));
+  if(message?.type==='GET_STATE'){
+    void readState().then(reply,()=>reply({vendors:[],jobs:[]}));
     return true;
   }
 });
