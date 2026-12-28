@@ -122,6 +122,7 @@ async function waitForUpharmGroup(jobId,groupId,tabId,timeoutMs=180000) {
 function isClosedTabMessageChannel(error) { return /message channel closed|asynchronous response by returning true|receiving end does not exist|could not establish connection|거래처 탭 F5 새로고침 필요|frame with id .* removed|tab.*closed/i.test(String(error?.message||error||'')); }
 function supplierFallbackReason(detail) {
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
+    || /티제이팜\s*#overlay_1.*(?:타임아웃|재시도\s*실패)/i.test(String(detail||''))
     || /실패사유\s*:\s*(?:검색0건|보험코드불일치|규격불일치|재고0품절)/i.test(String(detail||''))
     || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(String(detail||''))
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''))
@@ -591,6 +592,9 @@ async function processGroup(jobId, groupId) {
       await chrome.tabs.reload(tab.id);await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
       await injectWholesaleScripts(tab.id);
       result=await sendVendorQueue(group.orders.slice(retryFrom),true);
+    }
+    if(vendor.adapter==='tjp-darami'&&Number.isInteger(result?.tjpOverlayFailedFrom)){
+      await mutateGroup(jobId,groupId,g=>{g.status='failed';g.message='티제이팜 #overlay_1 타임아웃 재시도 실패 · 미처리 품목을 다음 거래처로 넘깁니다.';});
     }
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
     if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[]};
