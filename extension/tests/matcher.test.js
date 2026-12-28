@@ -79,6 +79,21 @@ test('유팜몰 탭은 SimpleOrder/상품검색 화면에서 메뉴 클릭을 �
   assert.match(wholesale, /if \(simpleOrderPage\|\|query\('#list1 tbody'\)\|\|hasUpharmProductSearch\(\)\) return/);
 });
 
+test('매칭 팝업은 카드 클릭으로만 열고 탭 연결 복구 실패는 묶음 안내로 전달', () => {
+  const root = path.join(__dirname, '..');
+  const background = fs.readFileSync(path.join(root, 'background.js'), 'utf8');
+  const bridge = fs.readFileSync(path.join(root, 'app-bridge.js'), 'utf8');
+  const web = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+  const disconnected = background.match(/async function notifyVendorTabDisconnected\([\s\S]*?\n\}/)?.[0] || '';
+  assert.match(background, /재주입 후에도 수신기가 없습니다/);
+  assert.match(disconnected, /APP_VENDOR_TAB_DISCONNECTED/);
+  assert.doesNotMatch(disconnected, /reportItemToApp/);
+  assert.match(bridge, /CLOVERORDER_VENDOR_TAB_DISCONNECTED/);
+  assert.match(web, /if\(openOrderId&&visibleReviews\.length&&!dialog\.open\)dialog\.showModal\(\)/);
+  assert.match(web, /renderSupplierMatchReviews\(String\(id\)\);return;/);
+  assert.doesNotMatch(web, /if\(pendingSupplierMatchReviews\.length&&!dialog\.open\)dialog\.showModal\(\)/);
+});
+
 let failed = 0;
 for (const { name, run } of tests) {
   try { run(); process.stdout.write(`✓ ${name}\n`); }

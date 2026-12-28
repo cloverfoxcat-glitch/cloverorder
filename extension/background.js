@@ -88,6 +88,19 @@ async function reconcileInterruptedGroup(jobId,groupId,detail) {
   group.message=uncertain[0]?.message||group.message;await writeState(state);
   if(!group.quoteOnly&&!group.comparisonAttempt)for(const order of uncertain)await reportItemToApp(job,order,group.supplier);
 }
+async function notifyVendorTabDisconnected(jobId,groupId,detail) {
+  const state=await readState(),job=state.jobs.find(item=>item.id===jobId),group=job?.groups.find(item=>item.id===groupId);if(!group)return;
+  const orderIds=[];
+  for(const order of group.orders){
+    if(!['waiting','searching'].includes(order.status))continue;
+    order.status='manual_review';order.retryable=false;order.message=`거래처 탭 F5 새로고침 필요: ${String(detail||'재주입 후에도 연결되지 않음').slice(0,240)}`;orderIds.push(String(order.id));
+  }
+  group.status=orderIds.length?'manual_review':group.status;group.message=orderIds.length?'거래처 탭 응답이 끊겼습니다. F5 새로고침이 필요합니다.':group.message;
+  await writeState(state);
+  if(orderIds.length&&!group.quoteOnly&&!group.comparisonAttempt&&job.sourceTabId){
+    try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_VENDOR_TAB_DISCONNECTED',payload:{jobId,groupId,supplier:group.supplier,orderIds,message:'확장 업데이트 후 거래처 탭을 F5로 새로고침해 주세요.'}});}catch{}
+  }
+}
 async function waitForUpharmGroup(jobId,groupId,tabId,timeoutMs=180000) {
   const deadline=Date.now()+timeoutMs;let sawLoading=false,reloaded=false;
   const onUpdated=(updatedId,changeInfo)=>{if(updatedId!==tabId)return;if(changeInfo.status==='loading')sawLoading=true;else if(sawLoading&&changeInfo.status==='complete')reloaded=true;};
@@ -105,7 +118,7 @@ async function waitForUpharmGroup(jobId,groupId,tabId,timeoutMs=180000) {
     return {done:false,timeout:true};
   }finally{chrome.tabs.onUpdated.removeListener(onUpdated);}
 }
-function isClosedTabMessageChannel(error) { return /message channel closed|asynchronous response by returning true|receiving end does not exist|frame with id .* removed|tab.*closed/i.test(String(error?.message||error||'')); }
+function isClosedTabMessageChannel(error) { return /message channel closed|asynchronous response by returning true|receiving end does not exist|could not establish connection|거래처 탭 F5 새로고침 필요|frame with id .* removed|tab.*closed/i.test(String(error?.message||error||'')); }
 function supplierFallbackReason(detail) {
   return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
     || /실패사유\s*:\s*(?:검색0건|보험코드불일치|규격불일치|재고0품절)/i.test(String(detail||''))
@@ -165,9 +178,14 @@ async function sendWholesaleMessage(tabId,message) {
   try { return await chrome.tabs.sendMessage(tabId,message); }
   catch (error) {
     if(!isUnavailableWholesaleReceiver(error))throw error;
-    await injectWholesaleScripts(tabId);
+    try { await injectWholesaleScripts(tabId); }
+    catch (recoveryError) { throw new Error(`거래처 탭 F5 새로고침 필요: content script 재주입 실패 (${recoveryError?.message||'알 수 없는 오류'})`); }
     await new Promise(resolve=>setTimeout(resolve,120));
-    return chrome.tabs.sendMessage(tabId,message);
+    try { return await chrome.tabs.sendMessage(tabId,message); }
+    catch (retryError) {
+      if(isUnavailableWholesaleReceiver(retryError))throw new Error(`거래처 탭 F5 새로고침 필요: 재주입 후에도 수신기가 없습니다 (${retryError?.message||'Receiving end does not exist'})`);
+      throw retryError;
+    }
   }
 }
 async function isUpharmSimpleOrderSurface(tab) {
@@ -526,7 +544,7 @@ async function processGroup(jobId, groupId) {
     if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[]};
   } catch (error) {
     const message = error.message || '도매몰 탭 처리 실패';
-    if(isClosedTabMessageChannel(error))await reconcileInterruptedGroup(jobId,groupId,message);
+    if(isClosedTabMessageChannel(error))await notifyVendorTabDisconnected(jobId,groupId,message);
     else if (/유팜몰 로그인 필요|\[[^\]]+\] 로그인이 필요합니다\.|(?:백제약품|청원양행|지오팜|티제이팜) 로그인 필요/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
     else await setGroupFailure(jobId, groupId, message);
     if(group.quoteOnly)return {quotes:[],diagnostics:[{supplier:group.supplier,status:/로그인/.test(message)?'login_required':'failed',message}]};
@@ -619,9 +637,6 @@ async function processJob(jobId) {
     if(!carted){const attemptedCandidates=new Set(addCandidates.map(quote=>quote.supplier));for(const supplier of priority){if(attemptedCandidates.has(supplier))continue;order.attemptedSuppliers=[...new Set([...(order.attemptedSuppliers||[]),supplier])];const result=await attemptDirectSupplier(jobId,order,supplier,attemptDetails.length+1);if(result?.result?.status==='carted'){order.cartConfirmed=true;order.status='carted';order.supplier=supplier;order.message=`${supplier} 자동 대체 도매처에서 담기 완료. ${result.result.message||''}`.trim();const saved=await persistCompareOrder(order);await reportItemToApp(saved.job,saved.order,supplier);carted=true;break;}attemptDetails.push(`${supplier}: ${result?.result?.message||quoteFailures.get(supplier)||'안전 매칭/담기 실패'}`);if(result?.result?.status!=='login_required'&&!supplierFallbackReason(result?.result?.message||''))break;}}
     if(!carted){order.retryable=allSuppliersFailed();order.status=order.retryable?'failed':'manual_review';order.message=`최저가 후보 거래처에 순서대로 담기를 시도했지만 완료를 확인하지 못했습니다. ${attemptDetails.join(' · ')}`;const saved=await persistCompareOrder(order);await reportItemToApp(saved.job,saved.order,order.supplier);}
   }
-  const latest=await readState(),finished=latest.jobs.find(item=>item.id===jobId);
-  const reviews=(finished?.groups||[]).flatMap(group=>(group.orders||[]).filter(order=>order.status==='manual_review').map(order=>({jobId,groupId:group.id,supplier:group.supplier,order:{id:order.id,name:order.name,code:order.code,pack:order.pack,quantity:order.quantity,productId:order.productId||''},reason:order.message,candidates:order.matchCandidates||[]})));
-  if(reviews.length&&finished?.sourceTabId)try{await chrome.tabs.sendMessage(finished.sourceTabId,{type:'APP_MATCH_REVIEW_READY',payload:{jobId,items:reviews}});}catch{}
 }
 
 async function queueOrders(orders, sourceTabId) {

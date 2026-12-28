@@ -17,6 +17,9 @@
     if (message?.type === 'APP_MATCH_REVIEW_READY') {
       sendPageMessage({ type: 'CLOVERORDER_MATCH_REVIEW_READY', ...message.payload }, location.origin);
     }
+    if (message?.type === 'APP_VENDOR_TAB_DISCONNECTED') {
+      sendPageMessage({ type: 'CLOVERORDER_VENDOR_TAB_DISCONNECTED', ...message.payload }, location.origin);
+    }
   });
 
   window.addEventListener('message', async event => {
