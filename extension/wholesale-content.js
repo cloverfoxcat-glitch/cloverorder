@@ -385,19 +385,24 @@
     while(Date.now()<deadline){const modal=query('.modal-cart');if(visible(modal))return modal;await sleep(100);}
     return null;
   }
-  async function waitForTjpCartOverlays(timeoutMs=12000) {
-    const started=Date.now(),deadline=started+timeoutMs;let sawOverlay=false,hiddenPasses=0;
+  async function waitForTjpCartOverlays(successBefore='',timeoutMs=12000) {
+    const deadline=Date.now()+timeoutMs;let sawOverlay=false,hiddenPasses=0;
     while(Date.now()<deadline){
+      const successNow=visibleCartSuccessSignature();if(successNow&&successNow!==successBefore)return true;
       const visibleOverlay=['#overlay_2','#overlay_3'].some(selector=>visible(query(selector)));
       if(visibleOverlay){sawOverlay=true;hiddenPasses=0;}
       else if(sawOverlay){hiddenPasses++;if(hiddenPasses>=2)return true;}
-      else if(Date.now()-started>=900)return false;
       await sleep(150);
     }
-    throw new Error('#overlay_2 / #overlay_3 또는 장바구니 완료 안내를 확인하지 못했습니다. 품목은 대기 상태로 유지됩니다.');
+    return false;
   }
   function visibleCartSuccessSignal(root=document) {
     return [...root.querySelectorAll('[role="alert"],[role="status"],[class*="toast" i],[class*="alert-success" i],[class*="notification" i]')].some(el=>visible(el)&&/(?:장바구니|basket|cart).*(?:추가|담기|완료|반영)|(?:추가|담기|반영).*(?:완료|되었습니다|됐습니다)/i.test(textOf(el)));
+  }
+  function visibleCartSuccessSignature(root=document) {
+    return [...root.querySelectorAll('[role="alert"],[role="status"],[class*="toast" i],[class*="alert-success" i],[class*="notification" i]')]
+      .filter(el=>visible(el)&&/(?:장바구니|basket|cart).*(?:추가|담기|완료|반영)|(?:추가|담기|반영).*(?:완료|되었습니다|됐습니다)/i.test(textOf(el)))
+      .map(textOf).join('|');
   }
   async function runTjpQueue(message) {
     const orders=message.orders||[];
@@ -423,14 +428,14 @@
         const save=query('#btnBasketSave');
         if(!save){await report(message,order,'manual_review','#btnBasketSave 장바구니 버튼을 확인하지 못했습니다. 수동 확인 필요');continue;}
         if(save.disabled){await report(message,order,'manual_review','티제이팜 장바구니 버튼을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
-        setField(fields.quantity,order.quantity);assertBasketOnlyControl(save);save.click();
+        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature();assertBasketOnlyControl(save);save.click();
         const duplicate=await waitForTjpDuplicateModal();
         if(duplicate){
           const confirm=query('#ModalCartAdd_Btn',duplicate)||query('#ModalCartAdd_Btn');
           if(!confirm||confirm.disabled)throw new Error('중복 상품 수량 합산 버튼 #ModalCartAdd_Btn을 사용할 수 없습니다.');
           assertBasketOnlyControl(confirm);confirm.click();
         }
-        if(!await waitForTjpCartOverlays())throw new Error('티제이팜 장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.');
+        if(!await waitForTjpCartOverlays(successBefore))throw new Error('티제이팜 장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.');
         await report(message,order,'carted',`티제이팜 장바구니 추가 완료 (${matched.method}). 주문 확정은 하지 않았습니다.`);
       }catch(error){
         if(!message.tjpOverlayRecoveryAttempt&&/#overlay_1/.test(String(error?.message||'')))return {tjpOverlayRecoveryFrom:orderIndex};
@@ -892,16 +897,17 @@
     }
     throw new Error('지오팜 상품 상세 iframe 또는 수량/주문담기 컨트롤을 불러오지 못했습니다.');
   }
-  async function waitForGeoCartCompletion(timeoutMs=12000) {
+  async function waitForGeoCartCompletion(successBefore='',timeoutMs=12000) {
     const deadline=Date.now()+timeoutMs;let sawLoading=false,hiddenPasses=0;
     while(Date.now()<deadline){
-      const detail=geoFrameDocument(query('#order_item_view_iframe'));
+      const detail=geoFrameDocument(query('#order_item_view_iframe')),successNow=`${visibleCartSuccessSignature()}|${visibleCartSuccessSignature(detail||document)}`;
+      if(successNow!==successBefore&&successNow.replaceAll('|',''))return true;
       const hidden=geoLoadingHidden(document)&&geoLoadingHidden(detail);
       if(!hidden){sawLoading=true;hiddenPasses=0;}
       else if(sawLoading){hiddenPasses++;if(hiddenPasses>=2)return true;}
       await sleep(150);
     }
-    throw new Error('지오팜 장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지됩니다.');
+    return false;
   }
   function matchGeopharmRows(rows,order) {
     const allItems=rows.map(row=>{const cells=[...row.querySelectorAll('td')];const link=cells[2]?.querySelector('a');const stockText=textOf(cells[5]).replace(/,/g,'');const stockMatch=stockText.match(/-?\d+(?:\.\d+)?/);const name=String(link?.getAttribute('title')||textOf(link)||textOf(cells[2])).trim(),pack=preferredPackSpecification(textOf(cells[3]),name);return {row,company:textOf(cells[1]),name,pack,code:normalizeInsuranceCode(textOf(cells[4])),stock:stockMatch?Number(stockMatch[0]):null};})
@@ -951,8 +957,8 @@
         const detail=await waitForGeoDetail(detailFrame,beforeDetail,beforeDetailSignature);
         if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(detail.form);quotes.push({supplier:'지오팜',price:Number(price)>0?Number(price):null});}continue;}
         if(detail.add.disabled)throw new Error('#btn_add_cart가 비활성화되어 있어 주문담기를 진행할 수 없습니다.');
-        setField(detail.quantity,order.quantity);assertBasketOnlyControl(detail.add);detail.add.click();
-        await waitForGeoCartCompletion();
+        setField(detail.quantity,order.quantity);const successBefore=`${visibleCartSuccessSignature()}|${visibleCartSuccessSignature(detail.doc||document)}`;assertBasketOnlyControl(detail.add);detail.add.click();
+        if(!await waitForGeoCartCompletion(successBefore))throw new Error('지오팜 장바구니 반영 확인 실패: 완료 토스트나 담기 로딩 종료 신호가 없습니다. 중복 방지를 위해 대기 상태를 유지합니다.');
         await report(message,order,'carted',`지오팜 장바구니 담기 완료 (${matched.method}). 최종 주문하기는 누르지 않았습니다.`);
       }catch(error){await report(message,order,'failed',error.message||'지오팜 처리 실패');}
     }
