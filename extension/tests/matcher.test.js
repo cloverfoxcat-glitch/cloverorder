@@ -61,6 +61,12 @@ test('포장 문자열: 30C가 300C의 일부로 오인되지 않음', () => {
   assert.match(wholesale, /productPacks\.some\(productPack=>packEquivalent\(productPack,pack\)\)/);
 });
 
+test('아셀리온 주문 전송은 300C 규격으로 고정', () => {
+  const web = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+  assert.match(web, /ASELION_ORDER_PACK='300C'/);
+  assert.match(web, /pack=aselion\?ASELION_ORDER_PACK:order\.pack/);
+});
+
 test('보험코드 검색이 거래처 공통 검색어의 첫 단계이고 이름 폴백이 유지됨', () => {
   const wholesale = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
   assert.match(wholesale, /\[\.\.\.\(codeTerm\?\[codeTerm\]:\[\]\),\.\.\.basic,\.\.\.withoutDose,\.\.\.core/);
