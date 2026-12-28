@@ -9,15 +9,34 @@ const matcher = require('../matcher-core.js');
 const tests = [];
 function test(name, run) { tests.push({ name, run }); }
 
-function wholesaleMatcher() {
+function wholesaleMatcher(overrides={}) {
+  const windowHandlers={},messages=[];
   const context = vm.createContext({
     CloverOrderMatcher: matcher, console,
-    document: {}, window: { addEventListener() {} },
-    chrome: { runtime: { onMessage: { addListener() {} } } },
+    document: {}, window: { addEventListener(type,handler) {windowHandlers[type]=handler;} },
+    location:{origin:'https://test.invalid',pathname:'/Order/',search:'',href:'https://test.invalid/Order/'},
+    setTimeout,clearTimeout,
+    chrome: { runtime: { onMessage: { addListener() {} },sendMessage:async message=>messages.push(message) } },
+    ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches};})();'), context);
-  return context.testMatcher;
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,getCapture:()=>activeDialogCapture};})();'), context);
+  return {...context.testMatcher,context,windowHandlers,messages,evaluate:code=>vm.runInContext(code,context)};
+}
+
+function fastClock() {
+  let now=1000,sequence=0;const cancelled=new Set();
+  return {Date:class extends Date {static now(){return now;}},setTimeout(callback,ms){const id=++sequence;queueMicrotask(()=>{if(!cancelled.has(id)){now+=ms;callback();}});return id;},clearTimeout:id=>cancelled.add(id)};
+}
+
+function backgroundMatcher(){
+  let saved={vendors:[],jobs:[{id:'job',sourceTabId:1,groups:[{id:'group',supplier:'티제이팜',tabId:7,orders:[{id:'item',status:'searching'}]}]}]};
+  const messages=[],context=vm.createContext({
+    CloverOrderMatcher:matcher,importScripts(){},console,URL,setTimeout,clearTimeout,crypto:require('node:crypto'),
+    chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={updateItemStatus,sendWholesaleMessage};',context);
+  return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
 function upharmRow(pack, stock = 5, code = '693902650') {
@@ -138,9 +157,11 @@ test('공통 보험코드 선택: 단독 재고도 요청 규격 검사를 통�
 });
 
 test('보험코드 검색이 거래처 공통 검색어의 첫 단계이고 이름 폴백이 유지됨', () => {
-  const wholesale = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  assert.match(wholesale, /\[\.\.\.\(codeTerm\?\[codeTerm\]:\[\]\),\.\.\.basic,\.\.\.withoutDose,\.\.\.core/);
-  assert.match(wholesale, /\[\.\.\.\(codeTerm\?\[codeTerm\]:\[\]\),\.\.\.compact,\.\.\.staged\]/);
+  const api=wholesaleMatcher(),terms=api.upharmSearchTerms({name:'삼아리도멕스로션60g',code:'０６４５７００５５２',pack:'60g'});
+  assert.equal(terms[0],'645700552');
+  assert.ok(terms.includes('삼아리도멕스로션'));
+  assert.ok(terms.includes('리도멕스'));
+  assert.ok(terms.indexOf('삼아리도멕스로션')<terms.indexOf('삼아리도멕스로션60g'));
 });
 
 test('전체 품절은 네 거래처 순환 폴백 완료 후에만 확정', () => {
@@ -148,9 +169,92 @@ test('전체 품절은 네 거래처 순환 폴백 완료 후에만 확정', () 
   const background = fs.readFileSync(path.join(root, 'background.js'), 'utf8');
   const web = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
   assert.match(background, /allFallbackSuppliersAttempted=eligibleComplete&&normalizedPriority\.every/);
-  assert.match(background, /finalOrder\.retryable=allFallbackSuppliersAttempted/);
+  assert.match(background, /finalOrder\.retryable=allFallbackSuppliersAttempted&&allStockConfirmed/);
   assert.match(web, /fallbackSequence=currentIndex>=0\?\[\.\.\.priority\.slice\(currentIndex\+1\),\.\.\.priority\.slice\(0,currentIndex\)\]/);
   assert.match(web, /order\.status='전 도매처 품절'/);
+  assert.match(web, /canAutoFallback&&allSuppliersStockConfirmed\(order,priority\)/);
+});
+
+test('60g 규격은 허용하고 60ml·다른 g 수량·다른 보험코드 행은 거부',()=>{
+  const api=wholesaleMatcher(),order={code:'645700552',name:'삼아리도멕스로션60g',pack:'60g'};
+  assert.equal(api.orderPackMatches('60g',order,order.code),true);
+  assert.equal(api.orderPackMatches('60ml',order,order.code),false);
+  assert.equal(api.orderPackMatches('30g',order,order.code),false);
+  assert.equal(api.orderPackMatches('0.1g',{...order,pack:'1g'},order.code),false);
+  assert.equal(api.matchingUpharmRows({rows:[upharmRow('60g',10,order.code)]},order).selected!==null,true);
+  assert.equal(api.matchingUpharmRows({rows:[upharmRow('60g',10,'111111111')]},order).selected,null);
+  assert.equal(api.matchingUpharmRows({rows:[upharmRow('60g',10,'')]},order).selected,null);
+});
+
+test('재고 N/A·확인불가·조회 오류를 0으로 간주하지 않음',()=>{
+  const api=wholesaleMatcher();
+  for(const value of ['N/A','N','확인불가','주문 불가능','조회 실패 500','조회중'])assert.equal(api.parseSupplierStock(value),null);
+  assert.equal(api.parseSupplierStock('0'),0);assert.equal(api.parseSupplierStock('품절'),0);assert.equal(api.parseSupplierStock('재고 12'),12);
+});
+
+test('검색0건·토큰·로딩·타임아웃 분류는 품절과 분리',()=>{
+  for(const [text,kind] of [
+    ['검색0건','search_empty'],['도매상 알림: 로그인 토큰이 만료되었습니다','token_error'],
+    ['검색건수: 0 / iframe 로딩 시간이 초과되었습니다','timeout'],['조회중입니다.','loading_error'],
+    ['실패사유: 보험코드불일치','code_mismatch'],['실패사유: 규격불일치','pack_mismatch'],
+    ['실패사유: 재고0품절 · 보험코드·규격 일치 행의 재고가 0','out_of_stock'],
+  ])assert.equal(matcher.failureKind(text),kind);
+  for(const text of ['로그인 토큰 만료','iframe 로딩 시간 초과','조회중입니다.'])assert.equal(matcher.canTryNextSupplier(text),false);
+});
+
+test('검색의 일시 오류는 동일 검색어로 딱 1회 재시도하고 주문 객체를 전달',async()=>{
+  const api=wholesaleMatcher(fastClock()),order={id:'retry',name:'리도멕스로션',code:'645700552',pack:'60g'};
+  let attempts=0;
+  const result=await api.searchOrderRows(order,async(term,received)=>{assert.equal(term,order.code);assert.equal(received,order);if(++attempts===1)throw Error('로그인 토큰이 만료되었습니다');return{rows:[{code:order.code,pack:order.pack}]};},rows=>({item:rows[0]}));
+  assert.equal(attempts,2);assert.equal(result.matched.item.pack,'60g');
+  attempts=0;
+  await assert.rejects(api.searchOrderRows(order,async()=>{attempts++;throw Error('iframe 로딩 시간 초과');},()=>null),/초과/);
+  assert.equal(attempts,2);
+});
+
+test('숨은 DOM 알림과 이전 시점 alert는 무시하고 새 활성 알림만 사용',()=>{
+  const api=wholesaleMatcher(fastClock()),style={display:'block',visibility:'visible',opacity:'1'};
+  const alert=hidden=>({nodeType:1,innerText:'로그인 토큰이 만료되었습니다',closest:()=>hidden?{}:null,getClientRects:()=>[{}],ownerDocument:{defaultView:{getComputedStyle:()=>style}}});
+  assert.equal(api.visibleVendorAlertText({querySelectorAll:()=>[alert(true)]}),'');
+  assert.match(api.visibleVendorAlertText({querySelectorAll:()=>[alert(false)]}),/토큰/);
+  api.rearmDialogCapture({id:'alert'});
+  const event={source:api.context.window,origin:'https://test.invalid',data:{source:'cloverorder-dialog-bridge',type:'dialog',at:999,message:'이전 alert'}};
+  api.windowHandlers.message(event);assert.equal(api.getCapture().messages.length,0);
+  api.windowHandlers.message({...event,data:{...event.data,at:1001,message:'새 alert'}});assert.equal(api.getCapture().messages[0],'새 alert');
+});
+
+test('같은 내용으로 재생성된 지오팜 iframe도 새 문서로 인식',async()=>{
+  const row={innerText:'리도멕스로션 60g 645700552'},makeDoc=()=>({readyState:'complete',documentElement:{},body:{innerText:'리도멕스로션'},querySelector:()=>null,querySelectorAll:()=>[row]});
+  const oldDoc=makeDoc(),newDoc=makeDoc(),frame={id:'item_list_iframe',contentDocument:newDoc},doc={querySelector:selector=>selector==='#item_list_iframe'?frame:null};
+  const api=wholesaleMatcher({...fastClock(),document:doc});
+  const result=await api.waitForGeoList(frame,oldDoc,`${row.innerText}|`,()=>false,3000);
+  assert.equal(result.doc,newDoc);assert.equal(result.rows[0],row);
+});
+
+test('품절 문구 알림만으로 재고확정하지 않고 정확 행의 재고 0만 인정',async()=>{
+  const api=wholesaleMatcher(fastClock()),message={jobId:'j',groupId:'g',supplier:'신덕'},order={id:'stock',supplier:'신덕'};
+  await api.report(message,order,'manual_review','도매상 알림: 품절');
+  assert.equal(api.messages.at(-1).stockConfirmed,false);
+  await api.report(message,order,'failed','[신덕] 실제검색어: 645700552 / 검색건수: 1 / 실패사유: 재고0품절 · 보험코드·규격 일치 행의 재고가 0');
+  assert.equal(api.messages.at(-1).stockConfirmed,true);
+});
+
+test('background는 오류 종류·재고 증거를 웹에 전달하고 타임아웃을 품절로 인정하지 않음',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:7}};
+  await bg.updateItemStatus({jobId:'job',groupId:'group',itemId:'item',status:'failed',message:'검색건수: 0 / iframe 로딩 시간 초과',retryable:true,stockConfirmed:true},sender);
+  assert.equal(bg.messages.at(-1).payload.failureKind,'timeout');
+  assert.equal(bg.messages.at(-1).payload.stockConfirmed,false);
+  assert.equal(bg.messages.at(-1).payload.retryable,false);
+  await bg.updateItemStatus({jobId:'job',groupId:'group',itemId:'item',status:'failed',message:'실패사유: 재고0품절 · 재고 0',retryable:true,stockConfirmed:true},sender);
+  assert.equal(bg.messages.at(-1).payload.failureKind,'out_of_stock');
+  assert.equal(bg.messages.at(-1).payload.stockConfirmed,true);
+});
+
+test('담기 이후 응답 단절은 전체 주문 대기열을 재전송하지 않음',async()=>{
+  const bg=backgroundMatcher();
+  bg.evaluate(`globalThis.calls=0;chrome.tabs.sendMessage=async()=>{calls++;throw new Error('Receiving end does not exist');};prepareWholesaleTabForRetry=async()=>{throw new Error('should not replay');};`);
+  await assert.rejects(bg.sendWholesaleMessage(7,{type:'RUN_VENDOR_QUEUE',adapter:'geopharm'}),/Receiving end/);
+  assert.equal(bg.context.calls,1);
 });
 
 test('보험코드 불일치는 같은 이름/규격이어도 절대 선택하지 않음', () => {
@@ -198,10 +302,10 @@ test('매칭 팝업은 카드 클릭으로만 열고 탭 연결 복구 실패는
   assert.doesNotMatch(web, /if\(pendingSupplierMatchReviews\.length&&!dialog\.open\)dialog\.showModal\(\)/);
 });
 
-let failed = 0;
-for (const { name, run } of tests) {
-  try { run(); process.stdout.write(`✓ ${name}\n`); }
-  catch (error) { failed++; process.stderr.write(`✗ ${name}\n${error.stack}\n`); }
+async function main(){
+  let failed=0;
+  for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}
+  process.stdout.write(`${tests.length-failed}/${tests.length} matcher regression cases passed\n`);
+  if(failed)process.exitCode=1;
 }
-process.stdout.write(`${tests.length - failed}/${tests.length} matcher regression cases passed\n`);
-if (failed) process.exitCode = 1;
+main().catch(error=>{process.stderr.write(`${error.stack}\n`);process.exitCode=1;});

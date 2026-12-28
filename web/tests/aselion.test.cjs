@@ -18,7 +18,7 @@ function app() {
     console, crypto: { randomUUID },
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     window: { addEventListener() {}, location: { origin: 'https://test.invalid' }, postMessage() {} },
-    document: { getElementById: element, querySelectorAll: () => [] },
+    document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null },
     setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   });
   const source = readFileSync(resolve(__dirname, '../app.js'), 'utf8');
@@ -177,4 +177,44 @@ test('신덕 대기 표시·하단 숫자와 대기 삭제/완료 삭제의 대�
   run("clearVendorOrders('신덕','completed');updateBottomBar();");
   assert.deepEqual(json('deletedIds'), ['completed']);
   assert.equal(element('cart-order-count').textContent, '4');
+});
+
+test('네 거래처 검색 0건은 전체 품절로 바꾸지 않고 대기 목록에 유지', () => {
+  const { run, json } = app();
+  run(`
+    state.orders=[state.orders[0]];
+    sendCartOrders=orders=>markCartRequests(orders);
+    markCartRequests(state.orders);
+    for(const supplier of FALLBACK_SUPPLIERS)extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:'order-0',supplier,status:'failed',message:'실패사유: 검색0건',failureKind:'search_empty',stockConfirmed:false,retryable:true}});
+  `);
+  assert.equal(run('state.orders[0].status'), '거래처 확인 필요');
+  assert.equal(run('isGloballyOutOfStock(state.orders[0])'), false);
+  assert.equal(run('readyCartOrders().length'), 1);
+  assert.equal(json('state.orders[0].attemptedSuppliers').length, 4);
+});
+
+test('타임아웃·토큰·로그인 오류는 전체 품절과 분리', () => {
+  for (const [failureKind,message] of [['timeout','iframe 로딩 시간 초과'],['token_error','로그인 토큰이 만료되었습니다'],['login_required','로그인이 필요합니다.']]) {
+    const { run, context } = app();
+    context.failureData={failureKind,message};
+    run(`state.orders=[state.orders[0]];markCartRequests(state.orders);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:'order-0',supplier:'신덕',status:'manual_review',...failureData,stockConfirmed:false,retryable:true}});`);
+    assert.equal(run('state.orders[0].status'), '거래처 확인 필요');
+    assert.equal(run('isGloballyOutOfStock(state.orders[0])'), false);
+  }
+});
+
+test('네 거래처 모두 정확 행에서 재고 부족이 확인된 경우에만 전체 품절', () => {
+  const { run } = app();
+  run(`
+    state.orders=[state.orders[0]];sendCartOrders=orders=>markCartRequests(orders);markCartRequests(state.orders);
+    for(const supplier of FALLBACK_SUPPLIERS)extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:'order-0',supplier,status:'failed',message:'실패사유: 재고0품절 · 재고 0',failureKind:'out_of_stock',stockConfirmed:true,stockAvailable:0,retryable:true}});
+  `);
+  assert.equal(run('state.orders[0].status'), '전 도매처 품절');
+  assert.equal(run('allSuppliersStockConfirmed(state.orders[0])'), true);
+});
+
+test('재고 확정 기록 없는 이전 확장 메시지만으로 전체 품절 처리하지 않음', () => {
+  const { run } = app();
+  run(`state.orders=[state.orders[0]];state.orders[0].attemptedSuppliers=[...FALLBACK_SUPPLIERS];state.orders[0].supplier='백제약품';markCartRequests(state.orders);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:'order-0',supplier:'백제약품',status:'failed',message:'재고0품절',retryable:true}});`);
+  assert.equal(run('state.orders[0].status'), '거래처 확인 필요');
 });

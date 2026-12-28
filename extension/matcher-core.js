@@ -28,12 +28,33 @@
     return { full: [...new Set(full)], noDose: [...new Set(noDose)], core: [...new Set(core)], prefix: [...new Set(prefix)] };
   }
   function searchTerms(order, customTerms = []) {
-    const stages = searchStages(order), code = String(order?.code || '').trim();
+    const stages = searchStages(order), code = normalizeCode(order?.code);
     return [...new Set([...(code ? [code] : []), ...stages.full, ...stages.noDose, ...stages.core, ...stages.prefix, ...(customTerms || [])].map(sanitize).filter(Boolean))];
+  }
+  function failureKind(detail, status = '') {
+    const text = String(detail?.message || detail || '');
+    if (/토큰|token|세션.*만료|session.*expir/i.test(text)) return 'token_error';
+    if (status === 'login_required' || /로그인(?:이)?\s*필요|로그인\s*화면|login\s*required/i.test(text)) return 'login_required';
+    if (/타임아웃|timeout|시간(?:이)?\s*초과|초\s*안에.*사라지지|로딩이\s*끝나지/i.test(text)) return 'timeout';
+    if (/조회중|로딩|불러오지\s*못|iframe.*(?:없|못)|검색\s*(?:입력|버튼|결과\s*테이블).*(?:없|못)|화면.*확인.*못/i.test(text)) return 'loading_error';
+    if (/실패사유\s*:\s*재고0품절|재고\s*0|재고\s*없|품절|out\s*of\s*stock|sold\s*out/i.test(text)) return 'out_of_stock';
+    if (/재고\s*부족|신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(text)) return 'stock_shortage';
+    if (/실패사유\s*:\s*보험코드불일치|보험\s*코드.*불일치|기준가\s*코드.*불일치/i.test(text)) return 'code_mismatch';
+    if (/실패사유\s*:\s*규격불일치|규격.*불일치|함량.*불일치|포장.*불일치/i.test(text)) return 'pack_mismatch';
+    if (/검색0건|검색(?:건수)?\s*[:：]?\s*0\s*건|검색.*결과.*없|no\s*results|no\s*data/i.test(text)) return 'search_empty';
+    if (/일치.*(?:없|찾지\s*못)|일치행없음|후보.*여러/i.test(text)) return 'match_not_found';
+    if (/장바구니.*(?:확인|반영|응답)|담기.*확인/i.test(text)) return 'cart_unconfirmed';
+    return 'unknown';
+  }
+  function canTryNextSupplier(detail) {
+    return ['out_of_stock','stock_shortage','search_empty','code_mismatch','pack_mismatch','match_not_found'].includes(failureKind(detail));
+  }
+  function transientSearchFailure(error) {
+    return ['timeout','token_error','loading_error'].includes(failureKind(error));
   }
   function insuranceCompatible(requested, actual) {
     const wanted = normalizeCode(requested), found = normalizeCode(actual);
-    return !wanted || !found || wanted === found;
+    return !wanted || wanted === found;
   }
   function packKey(value) {
     return String(value || '').normalize('NFKC').toLocaleLowerCase('en').replace(/[\s×]/g, '*').replace(/[^\p{L}\p{N}*/.]/gu, '');
@@ -79,5 +100,5 @@
     const picked = selectCandidates(candidates);
     return picked ? { item: picked, reason: 'name-pack-stocked' } : { error: candidates.length ? '재고0품절' : '일치행없음' };
   }
-  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows };
+  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure };
 });

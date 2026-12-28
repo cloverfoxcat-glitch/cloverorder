@@ -1,3 +1,5 @@
+importScripts('matcher-core.js');
+const Matcher=globalThis.CloverOrderMatcher;
 const STORAGE_KEY = 'cloverorder.extension.state.v1';
 const TRUSTED_APP_ORIGINS = new Set(['https://cloverfoxcat-glitch.github.io', 'http://localhost', 'http://127.0.0.1']);
 const UPHARM_URL = 'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder';
@@ -74,7 +76,7 @@ async function setGroupFailure(jobId, groupId, error) {
   const retryable=supplierFallbackReason(error);
   group.status='failed';group.message=error;
   for(const order of group.orders){
-    if(['waiting','searching'].includes(order.status)){order.status='failed';order.message=error;order.retryable=retryable;}
+    if(['waiting','searching'].includes(order.status)){order.status='failed';order.message=error;order.failureKind=Matcher.failureKind(error);order.stockConfirmed=false;order.retryable=retryable;}
   }
   await writeState(state);
   if(!group.quoteOnly&&!group.comparisonAttempt)for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
@@ -120,14 +122,7 @@ async function waitForUpharmGroup(jobId,groupId,tabId,timeoutMs=180000) {
   }finally{chrome.tabs.onUpdated.removeListener(onUpdated);}
 }
 function isClosedTabMessageChannel(error) { return /message channel closed|asynchronous response by returning true|receiving end does not exist|could not establish connection|거래처 탭 F5 새로고침 필요|frame with id .* removed|tab.*closed/i.test(String(error?.message||error||'')); }
-function supplierFallbackReason(detail) {
-  return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(String(detail||''))
-    || /티제이팜\s*#overlay_1.*(?:타임아웃|재시도\s*실패)/i.test(String(detail||''))
-    || /실패사유\s*:\s*(?:검색0건|보험코드불일치|규격불일치|재고0품절)/i.test(String(detail||''))
-    || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(String(detail||''))
-    || /(?:검색(?:건수)?\s*[:：]?\s*0(?:\s*건)?|검색0건|검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''))
-    || /(?:일치\s*(?:행|후보|상품).*(?:없|찾지\s*못|여러)|보험코드.*불일치|함량.*불일치|규격.*불일치|후보.*(?:여러\s*개|\d+\s*행)|여러\s*행.*(?:일치|후보)|(?:보험코드|상품명|약품명|함량|규격).*(?:불일치|일치하지|찾지\s*못|여러\s*개|후보가\s*없)|No\s+tab\s+with\s+id|일치\s*행\s*없음|일치행없음|검색건수\s*:\s*0)/i.test(String(detail||''));
-}
+function supplierFallbackReason(detail) { return Matcher.canTryNextSupplier(detail); }
 function compactQuoteFailure(detail) {
   const text=String(detail||'').replace(/\s+/g,' ').trim();
   const pack=text.match(/규격 불일치:\s*화면\s*(.*?)\s*\/\s*요청\s*(.*?)(?: ·|$)/i);
@@ -145,15 +140,15 @@ async function setMainWorldDialogInterception(tabId,active) {
     if(!bridge){
       bridge={active:false,alert:window.alert.bind(window),confirm:window.confirm.bind(window)};
       Object.defineProperty(window,key,{value:bridge,configurable:false});
-      window.alert=function(message){if(!bridge.active)return bridge.alert(message);window.postMessage({source:'cloverorder-dialog-bridge',type:'dialog',kind:'alert',message:String(message??'')},location.origin);};
-      window.confirm=function(message){if(!bridge.active)return bridge.confirm(message);window.postMessage({source:'cloverorder-dialog-bridge',type:'dialog',kind:'confirm',message:String(message??'')},location.origin);return false;};
+      window.alert=function(message){if(!bridge.active)return bridge.alert(message);window.postMessage({source:'cloverorder-dialog-bridge',type:'dialog',kind:'alert',at:Date.now(),message:String(message??'')},location.origin);};
+      window.confirm=function(message){if(!bridge.active)return bridge.confirm(message);window.postMessage({source:'cloverorder-dialog-bridge',type:'dialog',kind:'confirm',at:Date.now(),message:String(message??'')},location.origin);return false;};
     }
     bridge.active=!!enabled;
   }});
 }
 async function reportItemToApp(job,order,supplier) {
   if(!job?.sourceTabId)return;
-  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:supplier||order.supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,cartConfirmed:order.cartConfirmed===true,attemptedSuppliers:order.attemptedSuppliers||[],stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null,candidates:Array.isArray(order.matchCandidates)?order.matchCandidates:[]}});}catch{}
+  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:supplier||order.supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,failureKind:order.failureKind||Matcher.failureKind(order.message,order.status),stockConfirmed:order.stockConfirmed===true,cartConfirmed:order.cartConfirmed===true,attemptedSuppliers:order.attemptedSuppliers||[],stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null,candidates:Array.isArray(order.matchCandidates)?order.matchCandidates:[]}});}catch{}
 }
 async function setGroupLoginRequired(jobId, groupId, message) {
   const state=await readState();const job=state.jobs.find(x=>x.id===jobId);const group=job?.groups.find(x=>x.id===groupId);if(!group)return;
@@ -191,10 +186,9 @@ async function sendWholesaleMessage(tabId,message) {
   try { return await chrome.tabs.sendMessage(tabId,message); }
   catch (error) {
     if(!isUnavailableWholesaleReceiver(error))throw error;
-    // Chungone's Enter action can submit/reload the ASP form. Replaying the
-    // whole queue here could add the same order twice; its caller reconciles
-    // the saved cart snapshot after the new document has loaded.
-    if(message?.type==='RUN_VENDOR_QUEUE'&&message.adapter==='chungone')throw error;
+    // A disconnected receiver may have already clicked a basket button. Never
+    // replay a whole queue; only read-only/preflight messages can be retried.
+    if(message?.type==='RUN_VENDOR_QUEUE')throw error;
     try { await prepareWholesaleTabForRetry(tabId); }
     catch (recoveryError) { throw new Error(`거래처 탭 F5 새로고침 필요: 자동 복구 실패 (${recoveryError?.message||'알 수 없는 오류'})`); }
     try { return await chrome.tabs.sendMessage(tabId,message); }
@@ -611,7 +605,7 @@ async function processJob(jobId) {
       const originalAdapter=vendorFor(currentState.vendors,storedGroup.supplier)?.adapter||String(storedGroup.supplier).replace(/[\s._-]/g,'').toLowerCase();
       const start=normalizedPriority.indexOf(originalAdapter),ordered=start>=0?[...normalizedPriority.slice(start+1),...normalizedPriority.slice(0,start)]:normalizedPriority;
       const attempted=new Set([...(original.attemptedSuppliers||[]).map(name=>vendorFor(currentState.vendors,name)?.adapter||String(name).replace(/[\s._-]/g,'').toLowerCase()),originalAdapter]);
-      const attempts=[`${storedGroup.supplier}: ${original.message||'최초 거래처 실패'}`];let recovered=false,eligibleComplete=true;
+      const attempts=[`${storedGroup.supplier}: ${original.message||'최초 거래처 실패'}`];let recovered=false,eligibleComplete=true,allStockConfirmed=original.stockConfirmed===true;
       for(const adapter of ordered){
         if(attempted.has(adapter))continue;
         const supplier=fallbackOrder.find(name=>(vendorFor(currentState.vendors,name)?.adapter||'')===adapter)||adapter;
@@ -627,13 +621,13 @@ async function processJob(jobId) {
           if(latestOriginal){latestOriginal.status='carted';latestOriginal.supplier=supplier;latestOriginal.message=`${supplier} 자동 대체 도매처에서 담기 완료. ${result.message||''}`.trim();latestOriginal.attemptedSuppliers=[...attempted];await writeState(after);await reportItemToApp(afterJob,latestOriginal,supplier);}
           recovered=true;break;
         }
-        attempts.push(`${supplier}: ${result?.message||'안전 매칭/담기 실패'}`);
+        attempts.push(`${supplier}: ${result?.message||'안전 매칭/담기 실패'}`);allStockConfirmed=allStockConfirmed&&result?.stockConfirmed===true;
         if(result?.status==='login_required'){eligibleComplete=false;continue;}
         if(!supplierFallbackReason(result?.message||'')){eligibleComplete=false;break;}
       }
       if(!recovered){
         const finalState=await readState(),finalJob=finalState.jobs.find(item=>item.id===jobId),finalGroup=finalJob?.groups.find(item=>item.id===initialGroup.id),finalOrder=finalGroup?.orders.find(item=>item.id===original.id);
-        if(finalOrder){const allFallbackSuppliersAttempted=eligibleComplete&&normalizedPriority.every(adapter=>attempted.has(adapter));finalOrder.status=allFallbackSuppliersAttempted?'failed':'manual_review';finalOrder.retryable=allFallbackSuppliersAttempted;finalOrder.attemptedSuppliers=[...attempted];finalOrder.message=`${allFallbackSuppliersAttempted?'4곳 최종 실패':'자동 폴백 중단'}(검색0건·일치 행 없음·규격/코드 불일치·재고0 포함). ${attempts.join(' · ')}`.slice(0,1000);await writeState(finalState);await reportItemToApp(finalJob,finalOrder,finalGroup.supplier);}
+        if(finalOrder){const allFallbackSuppliersAttempted=eligibleComplete&&normalizedPriority.every(adapter=>attempted.has(adapter));finalOrder.status=allFallbackSuppliersAttempted&&allStockConfirmed?'failed':'manual_review';finalOrder.retryable=allFallbackSuppliersAttempted&&allStockConfirmed;finalOrder.stockConfirmed=finalOrder.retryable;finalOrder.failureKind=finalOrder.retryable?'out_of_stock':'unknown';finalOrder.attemptedSuppliers=[...attempted];finalOrder.message=`${allFallbackSuppliersAttempted?'4곳 최종 실패':'자동 폴백 중단'}(검색0건·일치 행 없음·규격/코드 불일치·재고0 포함). ${attempts.join(' · ')}`.slice(0,1000);await writeState(finalState);await reportItemToApp(finalJob,finalOrder,finalGroup.supplier);}
       }
     }
   }
@@ -708,7 +702,9 @@ async function updateItemStatus(message, sender) {
   const acceptedStatus=message.status==='carted'&&message.cartConfirmed!==true?'manual_review':message.status;
   if(acceptedStatus!=='searching')chungoneCartCheckpoints.delete(chungoneCheckpointKey(message.jobId,message.groupId,message.itemId));
   item.status = acceptedStatus; item.message = String(acceptedStatus==='manual_review'&&message.status==='carted'?'장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.':message.message || '').slice(0, 1200);
-  item.retryable = !!message.retryable;
+  item.failureKind=Matcher.failureKind(item.message,acceptedStatus);
+  item.stockConfirmed=message.stockConfirmed===true&&['out_of_stock','stock_shortage'].includes(item.failureKind);
+  item.retryable = !!message.retryable&&supplierFallbackReason(item.message);
   item.cartConfirmed=acceptedStatus==='carted'&&message.cartConfirmed===true;
   if(Number.isFinite(Number(message.stockAvailable))&&message.stockAvailable!==null)item.stockAvailable=Math.max(0,Number(message.stockAvailable));
   item.matchCandidates=Array.isArray(message.candidates)?message.candidates.slice(0,12).map(candidate=>{
