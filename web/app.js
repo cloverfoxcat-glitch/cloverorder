@@ -1499,7 +1499,7 @@ function startAutomaticSplitOrder(order,priority) {
   sendCartOrders(send,'');return true;
 }
 function supplierReviewCode(value) { return String(value||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,''); }
-function supplierCandidateCode(candidate) { return [candidate?.insuranceCode,candidate?.ediCode,candidate?.insCode,candidate?.basisPriceCode,candidate?.code].map(supplierReviewCode).find(value=>value.length>=6&&value.length<=12)||''; }
+function supplierCandidateCode(candidate) { return [candidate?.insuranceCode,candidate?.ediCode,candidate?.insCode,candidate?.basisPriceCode,candidate?.['기준가코드'],candidate?.code].map(supplierReviewCode).find(value=>value.length>=6&&value.length<=12)||''; }
 function renderSupplierMatchReviews() {
   const dialog=$('supplier-match-dialog'),list=$('supplier-match-review-list');if(!dialog||!list)return;
   $('supplier-match-count').textContent=String(pendingSupplierMatchReviews.length);

@@ -3,6 +3,8 @@
   globalThis.__cloverOrderWholesaleListener = true;
 
   let activeDialogCapture=null;
+  let activeTjpCartWaitCleanup=null;
+  let tjpQueuePromise=Promise.resolve();
   class PageDialogInterrupt extends Error { constructor(message){super(`도매상 팝업 알림: ${message}`);this.name='PageDialogInterrupt';} }
   const sleep = ms => new Promise((resolve,reject)=>{
     const timer=setTimeout(resolve,ms),capture=activeDialogCapture;
@@ -174,7 +176,7 @@
     return `${key}|${text}`.slice(0,600);
   }
   function reviewCandidateInsuranceCode(row,fallback='') {
-    const values=[fallback,row?.getAttribute('data-insurance-code'),row?.getAttribute('data-edi-code'),row?.getAttribute('data-ins-code'),row?.getAttribute('data-basis-price-code'),...([...row?.querySelectorAll?.('[data-insurance-code],[data-edi-code],[data-ins-code],[data-basis-price-code],[name*="insurance" i],[name*="edi" i],[name*="insCode" i]')||[]].flatMap(node=>[node.value,node.getAttribute('data-insurance-code'),node.getAttribute('data-edi-code'),node.getAttribute('data-ins-code'),node.getAttribute('data-basis-price-code'),node.textContent]))];
+    const values=[fallback,row?.getAttribute('data-insurance-code'),row?.getAttribute('data-edi-code'),row?.getAttribute('data-ins-code'),row?.getAttribute('data-basis-price-code'),...([...row?.querySelectorAll?.('[data-insurance-code],[data-edi-code],[data-ins-code],[data-basis-price-code],[name*="insurance" i],[name*="edi" i],[name*="insCode" i],[name*="기준가코드"]')||[]].flatMap(node=>[node.value,node.getAttribute('data-insurance-code'),node.getAttribute('data-edi-code'),node.getAttribute('data-ins-code'),node.getAttribute('data-basis-price-code'),node.textContent]))];
     for(const value of values){const digits=String(value||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,'');if(digits.length>=6&&digits.length<=12)return digits;}
     return '';
   }
@@ -202,7 +204,7 @@
       if(!name)continue;
       pack=preferredPackSpecification(pack,name);
       const vendorCode=supplierProductCode(row),insuranceCode=reviewCandidateInsuranceCode(row,code),vendorNote=textOf(row.querySelector('[class*="remark" i],[class*="note" i],[class*="memo" i],[class*="comment" i]'))||String(row.getAttribute('title')||row.innerText||row.textContent||'').normalize('NFKC').replace(/\s+/g,' ').trim().slice(0,180);
-      candidates.push({vendorCode,vendorName:name,vendorPack:pack||'규격 정보 없음',vendorManufacturer:company,vendorNote,vendorRowSignature:vendorRowSignature(row),insuranceCode,ediCode:insuranceCode,insCode:insuranceCode,code:insuranceCode,stock,price:extractUnitPrice(row)});
+      candidates.push({vendorCode,vendorName:name,productName:name,vendorPack:pack||'규격 정보 없음',pack:pack||'규격 정보 없음',vendorManufacturer:company,vendorNote,vendorRowSignature:vendorRowSignature(row),insuranceCode,ediCode:insuranceCode,insCode:insuranceCode,basisPriceCode:adapter==='chungone'?insuranceCode:'', '기준가코드':adapter==='chungone'?insuranceCode:'',code:insuranceCode,stock,price:extractUnitPrice(row)});
     }
     return candidates.slice(0,12);
   }
@@ -399,16 +401,44 @@
     while(Date.now()<deadline){const modal=query('.modal-cart');if(visible(modal))return modal;await sleep(100);}
     return null;
   }
-  async function waitForTjpCartOverlays(successBefore='',timeoutMs=12000) {
-    const deadline=Date.now()+timeoutMs;let sawOverlay=false,hiddenPasses=0;
-    while(Date.now()<deadline){
-      const successNow=visibleCartSuccessSignature();if(successNow&&successNow!==successBefore)return true;
-      const visibleOverlay=['#overlay_2','#overlay_3'].some(selector=>visible(query(selector)));
-      if(visibleOverlay){sawOverlay=true;hiddenPasses=0;}
-      else if(sawOverlay){hiddenPasses++;if(hiddenPasses>=2)return true;}
-      await sleep(150);
-    }
-    return false;
+  function tjpCartSnapshot(order) {
+    const searchTable=query('#table_id_1'),tables=[...document.querySelectorAll('table,[role="grid"]')].filter(table=>visible(table)&&table!==searchTable);
+    const cartTables=tables.filter(table=>{
+      if(['table_id_2','table_id_3'].includes(String(table.id||'')))return true;
+      const identity=`${table.id||''} ${table.className||''} ${table.getAttribute('aria-label')||''}`;
+      if(/cart|basket|장바구니/i.test(identity))return true;
+      let parent=table.parentElement;
+      for(let depth=0;parent&&depth<4;depth++,parent=parent.parentElement){const heading=String(parent.innerText||parent.textContent||'').slice(0,1000);if(/장바구니|basket|cart/i.test(heading))return true;}
+      return false;
+    });
+    const rows=cartTables.flatMap(table=>[...table.querySelectorAll('tr,[role="row"]')].filter(visible).map(row=>String(row.innerText||row.textContent||'').normalize('NFKC').replace(/\s+/g,' ').trim()).filter(Boolean));
+    const names=[order?.name,...(order?.aliases||[])].map(tjpNameBase).map(normalize).filter(name=>name.length>=4),code=normalizeInsuranceCode(order.code),matchingRows=rows.filter(row=>{const normalized=normalize(row);return !!code&&normalized.includes(code)||names.some(name=>normalized.includes(name));});
+    const countNodes=[...document.querySelectorAll('[id*="cart" i][id*="count" i],[class*="cart" i][class*="count" i],[id*="basket" i][id*="count" i],[class*="basket" i][class*="count" i],[id*="totalItemCnt" i],[id*="total" i][id*="item" i][id*="count" i]')].filter(visible);
+    const totalNodes=[...document.querySelectorAll('[id*="cart" i][id*="total" i],[class*="cart" i][class*="total" i],[id*="basket" i][id*="total" i],[class*="basket" i][class*="total" i],[id*="cart" i][id*="amount" i],[class*="cart" i][class*="amount" i],[id*="totalPrice" i],[class*="totalPrice" i]')].filter(visible);
+    const numeric=node=>{const match=String(valueOf(node)||'').replace(/,/g,'').match(/-?\d+(?:\.\d+)?/);return match?Number(match[0]):null;};
+    const counts=countNodes.map(numeric).filter(Number.isFinite),totals=totalNodes.map(numeric).filter(Number.isFinite);
+    return {rowSignature:rows.join('|'),matchingRows,matchingSignature:matchingRows.join('|'),count:counts.at(-1)??null,total:totals.at(-1)??null,tableCount:cartTables.length};
+  }
+  function waitForTjpCartUpdate(order,before,successBefore='',timeoutMs=15000) {
+    if(activeTjpCartWaitCleanup)activeTjpCartWaitCleanup(false);
+    return new Promise(resolve=>{
+      let finished=false;
+      const observer=typeof MutationObserver==='function'&&document.body?new MutationObserver(check):null;
+      const interval=setInterval(check,250),timeout=setTimeout(()=>finish(false),timeoutMs);
+      function finish(value){if(finished)return;finished=true;clearInterval(interval);clearTimeout(timeout);observer?.disconnect();if(activeTjpCartWaitCleanup===cancel)activeTjpCartWaitCleanup=null;resolve(value);}
+      function cancel(){finish(false);}
+      function check(){
+        if(finished)return;
+        const successNow=visibleCartSuccessSignature();if(successNow&&successNow!==successBefore){finish(true);return;}
+        const after=tjpCartSnapshot(order),itemVisible=after.matchingRows.length>0;
+        if(itemVisible&&after.matchingSignature!==before.matchingSignature){finish(true);return;}
+        if(before.count!==null&&after.count!==null&&after.count>before.count){finish(true);return;}
+        if(before.total!==null&&after.total!==null&&after.total>before.total){finish(true);return;}
+      }
+      activeTjpCartWaitCleanup=cancel;
+      if(observer)observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true});
+      check();
+    });
   }
   function visibleCartSuccessSignal(root=document) {
     return [...root.querySelectorAll('[role="alert"],[role="status"],[class*="toast" i],[class*="alert-success" i],[class*="notification" i]')].some(el=>visible(el)&&/(?:장바구니|basket|cart).*(?:추가|담기|완료|반영)|(?:추가|담기|반영).*(?:완료|되었습니다|됐습니다)/i.test(textOf(el)));
@@ -418,7 +448,7 @@
       .filter(el=>visible(el)&&/(?:장바구니|basket|cart).*(?:추가|담기|완료|반영)|(?:추가|담기|반영).*(?:완료|되었습니다|됐습니다)/i.test(textOf(el)))
       .map(textOf).join('|');
   }
-  async function runTjpQueue(message) {
+  async function runTjpQueueNow(message) {
     const orders=message.orders||[];
     const quotes=[];
     const view=query('input[name="radio_view"][value="1"]');
@@ -442,14 +472,14 @@
         const save=query('#btnBasketSave');
         if(!save){await report(message,order,'manual_review','#btnBasketSave 장바구니 버튼을 확인하지 못했습니다. 수동 확인 필요');continue;}
         if(save.disabled){await report(message,order,'manual_review','티제이팜 장바구니 버튼을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
-        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature();assertBasketOnlyControl(save);save.click();
+        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature(),cartBefore=tjpCartSnapshot(order);assertBasketOnlyControl(save);save.click();
         const duplicate=await waitForTjpDuplicateModal();
         if(duplicate){
           const confirm=query('#ModalCartAdd_Btn',duplicate)||query('#ModalCartAdd_Btn');
           if(!confirm||confirm.disabled)throw new Error('중복 상품 수량 합산 버튼 #ModalCartAdd_Btn을 사용할 수 없습니다.');
           assertBasketOnlyControl(confirm);confirm.click();
         }
-        if(!await waitForTjpCartOverlays(successBefore))throw new Error('티제이팜 장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.');
+        if(!await waitForTjpCartUpdate(order,cartBefore,successBefore))throw new Error('티제이팜 장바구니 반영 완료 신호를 확인하지 못했습니다. 실제 장바구니 행·수량·금액 변화를 확인하지 못해 대기 상태로 유지합니다.');
         await report(message,order,'carted',`티제이팜 장바구니 추가 완료 (${matched.method}). 주문 확정은 하지 않았습니다.`);
       }catch(error){
         if(!message.tjpOverlayRecoveryAttempt&&/#overlay_1/.test(String(error?.message||'')))return {tjpOverlayRecoveryFrom:orderIndex};
@@ -457,6 +487,11 @@
       }
     }
     return quotes;
+  }
+  function runTjpQueue(message) {
+    const run=tjpQueuePromise.catch(()=>{}).then(()=>runTjpQueueNow(message));
+    tjpQueuePromise=run.then(()=>undefined,()=>undefined);
+    return run;
   }
 
   function requestedPacks(order) { const selected=String(order?.pack||'').trim();return selected?[selected]:[]; }
