@@ -55,6 +55,12 @@ test('아셀리온: 제형/숫자 단계 폴백어 생성', () => {
   assert.equal(matcher.isAselionPackCandidate({...aselion,pack:'300C'},'30C'),false);
 });
 
+test('포장 문자열: 30C가 300C의 일부로 오인되지 않음', () => {
+  const wholesale = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
+  assert.match(wholesale, /function orderPackInProductName\(name,order\)\s*\{\s*const productPacks=extractPackSpecifications\(name\)/);
+  assert.match(wholesale, /productPacks\.some\(productPack=>packEquivalent\(productPack,pack\)\)/);
+});
+
 test('보험코드 검색이 거래처 공통 검색어의 첫 단계이고 이름 폴백이 유지됨', () => {
   const wholesale = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
   assert.match(wholesale, /\[\.\.\.\(codeTerm\?\[codeTerm\]:\[\]\),\.\.\.basic,\.\.\.withoutDose,\.\.\.core/);

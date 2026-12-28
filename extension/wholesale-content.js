@@ -593,8 +593,8 @@
     return null;
   }
   function orderPackInProductName(name,order) {
-    const product=normalize(name);
-    return requestedPacks(order).some(pack=>{const normalized=normalize(pack);return normalized.length>=2&&new RegExp(`(^|[^0-9])${normalized.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}(?![0-9])`).test(product);});
+    const productPacks=extractPackSpecifications(name);
+    return requestedPacks(order).some(pack=>productPacks.some(productPack=>packEquivalent(productPack,pack)));
   }
   function unitPackCodeMatch(item,order,codeResultCount) {
     if(!order.code||normalizeInsuranceCode(item.code)!==normalizeInsuranceCode(order.code)||!isSingleUnitPack(item.pack))return false;
