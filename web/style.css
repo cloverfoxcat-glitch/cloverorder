@@ -758,6 +758,7 @@ body[data-device-mode="mobile"]{padding-bottom:calc(160px + env(safe-area-inset-
 .vendor-cart-summary-line.supplier-summary[data-supplier="지오팜"]{border-color:#2563eb;background:#2563eb}
 .vendor-cart-summary-line.supplier-summary[data-supplier="티제이팜"]{border-color:#7c3aed;background:#7c3aed}
 .vendor-cart-summary-line.supplier-summary[data-supplier="백제약품"]{border-color:#ea580c;background:#ea580c}
+.vendor-cart-summary-line.supplier-summary[data-supplier="청원양행"]{border-color:#166534;background:#166534}
 .vendor-cart-status-group{margin-left:0;margin-top:0;padding:0;border:0;background:transparent}
 .vendor-cart-status-group:before{content:none;display:none}
 .vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="pending"],.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle[data-cart-view="completed"]{border-color:#fde68a;background:#fefce8;color:#854d0e}

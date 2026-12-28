@@ -884,7 +884,12 @@
     return sanitizeSupplierSearchTerm(value);
   }
   function chungoneSearchTerms(order) {
-    return orderedSupplierSearchTerms(order);
+    const staged=orderedSupplierSearchTerms(order);
+    // Chungone's catalogue commonly concatenates the medicine name and
+    // strength without spaces. Try compact forms as well, then ensure the
+    // formulation-stripped core names are present as short fallbacks.
+    const compact=[...staged,...drugNameSearchTerms(order)].map(term=>sanitizeSupplierSearchTerm(term).replace(/\s+/g,''));
+    return [...new Set([...compact,...staged].filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))))];
   }
   function matchChungoneRows(rows,order) {
     const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')],name=textOf(cells[1]),pack=preferredPackSpecification(textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),name),codes=chungoneRowInsuranceCodes(row);return {row,company:textOf(cells[0]),name,pack,code:codes[0]||'',codes,stock:chungoneStock(row)};}).filter(item=>visible(item.row));
