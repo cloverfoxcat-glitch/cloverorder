@@ -685,6 +685,9 @@ body[data-device-mode="mobile"] .step-row{margin-bottom:9px}
 
 .master-admin-section{margin-top:16px;padding:14px;border:1px solid #e6eae4;border-radius:12px;background:#fff}
 .master-admin-section .master-top{margin-bottom:0}
+.master-admin-section .master-tools{grid-template-columns:repeat(4,minmax(0,1fr));width:100%;max-width:520px;gap:6px;margin-top:10px}
+.master-admin-section .master-tools .button{min-width:0;min-height:32px;padding:6px 8px;font-size:11px;white-space:nowrap}
+@media(max-width:480px){.master-admin-section .master-tools .button{padding:6px 3px;font-size:9px}}
 .master-admin-section .master-empty{margin:10px 0 0;padding:12px 0 0;border-top:1px solid #e6eae4}
 .supplier-rule-form{margin:2px 0 8px}
 .supplier-rule-form label.supplier-rule-keyword-field,.supplier-rule-form label.supplier-rule-vendor-field{display:block}
