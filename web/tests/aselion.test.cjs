@@ -9,8 +9,8 @@ function app() {
   const storage = new Map(), elements = new Map();
   const element = id => {
     if (!elements.has(id)) elements.set(id, {
-      innerHTML: '', textContent: '', classList: { toggle() {}, add() {}, remove() {} },
-      setAttribute() {}, querySelectorAll: () => [],
+      value: '', dataset: {}, options: [], innerHTML: '', textContent: '', classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {}, querySelectorAll: () => [], close() {},
     });
     return elements.get(id);
   };
@@ -51,6 +51,44 @@ test('저장된 약가는 보정·동기화로 덮어쓰지 않고 규격별로 
   assert.equal(run("unitPriceFor('693902650','30C')"), null);
 });
 
+test('다른 포장과 앞부분이 같아도 그 약가를 대신 사용하지 않음', () => {
+  const { run } = app();
+  run("state.unitPrices={'693902650|30C*10':{price:53700,date:'2026-12-01',source:'신덕'}};");
+  assert.equal(run("unitPriceFor('693902650','30C')"), null);
+  assert.equal(run("unitPriceFor('693902650','30C*10').price"), 53700);
+});
+
+test('같은 약품 재확인·마스터 규격 순서 변경에도 선택한 30C 유지', () => {
+  const { run, element } = app();
+  element('quick-order-name').dataset.productId = 'aselion';
+  element('quick-order-pack').value = '30C';
+  element('quick-order-supplier').value = '신덕';
+  run("state.master[0].packs=['300C','30C'];applyQuickOrderProduct(state.master[0]);");
+  assert.equal(element('quick-order-pack').value, '30C');
+  assert.equal(element('quick-order-supplier').value, '신덕');
+  assert.match(element('quick-order-pack-options').innerHTML, /data-quick-pack="30C" aria-pressed="true"/);
+});
+
+test('직접 추가부터 outbox·캐시 재로딩까지 동일 코드 30C/300C를 별도 저장', () => {
+  const { run, json, element, storage } = app();
+  run("state.orders=[];state.master[0].packs=['300C','30C'];repairAselionCatalog();resetQuickOrderDialog=()=>{};");
+  element('quick-order-name').value = '아셀리온캡슐 100mg';
+  element('quick-order-name').dataset.productId = 'aselion';
+  element('quick-order-code').value = '693902650';
+  element('quick-order-quantity').value = '1';
+  element('quick-order-supplier').value = '신덕';
+  for (const pack of ['３０Ｃ', '300C']) {
+    element('quick-order-pack').value = pack;
+    run('addQuickOrder({preventDefault(){}});');
+  }
+  assert.deepEqual(json('state.orders.map(o=>[o.pack,o.quantity,orderPrice(o).price]).sort()'), [['300C', 1, 53700], ['30C', 1, 5370]]);
+  const outbox = JSON.parse(storage.get('cloverorder.orders.outbox.v1:clover'));
+  assert.deepEqual(outbox.pending.map(row => row.order.pack).sort(), ['300C', '30C']);
+  storage.set('cloverorder.orders.cache.v1:clover', JSON.stringify(outbox.pending.map(row => row.order)));
+  run('state.orders=loadLocalOrders(state.syncConfig.roomKey,new Set());repairAselionCatalog();');
+  assert.deepEqual(json('state.orders.map(o=>[o.pack,orderPrice(o).price]).sort()'), [['300C', 53700], ['30C', 5370]]);
+});
+
 test('미지정 규격을 300C나 마스터 첫 규격으로 추정하지 않음', () => {
   const { run } = app();
   run("state.orders[0].pack='';state.orders[0].customPack='';repairAselionCatalog();");
@@ -80,6 +118,19 @@ test('Supabase 직렬화·재수신도 규격별 주문을 유지', () => {
   const { run, json } = app();
   run('repairAselionCatalog();state.orders=state.orders.map(o=>remoteOrder(orderToRow(o)));');
   assert.deepEqual(json('state.orders.map(o=>[o.pack,o.quantity,orderPrice(o).price])'), [['30C', 1, 5370], ['300C', 1, 53700]]);
+});
+
+test('선택한 규격 저장 후 도착한 오래된 300C 응답은 30C를 덮어쓰지 않음', () => {
+  const { run } = app();
+  run(`
+    repairAselionCatalog();saveOrders(['order-0']);
+    const staleRow={...orderToRow(state.orders[0]),unit:'300C',updated_at:new Date(Date.parse(state.orders[0].updatedAt)-1000).toISOString()};
+    mergeOrderRows([staleRow]);
+  `);
+  assert.equal(run("state.orders.find(o=>o.id==='order-0').pack"), '30C');
+  run('replaceOrderRows([staleRow],Date.now()+1000);');
+  assert.equal(run("state.orders.find(o=>o.id==='order-0').pack"), '30C');
+  assert.equal(run("orderPrice(state.orders.find(o=>o.id==='order-0')).price"), 5370);
 });
 
 test('확장 전송 payload와 저장 매칭도 30C/300C별로 분리', async () => {
