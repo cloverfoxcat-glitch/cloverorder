@@ -39,6 +39,11 @@
     return String(value || '').normalize('NFKC').toLocaleLowerCase('en').replace(/[\s×]/g, '*').replace(/[^\p{L}\p{N}*/.]/gu, '');
   }
   function isStocked(item) { return !(item?.stock === 0 || item?.stock === '0'); }
+  function isAselionPackCandidate(order, actualPack) {
+    const code=normalizeCode(order?.code),isAselion=code?code==='693902650':normalizeText(order?.name).startsWith(normalizeText('아셀리온캡슐'));
+    const pack=normalizeText(actualPack);
+    return isAselion&&/^(?:30|100|300)(?:c|캡슐(?:제)?)$/.test(pack);
+  }
   function selectCandidates(items) {
     const available = (items || []).filter(isStocked);
     if (!available.length) return null;
@@ -80,5 +85,5 @@
     const picked = selectCandidates(candidates);
     return picked ? { item: picked, reason: 'name-pack-stocked' } : { error: candidates.length ? '재고0품절' : '일치행없음' };
   }
-  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows };
+  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, isAselionPackCandidate, matchRows };
 });

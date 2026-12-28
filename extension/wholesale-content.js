@@ -1630,7 +1630,11 @@
       return baekjeStrengthMatches(item,order)&&(orderPackMatches(pack,order,item.code)||orderPackMatches(name,order,item.code));
     };
     const codePackMatches=codeRows.filter(matchesRequestedPack);
-    const codePreferred=codePackMatches;
+    const aselionAlternativePackMatches=codePackMatches.length===0?codeRows.filter(row=>{
+      const cells=[...row.querySelectorAll(':scope > td')],pack=preferredPackSpecification(textOf(cells[packIndex]),textOf(cells[nameIndex]));
+      return Matcher.isAselionPackCandidate(order,pack)&&['30C','300C'].some(allowed=>packEquivalent(pack,allowed));
+    }):[];
+    const codePreferred=codePackMatches.length?codePackMatches:aselionAlternativePackMatches;
     const packMatches=savedRows.length?savedRows:codePreferred.length?codePreferred:nameCandidates.filter(matchesRequestedPack);
     const matched=packMatches;
     const zeroStock=matched.filter(row=>stockOf(row)===0);
