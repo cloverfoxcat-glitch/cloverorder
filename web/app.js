@@ -687,11 +687,11 @@ function renderQuickOrderPackOptions() {
   const target=$('quick-order-pack-options');if(!target)return;
   const product=state.master.find(item=>item.id===$('quick-order-name').dataset.productId);
   const packs=product?.packs||[];
-  if(packs.length===1){target.innerHTML='';target.hidden=true;if(!$('quick-order-pack').value)$('quick-order-pack').value=packs[0];return;}
-  if(packs.length<2){target.innerHTML='';target.hidden=true;return;}
+  if(!packs.length){target.innerHTML='';target.hidden=true;return;}
+  if(packs.length===1&&!$('quick-order-pack').value)$('quick-order-pack').value=packs[0];
   target.hidden=false;
-  target.innerHTML=packs.map(pack=>`<button type="button" class="quick-pack-option" data-quick-pack="${escapeHtml(pack)}">${escapeHtml(pack)}</button>`).join('');
-  target.querySelectorAll('[data-quick-pack]').forEach(button=>button.onclick=()=>{const pack=button.dataset.quickPack,config=packSettingsFor(product,pack),supplier=configuredManualWholesaler(product,pack)||defaultOrderSupplier(product);$('quick-order-pack').value=pack;$('quick-order-lowest-price-compare').checked=config?!!config.lowestPriceCompare:!!product?.lowestPriceCompare;const select=$('quick-order-supplier');select.value=supplier&&[...select.options].some(option=>option.value===supplier)?supplier:'';select.dataset.manuallySelected='false';target.querySelectorAll('.quick-pack-option').forEach(option=>option.classList.toggle('selected',option===button));target.hidden=true;});
+  target.innerHTML=packs.map(pack=>{const selected=packSettingKey(pack)===packSettingKey($('quick-order-pack').value);return `<button type="button" class="quick-pack-option${selected?' selected':''}" data-quick-pack="${escapeHtml(pack)}" aria-pressed="${selected}">${escapeHtml(pack)}</button>`;}).join('');
+  target.querySelectorAll('[data-quick-pack]').forEach(button=>button.onclick=()=>{const pack=button.dataset.quickPack,config=packSettingsFor(product,pack),supplier=configuredManualWholesaler(product,pack)||defaultOrderSupplier(product);$('quick-order-pack').value=pack;$('quick-order-lowest-price-compare').checked=config?!!config.lowestPriceCompare:!!product?.lowestPriceCompare;const select=$('quick-order-supplier');select.value=supplier&&[...select.options].some(option=>option.value===supplier)?supplier:'';select.dataset.manuallySelected='false';target.querySelectorAll('.quick-pack-option').forEach(option=>{const selected=option===button;option.classList.toggle('selected',selected);option.setAttribute('aria-pressed',String(selected));});});
 }
 function renderQuickOrderSupplierOptions() {
   const select=$('quick-order-supplier'),selected=select.value;
@@ -702,7 +702,7 @@ function renderQuickOrderSupplierOptions() {
 }
 function resetQuickOrderDialog() {
   $('quick-order-form').reset();$('quick-order-dialog').querySelector('h2').textContent='주문 품목 직접 추가';$('quick-order-form').querySelector('[type="submit"]').textContent='주문에 추가';
-  $('quick-order-name').dataset.productId='';$('quick-order-product-results').innerHTML='';$('quick-order-product-results').hidden=true;$('quick-order-pack-options').innerHTML='';$('quick-order-quantity').value='1';$('quick-order-supplier').dataset.manuallySelected='false';renderQuickOrderSupplierOptions();
+  $('quick-order-name').dataset.productId='';$('quick-order-product-results').innerHTML='';$('quick-order-product-results').hidden=true;$('quick-order-pack-options').innerHTML='';$('quick-order-pack-options').hidden=true;$('quick-order-quantity').value='1';$('quick-order-supplier').dataset.manuallySelected='false';renderQuickOrderSupplierOptions();
 }
 function addQuickOrder(event) {
   event.preventDefault();
@@ -1793,7 +1793,7 @@ function bind() {
   $('quick-order-name').onkeydown=event=>{if(event.key!=='Enter')return;const target=$('quick-order-product-results'),option=target.querySelector('[data-quick-product]');if(target.hidden||!option)return;event.preventDefault();const product=exactQuickOrderProduct($('quick-order-name').value)||state.master.find(item=>item.id===option.dataset.quickProduct);if(product){applyQuickOrderProduct(product);$('quick-order-pack').focus();}};
   $('quick-order-name').onblur=()=>setTimeout(()=>{const input=$('quick-order-name'),target=$('quick-order-product-results');if(target.contains(document.activeElement))return;const product=exactQuickOrderProduct(input.value);if(product)applyQuickOrderProduct(product);else target.hidden=true;},120);
   $('quick-order-code').oninput=renderQuickOrderPackOptions;
-  $('quick-order-pack').onfocus=()=>renderQuickOrderPackOptions();$('quick-order-pack').onblur=()=>setTimeout(()=>{if(!$('quick-order-pack-options').contains(document.activeElement))$('quick-order-pack-options').hidden=true;},120);
+  $('quick-order-pack').onfocus=renderQuickOrderPackOptions;$('quick-order-pack').oninput=renderQuickOrderPackOptions;
   $('quick-order-supplier').onchange=()=>{const select=$('quick-order-supplier'),custom=select.value==='__new__';select.dataset.manuallySelected='true';$('quick-order-new-supplier').hidden=!custom;$('quick-order-new-supplier').required=custom;if(custom)$('quick-order-new-supplier').focus();};
   $('settings-form').onsubmit=e=>{e.preventDefault();saveSyncConfig();$('settings-dialog').close();toast('동기화 설정을 저장했습니다.');};
   $('sync-now').onclick=()=>saveSyncConfig();
