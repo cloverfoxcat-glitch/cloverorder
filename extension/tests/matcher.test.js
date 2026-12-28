@@ -66,6 +66,19 @@ test('기본 자동 우선순위는 청원양행 없이 네 거래처로 고정'
   assert.deepEqual(matcher.FALLBACK_ORDER, ['신덕', '지오팜', '티제이팜', '백제약품']);
 });
 
+test('유팜몰 탭은 SimpleOrder/상품검색 화면에서 메뉴 클릭을 건너뛰고 복구 주입 순서를 유지', () => {
+  const root = path.join(__dirname, '..');
+  const background = fs.readFileSync(path.join(root, 'background.js'), 'utf8');
+  const wholesale = fs.readFileSync(path.join(root, 'wholesale-content.js'), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  const vendorScripts = manifest.content_scripts.find(item => item.js.includes('wholesale-content.js')).js;
+  assert.ok(vendorScripts.indexOf('matcher-core.js') < vendorScripts.indexOf('wholesale-content.js'));
+  assert.match(background, /files:\['matcher-core\.js','wholesale-content\.js'\]/);
+  assert.match(background, /Receiving end does not exist/i);
+  assert.match(wholesale, /function hasUpharmProductSearch\(\)/);
+  assert.match(wholesale, /if \(simpleOrderPage\|\|query\('#list1 tbody'\)\|\|hasUpharmProductSearch\(\)\) return/);
+});
+
 let failed = 0;
 for (const { name, run } of tests) {
   try { run(); process.stdout.write(`✓ ${name}\n`); }

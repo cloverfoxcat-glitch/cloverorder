@@ -151,6 +151,33 @@ function isUpharmSimpleOrderTab(tab) {
   try { return new URL(tab.url).pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder'); }
   catch { return false; }
 }
+function isUpharmHomeTab(tab) {
+  try { return /^\/wosn\/shop\/home\/?$/i.test(new URL(tab.url).pathname); }
+  catch { return false; }
+}
+function isUnavailableWholesaleReceiver(error) {
+  return /receiving end does not exist|could not establish connection|no receiver|matcher-core\.js is not loaded|extension context invalidated/i.test(String(error?.message||error||''));
+}
+async function injectWholesaleScripts(tabId) {
+  await chrome.scripting.executeScript({target:{tabId},files:['matcher-core.js','wholesale-content.js']});
+}
+async function sendWholesaleMessage(tabId,message) {
+  try { return await chrome.tabs.sendMessage(tabId,message); }
+  catch (error) {
+    if(!isUnavailableWholesaleReceiver(error))throw error;
+    await injectWholesaleScripts(tabId);
+    await new Promise(resolve=>setTimeout(resolve,120));
+    return chrome.tabs.sendMessage(tabId,message);
+  }
+}
+async function isUpharmSimpleOrderSurface(tab) {
+  if(isUpharmSimpleOrderTab(tab))return true;
+  if(!isUpharmDomainTab(tab)||tab.status!=='complete')return false;
+  try {
+    const state=await sendWholesaleMessage(tab.id,{type:'CHECK_UPHARM_ORDER_TABLE'});
+    return !!(state?.tableReady||state?.searchReady);
+  } catch { return false; }
+}
 function isTjpDomainTab(tab) {
   try { const url=new URL(tab.url);return url.protocol==='https:'&&(url.hostname==='tjp.co.kr'||url.hostname.endsWith('.tjp.co.kr')); }
   catch { return false; }
@@ -205,9 +232,8 @@ function isUpharmDomainTab(tab) {
 }
 async function inspectUpharmOrderTable(tab) {
   if (isUpharmLoginTab(tab)) return { loginRequired: true, tab };
-  if (!isUpharmSimpleOrderTab(tab) || tab.status !== 'complete') return { loginRequired: false, tableReady: false, tab };
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['wholesale-content.js'] });
-  const state = await chrome.tabs.sendMessage(tab.id, { type: 'CHECK_UPHARM_ORDER_TABLE' });
+  if (tab.status !== 'complete') return { loginRequired: false, tableReady: false, tab };
+  const state = await sendWholesaleMessage(tab.id, { type: 'CHECK_UPHARM_ORDER_TABLE' });
   return { ...state, tab };
 }
 async function invokeUpharmShindeokMainWorld(tabId) {
@@ -243,11 +269,11 @@ async function waitForUpharmDestination(tabId, initialTabIds, timeoutMs = 15000)
       try {
         const state = await inspectUpharmOrderTable(candidate);
         if (state.loginRequired) return { ...candidate, cloverLoginRequired: true };
-        if (state.tableReady) return candidate;
+        if (state.tableReady||state.searchReady||state.simpleOrderPage) return candidate;
       } catch {}
     }
     if (!fallbackAttempted && Date.now() - startedAt >= 3000) {
-      const target = [...upharmCandidates, base].find(tab => tab && isUpharmDomainTab(tab) && tab.status === 'complete');
+      const target = [...upharmCandidates, base].find(tab => tab && isUpharmDomainTab(tab) && isUpharmHomeTab(tab) && tab.status === 'complete');
       if (target) {
         await invokeUpharmShindeokMainWorld(target.id).catch(() => false);
         fallbackAttempted = true;
@@ -261,20 +287,23 @@ async function enterUpharmSimpleOrder(tabId) {
   await waitForTab(tabId);
   let tab = await chrome.tabs.get(tabId);
   if (isUpharmLoginTab(tab)) return tab;
+  // A reusable tab already on SimpleOrder must go straight to product search;
+  // never run the W.O.S home menu redirect in this case.
+  if(isUpharmSimpleOrderTab(tab))return tab;
   const initialTabIds = new Set((await chrome.tabs.query({})).map(item => item.id));
   let current;
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['wholesale-content.js'] });
-    current = await chrome.tabs.sendMessage(tabId, { type: 'OPEN_UPHARM_SIMPLE_ORDER' });
+    current = await sendWholesaleMessage(tabId, { type: 'OPEN_UPHARM_SIMPLE_ORDER' });
   } catch (error) {
     throw new Error(`유팜몰 신덕약품 메뉴를 실행하지 못했습니다: ${error.message || '확장프로그램 통신 실패'}`);
   }
   if (current?.loginRequired) return { ...tab, cloverLoginRequired: true };
   if (!current?.ok) throw new Error(current?.error || '유팜몰 신덕약품 메뉴를 찾지 못했습니다.');
+  if(current?.searchReady)return tab;
   if (!current.tableReady) tab = await waitForUpharmDestination(tabId, initialTabIds, 15000);
   else tab = await chrome.tabs.get(tabId);
   if (isUpharmLoginTab(tab)) return tab;
-  if (!isUpharmSimpleOrderTab(tab)) throw new Error(`유팜몰 W.O.S 신덕약품 화면에 도달하지 못했습니다. 현재 주소: ${tab.url || '확인 불가'}`);
+  if (!await isUpharmSimpleOrderSurface(tab)) throw new Error(`유팜몰 W.O.S 신덕약품 화면에 도달하지 못했습니다. 현재 주소: ${tab.url || '확인 불가'}`);
   await chrome.windows.update(tab.windowId, { focused: true });
   await chrome.tabs.update(tab.id, { active: true });
   return tab;
@@ -304,9 +333,9 @@ async function sendLoginAssistToTab(tab) {
   if(!tab?.id||!loginAssistVendorName(tab.url))return;
   try {
     if(tab.status!=='complete')tab=await waitForTab(tab.id,45000);
-    await chrome.scripting.executeScript({target:{tabId:tab.id},files:['wholesale-content.js']});
+    await injectWholesaleScripts(tab.id);
     if(new URL(tab.url).hostname.toLocaleLowerCase('en')==='www.upharmmall.co.kr')try{await redirectLoggedInUpharmToShindeok(tab.id);}catch{}
-    await chrome.tabs.sendMessage(tab.id,{type:'RUN_VENDOR_LOGIN_ASSIST'});
+    await sendWholesaleMessage(tab.id,{type:'RUN_VENDOR_LOGIN_ASSIST'});
   } catch {}
 }
 async function redirectLoggedInUpharmToShindeok(tabId) {
@@ -344,8 +373,8 @@ async function focusLoginNotice(tabId,vendor) {
     const tab=await chrome.tabs.get(tabId);
     await chrome.windows.update(tab.windowId,{focused:true});
     await chrome.tabs.update(tabId,{active:true});
-    await chrome.scripting.executeScript({target:{tabId},files:['wholesale-content.js']});
-    await chrome.tabs.sendMessage(tabId,{type:'SHOW_VENDOR_LOGIN_NOTICE',vendor});
+    await injectWholesaleScripts(tabId);
+    await sendWholesaleMessage(tabId,{type:'SHOW_VENDOR_LOGIN_NOTICE',vendor});
   } catch {}
 }
 chrome.runtime.onStartup.addListener(async()=>{
@@ -376,9 +405,7 @@ function tabIsVendorOrderPage(tab,vendor) {
   try{return new URL(tab.url).origin===new URL(vendor.url).origin;}catch{return false;}
 }
 async function inspectSupplierTab(tabId,vendor) {
-  await chrome.scripting.executeScript({target:{tabId},files:['wholesale-content.js']});
-  try{return await chrome.tabs.sendMessage(tabId,{type:'CHECK_VENDOR_LOGIN',adapter:vendor.adapter||''});}
-  catch{await new Promise(resolve=>setTimeout(resolve,180));return chrome.tabs.sendMessage(tabId,{type:'CHECK_VENDOR_LOGIN',adapter:vendor.adapter||''});}
+  return sendWholesaleMessage(tabId,{type:'CHECK_VENDOR_LOGIN',adapter:vendor.adapter||''});
 }
 async function prepareSupplierTab(vendor,state) {
   const permission=originPattern(vendor.url);
@@ -470,16 +497,16 @@ async function processGroup(jobId, groupId) {
     if (vendor.adapter === 'upharm-wos' && (isUpharmLoginTab(tab) || tab.cloverLoginRequired)) {
       return setGroupLoginRequired(jobId, groupId, '[신덕] 로그인이 필요합니다.');
     }
-    if (!isUpharmSimpleOrderTab(tab) && vendor.adapter === 'upharm-wos') {
+    if (!await isUpharmSimpleOrderSurface(tab) && vendor.adapter === 'upharm-wos') {
       throw new Error(`유팜몰 간편주문 화면에 도달하지 못했습니다. 현재 주소: ${tab.url || '확인 불가'}`);
     }
     await chrome.tabs.update(tab.id, { active: true });
     await waitForTab(tab.id);
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['wholesale-content.js'] });
+    await injectWholesaleScripts(tab.id);
     await mutateGroup(jobId, groupId, g => { g.tabId = tab.id; g.message = '상품 검색 시작'; });
     const sendVendorQueue=async(orders,tjpOverlayRecoveryAttempt=false)=>{
       await setMainWorldDialogInterception(tab.id,true);
-      try{return await chrome.tabs.sendMessage(tab.id,{type:'RUN_VENDOR_QUEUE',adapter:vendor.adapter||'generic',jobId,groupId,supplier:group.supplier,orders,quoteOnly:!!group.quoteOnly,selectors:vendor.selectors||{},tjpOverlayRecoveryAttempt});}
+      try{return await sendWholesaleMessage(tab.id,{type:'RUN_VENDOR_QUEUE',adapter:vendor.adapter||'generic',jobId,groupId,supplier:group.supplier,orders,quoteOnly:!!group.quoteOnly,selectors:vendor.selectors||{},tjpOverlayRecoveryAttempt});}
       finally{await setMainWorldDialogInterception(tab.id,false).catch(()=>{});}
     };
     let result=await sendVendorQueue(group.orders);
@@ -492,7 +519,7 @@ async function processGroup(jobId, groupId) {
       const retryFrom=Math.max(0,Math.min(group.orders.length,result.tjpOverlayRecoveryFrom));
       await mutateGroup(jobId,groupId,g=>{g.message='티제이팜 검색 오버레이 복구 중 · 새로고침 후 1회 재시도';});
       await chrome.tabs.reload(tab.id);await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
-      await chrome.scripting.executeScript({target:{tabId:tab.id},files:['wholesale-content.js']});
+      await injectWholesaleScripts(tab.id);
       result=await sendVendorQueue(group.orders.slice(retryFrom),true);
     }
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');

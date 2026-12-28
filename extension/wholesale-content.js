@@ -1378,7 +1378,17 @@
   }
   async function ensureUpharmShindeokActive() {
     if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 필요합니다.' };
-    if (query('#list1 tbody')) return { ok: true };
+    const simpleOrderPage=location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder');
+    if (query('#list1 tbody')||hasUpharmProductSearch()) return { ok: true };
+    if(simpleOrderPage){
+      const deadline=Date.now()+15000;
+      while(Date.now()<deadline){
+        if(upharmLoginRequired())return {ok:false,loginRequired:true,error:'[신덕] 로그인이 필요합니다.'};
+        if(query('#list1 tbody')||hasUpharmProductSearch())return {ok:true};
+        await sleep(200);
+      }
+      return {ok:false,error:'유팜몰 간편주문 화면은 열렸지만 상품명/보험코드 검색창이 나타나지 않았습니다.'};
+    }
     const selected = [...document.querySelectorAll('#noton .menuinner.active')].some(el => el.dataset.corpid === 'SD');
     if (selected) {
       const deadline = Date.now() + 15000;
@@ -1404,7 +1414,7 @@
     return true;
   }
   function checkUpharmOrderTable() {
-    return { loginRequired: upharmLoginRequired(), tableReady: !!query('#list1 tbody'), url: location.href };
+    return { loginRequired: upharmLoginRequired(), tableReady: !!query('#list1 tbody'), searchReady:hasUpharmProductSearch(), simpleOrderPage:location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder'), url: location.href };
   }
   function findWosMenu() {
     const candidates = [...document.querySelectorAll('a,button,[role="tab"],[role="menuitem"],[onclick],li,div,span,strong')]
@@ -1420,9 +1430,18 @@
     const unique = [...new Set(candidates.map(el => el.closest('a,button,[role="tab"],[role="menuitem"],[onclick]') || el))];
     return unique.length === 1 ? unique[0] : null;
   }
-  async function openUpharmSimpleOrder() {
+  function hasUpharmProductSearch() {
+    if(query('#itemName'))return true;
+    const productInput=textInputs().some(input=>/상품명|보험코드|약품명|product|medicine|medname|itemname|insurance|edi/i.test(`${input.placeholder||''} ${input.name||''} ${input.id||''} ${input.getAttribute('aria-label')||''}`));
+    if(productInput)return true;
+    const labels=[...document.querySelectorAll('label,th,td,span,strong,b,div')].filter(el=>visible(el)&&/상품명|보험코드|약품명/i.test(String(el.textContent||'')));
+    return labels.some(label=>{let parent=label;for(let depth=0;parent&&depth<5;depth++,parent=parent.parentElement)if(textInputs(parent).some(input=>!input.closest('table tbody')))return true;return false;});
+  }
+  function openUpharmSimpleOrder() {
     if (upharmLoginRequired()) return { ok: false, loginRequired: true, error: '[신덕] 로그인이 필요합니다.' };
-    if (query('#list1 tbody')) return { ok: true, tableReady: true };
+    const simpleOrderPage=location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder');
+    if (simpleOrderPage||query('#list1 tbody')||hasUpharmProductSearch()) return { ok: true, tableReady: !!query('#list1 tbody'), searchReady:hasUpharmProductSearch(), simpleOrderPage };
+    if(!/^\/wosn\/shop\/home\/?$/i.test(location.pathname))return {ok:false,error:`신덕약품 메뉴 진입을 건너뛰었습니다. 현재 W.O.S 홈이 아닙니다 (${location.pathname||'/'}).`};
     const shindeok = upharmShindeokMenuItem();
     if (shindeok) {
       return { ok: true, clicked: clickUpharmShindeokMenu(shindeok), tableReady: !!query('#list1 tbody') };
@@ -1624,7 +1643,7 @@
       await upharmReportAll(message, orders, 'login_required', '[신덕] 로그인이 필요합니다.');
       return;
     }
-    if (!location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder')) {
+    if (!location.pathname.toLocaleLowerCase('en').includes('/wosn/shop/cust/simpleorder')&&!hasUpharmProductSearch()&&!query('#list1 tbody')) {
       await upharmReportAll(message, orders, 'manual_review', '유팜몰 간편주문 화면이 아닙니다. 수동 확인 필요');
       return;
     }
@@ -1734,9 +1753,7 @@
     }
     if(message?.type==='OPEN_UPHARM_SIMPLE_ORDER'){
       if(upharmLoginRequired()){reply({ok:false,loginRequired:true,error:'[신덕] 로그인이 필요합니다.'});return;}
-      const tableReady=!!query('#list1 tbody');
-      void openUpharmSimpleOrder().catch(error=>logAutoLogin('skipped',`order-menu-error:${error?.name||'Error'}`));
-      reply({ok:true,tableReady});return;
+      try{reply(openUpharmSimpleOrder());}catch(error){reply({ok:false,error:error?.message||'유팜몰 신덕약품 메뉴 확인 실패'});}return;
     }
     if(message?.type==='CHECK_UPHARM_ORDER_TABLE'){
       try{reply(checkUpharmOrderTable());}catch(error){reply({loginRequired:false,tableReady:false,error:error?.message||'주문 화면 확인 실패'});}return;
