@@ -252,7 +252,7 @@
     return /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(detail)
       || /실패사유\s*:\s*(?:검색0건|보험코드불일치|규격불일치|재고0품절)/i.test(detail)
       || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(detail)
-      || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|검색\s*0\s*건|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(detail)
+      || /(?:검색(?:건수)?\s*[:：]?\s*0(?:\s*건)?|검색0건|검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(detail)
       || /티제이팜\s*#overlay_1.*(?:타임아웃|재시도\s*실패)/i.test(detail)
       || /(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장).{0,100}(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다|후보가\s*여러|단일\s*후보가\s*없)|(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다).{0,100}(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장)|No\s+tab\s+with\s+id|일치\s*행\s*없음|일치행없음|검색건수\s*:\s*0/i.test(detail);
   }
@@ -329,25 +329,28 @@
     }
     throw new Error('#overlay_1 조회중 오버레이가 15초 안에 사라지지 않았습니다.');
   }
-  async function waitForTjpSearch(previousSignature,timeoutMs=15000) {
-    const started=Date.now(),deadline=started+timeoutMs;let changed=false,lastSignature=null,stablePasses=0;
+  async function waitForTjpSearch(previousSignature,order,timeoutMs=10000) {
+    const started=Date.now(),deadline=started+timeoutMs;let changed=false,sawLoading=false,clearedSince=0,lastSignature=null,stablePasses=0;
     while(Date.now()<deadline){
-      const loading=visible(query('#overlay_1'));
+      const loading=visible(query('#overlay_1'))||visible(query('#table_id_1_processing'));
+      if(loading){sawLoading=true;clearedSince=0;}else if(sawLoading&&!clearedSince)clearedSince=Date.now();
       const signature=tjpTableSignature();if(signature!==previousSignature)changed=true;
-      if(!loading&&changed){
+      const stableAfterLoading=sawLoading&&!loading&&clearedSince&&Date.now()-clearedSince>=350;
+      const exactCodeReady=!!normalizeInsuranceCode(order?.code)&&tjpRows().some(row=>normalizeInsuranceCode(textOf(row.querySelectorAll(':scope > td')[4]))===normalizeInsuranceCode(order.code));
+      if(!loading&&(changed||stableAfterLoading||exactCodeReady)){
         stablePasses=signature===lastSignature?stablePasses+1:0;
-        if(stablePasses>=2){await sleep(120);return;}
+        if(stablePasses>=2){await sleep(100);return;}
       }
       lastSignature=signature;await sleep(120);
     }
     throw new Error('#overlay_1 검색 로딩이 끝나지 않았습니다. 티제이팜 화면을 확인하세요.');
   }
-  async function searchTjpProducts(queryText) {
+  async function searchTjpProducts(queryText,order) {
     const nameField=query('#search_name_1'),searchField=query('#search_name_2'),searchButton=query('#search_div_1 button');
     if(!nameField||!searchField||!searchButton||!visible(searchField)||!visible(searchButton)||searchButton.disabled)throw new Error('티제이팜 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
     await waitForTjpOverlayClear();
     setField(nameField,'');setField(searchField,queryText);
-    const previousSignature=tjpTableSignature();searchButton.click();await waitForTjpSearch(previousSignature);
+    const previousSignature=tjpTableSignature();searchButton.click();await waitForTjpSearch(previousSignature,order);
     await waitForTjpOverlayClear();
     const rows=tjpRows();
     const empty=rows.some(row=>row.querySelector('.dataTables_empty'));
