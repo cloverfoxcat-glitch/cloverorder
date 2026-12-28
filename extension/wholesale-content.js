@@ -110,7 +110,7 @@
       .replace(/(?:연질캡슐|캡슐제|캡슐|정제|정|연고|크림|로션|겔|젤|시럽|액제|액|주사제|주사|패치|흡입제|산제|산|tablet|capsule|ointment|cream|lotion|gel|syrup)$/i,'').trim();
   }
   function orderedSupplierSearchTerms(order,customTerms=null) {
-    const rawNames=[order?.name,...(order?.aliases||[])],manualTerms=[order?.manualSearchTerm,...(customTerms||[])].filter(Boolean);
+    const rawNames=[order?.name,...(order?.aliases||[])],manualTerms=[order?.manualSearchTerm,...(customTerms||[])].filter(Boolean),codeTerm=normalizeInsuranceCode(order?.code);
     const basic=[...rawNames,...manualTerms].map(sanitizeSupplierSearchTerm).filter(Boolean);
     const withoutDose=rawNames.map(value=>String(value||'').normalize('NFKC')
       .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)|\{[^}]*(?:\}|$)/g,' ')
@@ -122,7 +122,7 @@
     const full=rawNames.map(sanitizeSupplierSearchTerm).filter(Boolean),expanded=full.flatMap(medicineNameVariants),aliases=drugNameSearchTerms(order);
     // All suppliers share the same ordered stages: cleaned original, compact
     // dose-free name, then short formulation-free Korean core and prefix.
-    return [...new Set([...basic,...withoutDose,...core,...prefix,...Matcher.searchTerms(order,customTerms),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
+    return [...new Set([...(codeTerm?[codeTerm]:[]),...basic,...withoutDose,...core,...prefix,...Matcher.searchTerms(order,customTerms),...expanded,...aliases].map(sanitizeSupplierSearchTerm).filter(value=>value&&(/[\p{L}]/u.test(value)||/^\d{6,}$/.test(value))) )];
   }
   async function searchOrderRows(order,search,matchRows,{codeFirst=false,valid=()=>true,rowsOf=result=>result?.rows||[],terms:customTerms=null,exactTerms=false,retrySearchError=null,maxSearchRetries=0,searchRetryDelayMs=1500,onSearchRetry=null}={}) {
     const terms=[...new Set((exactTerms?(customTerms||[]):orderedSupplierSearchTerms(order,customTerms)).map(sanitizeSupplierSearchTerm).filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))&&valid(term)))];
@@ -262,7 +262,7 @@
       || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(detail)
       || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|검색\s*0\s*건|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(detail)
       || /티제이팜\s*#overlay_1.*(?:타임아웃|재시도\s*실패)/i.test(detail)
-      || /(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장).{0,100}(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다|후보가\s*여러|단일\s*후보가\s*없)|(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다).{0,100}(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장)|No\s+tab\s+with\s+id/i.test(detail);
+      || /(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장).{0,100}(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다|후보가\s*여러|단일\s*후보가\s*없)|(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다).{0,100}(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장)|No\s+tab\s+with\s+id|일치\s*행\s*없음|일치행없음|검색건수\s*:\s*0/i.test(detail);
   }
   async function runQueue(message) {
     const s = message.selectors || {};
@@ -925,7 +925,8 @@
     // strength without spaces. Try compact forms as well, then ensure the
     // formulation-stripped core names are present as short fallbacks.
     const compact=[...staged,...drugNameSearchTerms(order)].map(term=>sanitizeSupplierSearchTerm(term).replace(/\s+/g,''));
-    return [...new Set([...compact,...staged].filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))))];
+    const codeTerm=normalizeInsuranceCode(order?.code);
+    return [...new Set([...(codeTerm?[codeTerm]:[]),...compact,...staged].filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))))];
   }
   function matchChungoneRows(rows,order) {
     const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')],name=textOf(cells[1]),pack=preferredPackSpecification(textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),name),codes=chungoneRowInsuranceCodes(row);return {row,company:textOf(cells[0]),name,pack,code:codes[0]||'',codes,stock:chungoneStock(row)};}).filter(item=>visible(item.row));
@@ -1126,7 +1127,7 @@
         const nameField=query('#item_name'),pharmacyField=query('#pharm_name'),form=query('form[name="f2"]'),submit=query('input.btn_order_small2',form||document);
         if(!nameField||!pharmacyField||!form||!submit||submit.disabled)throw new Error('지오팜 약품명 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
         setField(pharmacyField,'');
-        const codeTerm=String(order.code||'').trim(),searched=await searchOrderRows(order,async term=>{
+        const codeTerm=normalizeInsuranceCode(order.code),searched=await searchOrderRows(order,async term=>{
           if(!validGeopharmName(term)&&term!==codeTerm)return null;
           const safeTerm=sanitizeSupplierSearchTerm(term);if(!validGeopharmName(safeTerm)&&safeTerm!==codeTerm)return null;
           const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);setField(nameField,safeTerm);

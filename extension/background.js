@@ -126,7 +126,7 @@ function supplierFallbackReason(detail) {
     || /실패사유\s*:\s*(?:검색0건|보험코드불일치|규격불일치|재고0품절)/i.test(String(detail||''))
     || /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(String(detail||''))
     || /(?:검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(String(detail||''))
-    || /(?:일치\s*(?:행|후보|상품).*(?:없|찾지\s*못|여러)|보험코드.*불일치|함량.*불일치|규격.*불일치|후보.*(?:여러\s*개|\d+\s*행)|여러\s*행.*(?:일치|후보)|(?:보험코드|상품명|약품명|함량|규격).*(?:불일치|일치하지|찾지\s*못|여러\s*개|후보가\s*없)|No\s+tab\s+with\s+id)/i.test(String(detail||''));
+    || /(?:일치\s*(?:행|후보|상품).*(?:없|찾지\s*못|여러)|보험코드.*불일치|함량.*불일치|규격.*불일치|후보.*(?:여러\s*개|\d+\s*행)|여러\s*행.*(?:일치|후보)|(?:보험코드|상품명|약품명|함량|규격).*(?:불일치|일치하지|찾지\s*못|여러\s*개|후보가\s*없)|No\s+tab\s+with\s+id|일치\s*행\s*없음|일치행없음|검색건수\s*:\s*0)/i.test(String(detail||''));
 }
 function compactQuoteFailure(detail) {
   const text=String(detail||'').replace(/\s+/g,' ').trim();
@@ -630,9 +630,9 @@ async function processJob(jobId) {
       const priority=fallbackOrder;
       const normalizedPriority=[...new Set(priority.map(name=>vendorFor(currentState.vendors,name)?.adapter||String(name).replace(/[\s._-]/g,'').toLowerCase()))];
       const originalAdapter=vendorFor(currentState.vendors,storedGroup.supplier)?.adapter||String(storedGroup.supplier).replace(/[\s._-]/g,'').toLowerCase();
-      const start=normalizedPriority.indexOf(originalAdapter),ordered=[...(start>=0?normalizedPriority.slice(start+1):normalizedPriority)];
+      const start=normalizedPriority.indexOf(originalAdapter),ordered=start>=0?[...normalizedPriority.slice(start+1),...normalizedPriority.slice(0,start)]:normalizedPriority;
       const attempted=new Set([...(original.attemptedSuppliers||[]).map(name=>vendorFor(currentState.vendors,name)?.adapter||String(name).replace(/[\s._-]/g,'').toLowerCase()),originalAdapter]);
-      const attempts=[];let recovered=false;
+      const attempts=[`${storedGroup.supplier}: ${original.message||'최초 거래처 실패'}`];let recovered=false,eligibleComplete=true;
       for(const adapter of ordered){
         if(attempted.has(adapter))continue;
         const supplier=fallbackOrder.find(name=>(vendorFor(currentState.vendors,name)?.adapter||'')===adapter)||adapter;
@@ -649,11 +649,12 @@ async function processJob(jobId) {
           recovered=true;break;
         }
         attempts.push(`${supplier}: ${result?.message||'안전 매칭/담기 실패'}`);
-        if(result?.status!=='login_required'&&!supplierFallbackReason(result?.message||''))break;
+        if(result?.status==='login_required'){eligibleComplete=false;continue;}
+        if(!supplierFallbackReason(result?.message||'')){eligibleComplete=false;break;}
       }
       if(!recovered){
         const finalState=await readState(),finalJob=finalState.jobs.find(item=>item.id===jobId),finalGroup=finalJob?.groups.find(item=>item.id===initialGroup.id),finalOrder=finalGroup?.orders.find(item=>item.id===original.id);
-        if(finalOrder){finalOrder.status='manual_review';finalOrder.attemptedSuppliers=[...attempted];finalOrder.message=`기존 도매처 실패 후 우선순위 대체도매처도 안전 조건으로 담지 못했습니다. ${attempts.join(' · ')||'시도할 미처리 도매처가 없습니다.'}`.slice(0,240);await writeState(finalState);await reportItemToApp(finalJob,finalOrder,finalGroup.supplier);}
+        if(finalOrder){const allFallbackSuppliersAttempted=eligibleComplete&&normalizedPriority.every(adapter=>attempted.has(adapter));finalOrder.status=allFallbackSuppliersAttempted?'failed':'manual_review';finalOrder.retryable=allFallbackSuppliersAttempted;finalOrder.attemptedSuppliers=[...attempted];finalOrder.message=`${allFallbackSuppliersAttempted?'4곳 최종 실패':'자동 폴백 중단'}(검색0건·일치 행 없음·규격/코드 불일치·재고0 포함). ${attempts.join(' · ')}`.slice(0,1000);await writeState(finalState);await reportItemToApp(finalJob,finalOrder,finalGroup.supplier);}
       }
     }
   }

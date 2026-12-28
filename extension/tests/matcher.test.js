@@ -49,6 +49,22 @@ test('아셀리온: 제형/숫자 단계 폴백어 생성', () => {
   assert.ok(stages.prefix.some(term => term.startsWith('아셀')));
 });
 
+test('보험코드 검색이 거래처 공통 검색어의 첫 단계이고 이름 폴백이 유지됨', () => {
+  const wholesale = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
+  assert.match(wholesale, /\[\.\.\.\(codeTerm\?\[codeTerm\]:\[\]\),\.\.\.basic,\.\.\.withoutDose,\.\.\.core/);
+  assert.match(wholesale, /\[\.\.\.\(codeTerm\?\[codeTerm\]:\[\]\),\.\.\.compact,\.\.\.staged\]/);
+});
+
+test('전체 품절은 네 거래처 순환 폴백 완료 후에만 확정', () => {
+  const root = path.join(__dirname, '..');
+  const background = fs.readFileSync(path.join(root, 'background.js'), 'utf8');
+  const web = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+  assert.match(background, /allFallbackSuppliersAttempted=eligibleComplete&&normalizedPriority\.every/);
+  assert.match(background, /finalOrder\.retryable=allFallbackSuppliersAttempted/);
+  assert.match(web, /fallbackSequence=currentIndex>=0\?\[\.\.\.priority\.slice\(currentIndex\+1\),\.\.\.priority\.slice\(0,currentIndex\)\]/);
+  assert.match(web, /order\.status='전 도매처 품절'/);
+});
+
 test('보험코드 불일치는 같은 이름/규격이어도 절대 선택하지 않음', () => {
   const result = matcher.matchRows({ name: '동일약품 10mg', code: '111111111', pack: '30T' }, [
     { name: '동일약품 10mg', code: '222222222', pack: '30T', stock: 99 }
