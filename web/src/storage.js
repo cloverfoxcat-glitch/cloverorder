@@ -1,5 +1,36 @@
 // Shared browser scope: storage. Built together as one classic script.
 
+// 로컬·방별 제한된 유입 이력. 기존 주문의 관찰과 실제 입력을 구분하며 주문을 만들지 않는다.
+function recordOrderArrival(source, order, previous, roomKey) {
+  const code = insuranceCodeDigits(order?.code);
+  if (!roomKey || (code ? code !== '693902650' : canonical(order?.name) !== canonical('아셀리온캡슐 100mg'))) return;
+  try {
+    const safeId = value => /^[A-Za-z0-9-]{1,80}$/.test(String(value || '')) ? String(value) : '[비표준 ID]',
+      snapshot = item => item ? {
+        pack: /^\d+C$/i.test(normalizeOrderPack(item.pack)) ? normalizeOrderPack(item.pack).toUpperCase() : '미지정/기타',
+        quantity: Number(item.quantity) || 0,
+        supplier: ['신덕','지오팜','티제이팜','백제약품','청원양행'].includes(item.supplier) ? item.supplier : '기타/미지정',
+        status: ['확정','검토 필요','거래처 확인 필요','전 도매처 품절','장바구니 담기 완료'].includes(item.status) ? item.status : '기타',
+        carted: !!item.cartedAt,
+      } : null,
+      sources = ['cache-restore','outbox-restore','incoming-restore','quick-entry','barcode-entry','incoming-insert','barcode-merge','remote-merge','remote-snapshot','catalog-identity'],
+      event = { source: sources.includes(source) ? source : 'unknown', orderId: safeId(order.id), code: '693902650', current: snapshot(order), previous: snapshot(previous) },
+      key = `cloverorder.arrival-trace.v1:${roomKey}`,
+      stored = JSON.parse(localStorage.getItem(key) || '[]'),
+      history = Array.isArray(stored) ? stored.slice(-79) : [],
+      last = history.at(-1), signature = JSON.stringify(event);
+    if (last?.signature === signature) { last.seen = (Number(last.seen) || 1) + 1; last.at = Date.now(); }
+    else history.push({ ...event, signature, seen: 1, at: Date.now(), webBuild: 'arrival-null-review-0.1.60' });
+    localStorage.setItem(key, JSON.stringify(history));
+  } catch { /* 진단 저장 실패가 주문 처리나 저장을 막지 않는다. */ }
+}
+function orderArrivalTrace(order) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(`cloverorder.arrival-trace.v1:${state.syncConfig.roomKey}`) || '[]');
+    return Array.isArray(stored) ? stored.filter(entry => entry.orderId === String(order.id)).slice(-12).map(({signature,...entry}) => entry) : [];
+  } catch { return []; }
+}
+
 function loadCachedOrders(roomKey) {
   try {
     const rows = JSON.parse(localStorage.getItem(`${ORDER_CACHE_PREFIX}${roomKey}`) || '[]');
@@ -50,6 +81,7 @@ function loadLocalOrders(roomKey, tombstones) {
   for (const row of pending)
     if (!tombstones.has(row.order.id) && shouldShowOrderOnTodayScreen(row.order))
       byId.set(row.order.id, normalizeStoredOrder(row.order));
+  for (const order of byId.values()) recordOrderArrival(pendingIds.has(order.id) ? 'outbox-restore' : 'cache-restore', order, null, roomKey);
   const pendingRows = pending
     .map((row) => byId.get(row.order.id))
     .filter(Boolean)
@@ -58,9 +90,9 @@ function loadLocalOrders(roomKey, tombstones) {
 }
 
 function loadIncomingOrderQueue(roomKey) {
-  return loadOrderOutboxState(roomKey)
-    .incoming.filter((order) => order?.id)
-    .map(normalizeStoredOrder);
+  const incoming = loadOrderOutboxState(roomKey).incoming.filter(order => order?.id).map(normalizeStoredOrder);
+  for (const order of incoming) recordOrderArrival('incoming-restore', order, null, roomKey);
+  return incoming;
 }
 
 function loadOrderTombstones(roomKey) {
@@ -109,6 +141,7 @@ function markCartRequests(orders) {
       expiresAt: now + CART_REQUEST_TTL_MS,
       supplier: normalizeOrderSupplier(order.supplier),
       lowestPriceCompare: orderNeedsLowestPriceCompare(order),
+      executionVersion: state.extensionVersion || '',
     };
   for (const [id, request] of Object.entries(requests))
     if (
@@ -133,6 +166,14 @@ function clearCartRequest(orderId) {
   const requests = loadPendingCartRequests();
   if (!Object.hasOwn(requests, orderId)) return;
   delete requests[orderId];
+  savePendingCartRequests(requests);
+}
+
+function retireCartRequest(orderId) {
+  const requests = loadPendingCartRequests();
+  if (!requests[orderId]) return;
+  requests[orderId].expiresAt = Date.now() - 1;
+  requests[orderId].retired = true;
   savePendingCartRequests(requests);
 }
 

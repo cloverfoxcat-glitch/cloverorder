@@ -105,6 +105,7 @@ function addScannedProduct(product, scanCode) {
     updatedAt: new Date().toISOString(),
   };
   prepareIncomingOrder(order);
+  recordOrderArrival('barcode-entry', order, null, state.syncConfig.roomKey);
   queueIncomingOrders([order]);
   setDesktopBarcodeStatus(`✅ 인식됨 · ${product.name} · 주문 목록에 반영됨`);
   return order;

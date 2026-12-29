@@ -401,6 +401,8 @@ async function retryOrderFromError(
 ) {
   const order = state.orders.find((item) => String(item.id) === String(id));
   if (!order) return;
+  if (errorResolutionKind(order) === 'cart-confirmation' &&
+    !window.confirm('담김 여부가 불확실한 품목입니다. 거래처에서 미반영을 직접 확인했고 다시 담기를 실행할까요?')) return;
   if (!(await ensureExtensionConnection()))
     return toast('확장프로그램이 연결된 뒤 다시 시도해주세요.');
   const targetSupplier = normalizeOrderSupplier(supplier || order.supplier);

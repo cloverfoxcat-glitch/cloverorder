@@ -3,11 +3,11 @@ const { randomUUID } = require('node:crypto');
 const vm = require('node:vm');
 const { test } = require('node:test');
 
-function app() {
-  const storage = new Map(), elements = new Map();
+function app(initialEntries = []) {
+  const storage = new Map(initialEntries), elements = new Map();
   const element = id => {
     if (!elements.has(id)) elements.set(id, {
-      value: '', dataset: {}, options: [], innerHTML: '', textContent: '', classList: { toggle() {}, add() {}, remove() {} },
+      value: '', dataset: {}, options: [], innerHTML: '', textContent: '', style: {}, classList: { toggle() {}, add() {}, remove() {} },
       setAttribute() {}, querySelectorAll: () => [], close() {},
     });
     return elements.get(id);
@@ -26,6 +26,7 @@ function app() {
   run(`
     saveMaster=()=>{}; persistUnitPrices=()=>{};
     state.master=[normalizeProduct({id:'aselion',name:'아셀리온캡슐 100mg',code:'693902650',packs:['100C','30C','300C'],supplier:'신덕'})];
+    state.extensionEvidenceProtocol=1;
     state.orders=['30C','300C'].map((pack,index)=>({id:'order-'+index,productId:'aselion',code:'693902650',name:'아셀리온캡슐 100mg',pack,customPack:pack,quantity:1,supplier:'신덕',orderType:'manual',status:'확정',workDate:todayLocal(),updatedAt:new Date().toISOString()}));
   `);
   return { context, run, json, element, storage };
@@ -368,7 +369,7 @@ test('청원 완료 응답을 놓쳐도 동일 작업 영수증으로 대기에�
   const {run,json,element}=app();
   run(`repairAselionCatalog();for(const order of state.orders)order.supplier='청원양행';markCartRequests(state.orders);const requests=loadPendingCartRequests();for(const request of Object.values(requests)){request.jobId='job';request.expiresAt=Date.now()-1;}savePendingCartRequests(requests);updateBottomBar();`);
   const count=element('cart-order-count').textContent;
-  run(`extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{jobId:'job',orderId:'order-0',supplier:'청원양행',status:'carted',cartConfirmed:true,code:'693902650',pack:'30C',quantity:1}]}});updateBottomBar();`);
+  run(`extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{jobId:'job',orderId:'order-0',supplier:'청원양행',status:'carted',cartConfirmed:true,cartProof:{kind:'quantity_delta',code:'693902650',pack:'30C',quantity:1},code:'693902650',pack:'30C',quantity:1}]}});updateBottomBar();`);
   assert.equal(run('state.orders[0].cartedAt'),run('todayLocal()'));
   assert.equal(run('state.orders[1].cartedAt||""'),'');
   assert.deepEqual(json('state.orders.map(o=>[o.pack,o.quantity,orderPrice(o).price])'),[['30C',1,5370],['300C',1,53700]]);
@@ -378,7 +379,7 @@ test('청원 완료 응답을 놓쳐도 동일 작업 영수증으로 대기에�
 
 test('청원 완료 재조회는 다른 작업·코드·규격·수량 및 이미 완료된 주문에 적용하지 않음',()=>{
   const {run}=app();
-  run(`repairAselionCatalog();state.orders[0].supplier='청원양행';markCartRequests([state.orders[0]]);const requests=loadPendingCartRequests();requests['order-0'].jobId='job';savePendingCartRequests(requests);globalThis.receipt={jobId:'job',orderId:'order-0',supplier:'청원양행',status:'carted',cartConfirmed:true,code:'693902650',pack:'30C',quantity:1};`);
+  run(`repairAselionCatalog();state.orders[0].supplier='청원양행';markCartRequests([state.orders[0]]);const requests=loadPendingCartRequests();requests['order-0'].jobId='job';savePendingCartRequests(requests);globalThis.receipt={jobId:'job',orderId:'order-0',supplier:'청원양행',status:'carted',cartConfirmed:true,cartProof:{kind:'quantity_delta',code:'693902650',pack:'30C',quantity:1},code:'693902650',pack:'30C',quantity:1};`);
   for(const changed of [{jobId:'old'},{code:'999999999'},{pack:'300C'},{quantity:2},{cartConfirmed:false}]){
     run(`extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{...receipt,...${JSON.stringify(changed)}}]}});`);
     assert.equal(run('state.orders[0].cartedAt||""'),'');
@@ -420,7 +421,7 @@ test('다른 규격의 이전 재고 기록이나 수량 수정 전 기록은 �
 
 test('백제 실로탄 100T의 놓친 완료 응답은 재전송 없이 완료로 복구',()=>{
   const {run}=app();
-  run(`state.orders=[{...state.orders[0],id:'silotan',name:'실로탄정 100mg',code:'111111111',pack:'100T',quantity:1,supplier:'백제약품',extensionMessage:'백제약품 담기 확인 필요'}];markCartRequests(state.orders);const requests=loadPendingCartRequests();requests.silotan.jobId='job';requests.silotan.expiresAt=Date.now()-1;savePendingCartRequests(requests);globalThis.sent=0;window.postMessage=()=>sent++;extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{jobId:'job',orderId:'silotan',supplier:'백제약품',status:'carted',cartConfirmed:true,code:'111111111',pack:'100T',quantity:1}]}});`);
+  run(`state.orders=[{...state.orders[0],id:'silotan',name:'실로탄정 100mg',code:'111111111',pack:'100T',quantity:1,supplier:'백제약품',extensionMessage:'백제약품 담기 확인 필요'}];markCartRequests(state.orders);const requests=loadPendingCartRequests();requests.silotan.jobId='job';requests.silotan.expiresAt=Date.now()-1;savePendingCartRequests(requests);globalThis.sent=0;window.postMessage=()=>sent++;extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{jobId:'job',orderId:'silotan',supplier:'백제약품',status:'carted',cartConfirmed:true,cartProof:{kind:'quantity_delta',code:'111111111',pack:'100T',quantity:1},code:'111111111',pack:'100T',quantity:1}]}});`);
   assert.equal(run('state.orders[0].status'),'장바구니 담기 완료');assert.equal(run('state.orders[0].pack'),'100T');assert.equal(run('sent'),0);
 });
 
@@ -434,7 +435,7 @@ test('백제·청원의 실제 담기 확인 오류는 수동 확인 필요 문�
 
 test('옛 대기 진단에서 검증된 결과만 복구하고 규격 변경·삭제된 주문은 완료로 바꾸지 않음',()=>{
   const {run,json}=app();
-  run(`state.orders[0].supplier='청원양행';globalThis.expected=cartDiagnosticOrder(state.orders[0]);globalThis.receipt={jobId:'old-job',orderId:'order-0',supplier:'청원양행',code:'693902650',pack:'30C',quantity:1,status:'carted',cartConfirmed:true};globalThis.sent=0;window.postMessage=()=>sent++;`);
+  run(`state.orders[0].supplier='청원양행';globalThis.expected=cartDiagnosticOrder(state.orders[0]);globalThis.receipt={jobId:'old-job',orderId:'order-0',supplier:'청원양행',code:'693902650',pack:'30C',quantity:1,status:'carted',cartConfirmed:true,cartProof:{kind:'quantity_delta',code:'693902650',pack:'30C',quantity:1}};globalThis.sent=0;window.postMessage=()=>sent++;`);
   assert.equal(run(`applyVerifiedCartDiagnostic(state.orders[0],expected,{receipt:{...receipt,pack:'300C'}})`),false);
   assert.equal(run(`applyVerifiedCartDiagnostic(state.orders[0],expected,{receipt})`),true);
   assert.equal(run('state.orders[0].cartedAt'),run('todayLocal()'));assert.equal(run('sent'),0);
@@ -533,7 +534,7 @@ test('청원·백제 옛 담기 확인 대기는 자동 읽기 재확인으로 �
   const { run, json } = app();
   run(`repairAselionCatalog();globalThis.sentQueues=0;globalThis.checked=[];window.postMessage=()=>sentQueues++;
     state.orders.forEach((order,index)=>{order.supplier=index?'백제약품':'청원양행';order.status='거래처 확인 필요';order.extensionMessage='장바구니 반영을 확인하지 못했습니다.';});
-    requestCartDiagnostic=async expected=>{checked.push(expected.id);return {receipt:{jobId:'verified-job',orderId:expected.id,supplier:expected.supplier,code:expected.code,pack:expected.pack,quantity:expected.quantity,status:'carted',cartConfirmed:true}};};`);
+    requestCartDiagnostic=async expected=>{checked.push(expected.id);return {receipt:{jobId:'verified-job',orderId:expected.id,supplier:expected.supplier,code:expected.code,pack:expected.pack,quantity:expected.quantity,status:'carted',cartConfirmed:true,cartProof:{kind:'quantity_delta',code:expected.code,pack:expected.pack,quantity:expected.quantity}}};};`);
   await run('recheckUnconfirmedCarts()');
   assert.equal(run('state.orders.every(order=>!!order.cartedAt)'), true);
   assert.deepEqual(json('checked'), ['order-0','order-1']);
@@ -551,4 +552,154 @@ test('자동 재확인은 검색·토큰·로딩 오류나 진행 중 주문을 
   run(`state.orders[0].extensionMessage='장바구니 반영을 확인하지 못했습니다.';markCartRequests([state.orders[0]]);`);
   await run('recheckUnconfirmedCarts()');
   assert.equal(run('checked'),0);
+});
+
+test('전체 담기는 담김 불확실 품목을 보존하고 연속 호출도 한 번만 전달', async () => {
+  const {run,json}=app();
+  run(`globalThis.payloads=[];ensureExtensionConnection=async()=>true;window.postMessage=message=>payloads.push(message);state.orders[0].extensionMessage='장바구니 반영을 확인하지 못했습니다.';`);
+  await run('Promise.all([sendCartOrders(state.orders),sendCartOrders(state.orders)])');
+  assert.deepEqual(json('payloads.map(message=>message.orders.map(order=>order.id))'),[['order-1']]);
+  assert.equal(run('state.orders[0].cartedAt'),undefined);
+});
+
+test('부분 재주문 수량과 실제 처리 버전은 Supabase 저장·수신 후에도 보존', () => {
+  const {run,json}=app();
+  run(`Object.assign(state.orders[0],{quantity:3,retryQuantity:1,pendingDuplicateMerge:true,extensionAttemptVersion:'0.1.59',extensionAttemptJobId:'test-job',extensionAttemptAt:12345});
+    globalThis.row=orderToRow(state.orders[0]);state.orders=[];globalThis.received=remoteOrder(row);`);
+  assert.deepEqual(json('[received.quantity,received.retryQuantity,received.pendingDuplicateMerge,received.extensionAttemptVersion,received.extensionAttemptJobId]'),[3,1,true,'0.1.59','test-job']);
+  assert.equal(run("received.status.includes('[RETRY:')||received.status.includes('[EXT:')"),false);
+  run(`row.status=row.status.replace('[RETRY:1]','[RETRY:999]');globalThis.invalid=remoteOrder(row);`);
+  assert.equal(run('invalid.retryQuantity'),undefined);
+});
+
+test('기존 오류에 현재 연결 버전을 소급 부여하지 않음',()=>{
+  const {run}=app();
+  run(`state.extensionVersion='0.1.59';state.orders[0].extensionMessage='과거 오류';`);
+  assert.match(run('buildCartDiagnostic(state.orders[0],cartDiagnosticOrder(state.orders[0]),{}).attemptVersion'),/미기록/);
+  assert.equal(run('state.orders[0].extensionAttemptVersion'),undefined);
+});
+
+
+test('증가 증거 없는 옛 완료 플래그는 실시간 응답·재조회·진단에서 모두 대기 보존',()=>{
+  for(const mode of ['live','receipt','diagnostic']){
+    const {run}=app();
+    run(`state.orders=[state.orders[0]];markCartRequests(state.orders);globalThis.expected=cartDiagnosticOrder(state.orders[0]);globalThis.receipt={jobId:'job',orderId:'order-0',supplier:'신덕',code:'693902650',pack:'30C',quantity:1,status:'carted',cartConfirmed:true};const requests=loadPendingCartRequests();requests['order-0'].jobId='job';savePendingCartRequests(requests);`);
+    if(mode==='diagnostic')assert.equal(run('applyVerifiedCartDiagnostic(state.orders[0],expected,{receipt})'),false);
+    else run(`extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',${mode==='receipt'?"type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[receipt]":"...receipt,type:'CLOVERORDER_ITEM_STATUS'"}}});`);
+    assert.equal(run('state.orders[0].cartedAt||""'),'');
+    assert.equal(run('state.orders.length'),1);
+    assert.equal(run('state.orders[0].quantity'),1);
+  }
+});
+
+test('증거 규약 없는 실행 확장에는 담기 요청을 보내지 않음',async()=>{
+  const {run}=app();
+  run(`ensureExtensionConnection=async()=>true;state.extensionEvidenceProtocol=0;state.extensionVersion='0.1.26';globalThis.sent=0;window.postMessage=()=>sent++;`);
+  await run('sendCartOrders(state.orders)');
+  assert.equal(run('sent'),0);
+  assert.equal(run('Object.keys(loadPendingCartRequests()).length'),0);
+});
+
+
+test('확정 재고 0 이후 자동 거래처 전환은 종료된 요청을 내려놓고 지오팜에 정확히 한 번 전달',async()=>{
+  const {run,json}=app();
+  run(`state.orders=[state.orders[0]];ensureExtensionConnection=async()=>true;globalThis.payloads=[];window.postMessage=message=>payloads.push(message);markCartRequests(state.orders);const requests=loadPendingCartRequests();requests['order-0'].jobId='old';savePendingCartRequests(requests);
+    globalThis.failure={source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',jobId:'old',orderId:'order-0',supplier:'신덕',status:'failed',retryable:true,failureKind:'out_of_stock',stockConfirmed:true,stockAvailable:0,message:'실패사유: 재고0품절 · 재고 0'};
+    extensionMessage({source:window,origin:window.location.origin,data:failure});`);
+  await run('Promise.resolve()');
+  assert.deepEqual(json('payloads.map(message=>message.orders.map(order=>[order.id,order.supplier,order.pack,order.quantity]))'),[[['order-0','지오팜','30C',1]]]);
+  assert.equal(run("pendingCartRequest('order-0').supplier"),'지오팜');
+  run('extensionMessage({source:window,origin:window.location.origin,data:failure});');
+  await run('Promise.resolve()');
+  assert.equal(run('payloads.length'),1);
+  assert.equal(run('state.orders[0].cartedAt||""'),'');
+});
+
+
+test('응답 만료·확장 재연결 뒤에도 미확정 요청을 자동 재전송하지 않고 지연 증거로만 완료 복구',async()=>{
+  const {run}=app();
+  run(`state.orders=[state.orders[0]];ensureExtensionConnection=async()=>true;globalThis.sent=0;window.postMessage=()=>sent++;markCartRequests(state.orders);const requests=loadPendingCartRequests();requests['order-0'].jobId='late';requests['order-0'].expiresAt=Date.now()-1;savePendingCartRequests(requests);`);
+  await run('sendCartOrders(state.orders)');
+  assert.equal(run('sent'),0);
+  assert.equal(run('state.orders[0].status'),'거래처 확인 필요');
+  assert.equal(run('errorResolutionKind(state.orders[0])'),'cart-confirmation');
+  run(`extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{jobId:'late',orderId:'order-0',supplier:'신덕',status:'carted',cartConfirmed:true,code:'693902650',pack:'30C',quantity:1,cartProof:{kind:'quantity_delta',code:'693902650',pack:'30C',quantity:1}}]}});`);
+  assert.equal(run('state.orders[0].cartedAt'),run('todayLocal()'));
+});
+
+test('거래처 연결 끊김 통지는 요청 서명을 보존하고 전체 담기 재전송을 막음',async()=>{
+  const {run}=app();
+  run(`state.orders=[state.orders[0]];ensureExtensionConnection=async()=>true;globalThis.sent=0;window.postMessage=()=>sent++;markCartRequests(state.orders);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_VENDOR_TAB_DISCONNECTED',orderIds:['order-0']}});`);
+  await run('sendCartOrders(state.orders)');
+  assert.equal(run('sent'),0);
+  assert.equal(run('state.orders[0].cartedAt||""'),'');
+  assert.equal(run('loadPendingCartRequests()["order-0"].retired'),true);
+  assert.equal(run('errorResolutionKind(state.orders[0])'),'cart-confirmation');
+});
+
+test('아셀리온 마스터 보정은 100C 기존 실패·품절·대체 거래처·불확실 상태를 신덕 신규 대기로 되돌리지 않음',()=>{
+  const {run,json}=app();
+  run(`repairAselionCatalog();state.orders.push({...state.orders[0],id:'old-100',pack:'100C',customPack:'100C',supplier:'백제약품',status:'전 도매처 품절',extensionMessage:'보험코드·100C 일치 재고 0',attemptedSuppliers:['신덕','지오팜','티제이팜','백제약품'],retryExhausted:true,supplierFailures:{백제약품:{kind:'out_of_stock',stockConfirmed:true}}});globalThis.before=JSON.stringify(state.orders);`);
+  run('repairAselionCatalog();repairAselionCatalog();');
+  assert.equal(run('JSON.stringify(state.orders)'),run('before'));
+  assert.deepEqual(json('readyCartOrders(state.orders).map(order=>order.pack)'),['30C','300C']);
+});
+
+test('아셀리온 100C 기본 마스터·동일 코드가 있어도 초기 보정·동기화만으로 주문을 생성하지 않음',()=>{
+  const {run,json}=app();
+  run(`state.orders=[];state.master=[];repairAselionCatalog();globalThis.rows=state.master.map(masterToRow);replaceMasterRows(rows);mergeMasterRows(rows);repairAselionCatalog();`);
+  assert.deepEqual(json('state.orders'),[]);
+  assert.deepEqual(json('state.master[0].packs'),['100C','30C','300C']);
+  assert.equal(run('state.master[0].supplier'),'신덕');
+});
+
+test('100C 원격 유입·outbox 복원은 동일 ID로 추적하고 같은 코드의 30C·300C를 덮어쓰지 않음',()=>{
+  const {run,json}=app();
+  run(`repairAselionCatalog();saveOrders(state.orders.map(order=>order.id));const row={id:'remote-100',drug_name:'아셀리온캡슐 100mg',unit:'100C',qty:1,wholesaler:'신덕',order_mode:'manual',status:'확정 · [INS:693902650]',work_date:todayLocal(),updated_at:new Date().toISOString()};globalThis.row100=row;mergeOrderRows([row]);mergeOrderRows([row]);saveOrders(['remote-100']);state.orders=loadLocalOrders(state.syncConfig.roomKey,currentOrderTombstones());repairAselionCatalog();`);
+  assert.equal(run('state.orders.length'),3);
+  assert.deepEqual(json('state.orders.map(o=>o.pack).sort()'),['100C','300C','30C']);
+  const trace=json("orderArrivalTrace(state.orders.find(o=>o.id==='remote-100'))");
+  assert.ok(trace.some(entry=>entry.source==='remote-merge'));
+  assert.ok(trace.some(entry=>entry.source==='outbox-restore'));
+  assert.ok(trace.every(entry=>entry.current.pack==='100C'));
+  assert.equal(run("orderPrice(state.orders.find(o=>o.id==='order-0')).price"),5370);
+  assert.equal(run("orderPrice(state.orders.find(o=>o.id==='order-1')).price"),53700);
+});
+
+test('명시적으로 삭제된 100C는 오래된 원격·outbox·캐시·마스터 보정으로 부활하지 않음',()=>{
+  const {run,json}=app();
+  run(`repairAselionCatalog();saveOrders(state.orders.map(order=>order.id));const order={...state.orders[0],id:'deleted-100',pack:'100C',customPack:'100C'};state.orders.push(order);globalThis.old100=orderToRow(order);saveOrders(['deleted-100']);markOrdersDeleted(['deleted-100']);mergeOrderRows([old100]);state.orders=loadLocalOrders(state.syncConfig.roomKey,currentOrderTombstones());replaceOrderRows([old100,...state.orders.map(orderToRow)]);repairAselionCatalog();`);
+  assert.deepEqual(json('state.orders.map(order=>order.pack).sort()'),['300C','30C']);
+});
+
+test('100C 보정은 대체 거래처·담김 불확실·완료·수동 선택·규격별 설정을 모두 보존',()=>{
+  const {run,json}=app();
+  run(`repairAselionCatalog();state.orders=['지오팜','티제이팜','청원양행'].map((supplier,index)=>({...state.orders[0],id:'preserve-'+index,pack:'100C',supplier,status:index===2?'장바구니 담기 완료':'거래처 확인 필요',extensionMessage:'장바구니 반영을 확인하지 못했습니다.',attemptedSuppliers:['신덕'],retryExhausted:true,...(index===2?{cartedAt:todayLocal(),cartedSupplier:supplier,supplierManuallySelected:true}:{})}));globalThis.before=JSON.stringify(state.orders);state.master[0].supplier='신덕';state.master[0].packSettings={'100C':{supplier:'신덕',supplierOverride:true,manualWholesaler:true}};repairAselionCatalog();repairAselionCatalog();`);
+  assert.equal(run('JSON.stringify(state.orders)'),run('before'));
+  assert.deepEqual(json('state.orders.map(order=>order.pack)'),['100C','100C','100C']);
+});
+
+test('100C 명시 입력은 유지하며 진단 기록은 제한된 로컬 이력이고 주문을 임의 생성하지 않음',()=>{
+  const {run,json,element}=app();
+  run(`repairAselionCatalog();resetQuickOrderDialog=()=>{};globalThis.beforeIds=state.orders.map(order=>order.id);`);
+  element('quick-order-name').value='아셀리온캡슐 100mg';element('quick-order-name').dataset.productId='aselion';
+  element('quick-order-code').value='693902650';element('quick-order-pack').value='100C';element('quick-order-quantity').value='1';element('quick-order-supplier').value='신덕';
+  run('addQuickOrder({preventDefault(){}});');
+  const order=json("state.orders.find(order=>!beforeIds.includes(order.id))");
+  assert.equal(order.pack,'100C');assert.equal(order.supplier,'신덕');
+  assert.ok(json(`orderArrivalTrace(state.orders.find(item=>item.id===${JSON.stringify(order.id)}))`).some(entry=>entry.source==='quick-entry'));
+  run(`globalThis.current=state.orders.find(order=>!beforeIds.includes(order.id));globalThis.before=JSON.stringify(state.orders);for(let i=0;i<110;i++)recordOrderArrival('quick-entry',{...current,id:'trace-'+i,password:'PRIVATE_PASSWORD',apiKey:'PRIVATE_KEY',scannedBarcode:'PRIVATE_BARCODE'},null,state.syncConfig.roomKey);`);
+  assert.equal(run('JSON.stringify(state.orders)'),run('before'));
+  assert.equal(run("JSON.parse(localStorage.getItem('cloverorder.arrival-trace.v1:'+state.syncConfig.roomKey)).length"),80);
+  const diagnostic=run("JSON.stringify(buildCartDiagnostic(current,cartDiagnosticOrder(current),{}))");
+  assert.equal(diagnostic.includes('PRIVATE_'),false);
+  assert.equal(run("localStorage.getItem('cloverorder.arrival-trace.v1:'+state.syncConfig.roomKey).includes('PRIVATE_')"),false);
+});
+
+
+test('초기 캐시 복원 진단은 state 초기화 전에도 안전하고 원래 생성 원인으로 단정하지 않음',()=>{
+  const seed={id:'cached-100',code:'693902650',name:'아셀리온캡슐 100mg',pack:'100C',quantity:1,supplier:'신덕',status:'확정',workDate:'2020-01-01'};
+  const {storage}=app([['cloverorder.orders.cache.v1:clover',JSON.stringify([seed])]]);
+  const trace=JSON.parse(storage.get('cloverorder.arrival-trace.v1:clover'));
+  assert.equal(trace[0].source,'cache-restore');assert.equal(trace[0].orderId,'cached-100');assert.equal(trace[0].current.pack,'100C');
 });

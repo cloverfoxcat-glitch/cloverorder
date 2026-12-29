@@ -79,8 +79,10 @@ function ensureExtensionConnection(timeoutMs = 10000) {
 }
 
 async function sendCartOrders(orders, supplier = '', { preserveStockOffers = false } = {}) {
+  preserveExpiredCartRequests();
   applySupplierRulesToOrders(orders);
-  const ready = orders.filter((order) => orderCanEnterCart(order) && !order.cartedAt);
+  let ready = orders.filter((order) => orderCanEnterCart(order) && !order.cartedAt &&
+    !pendingCartRequest(order.id) && errorResolutionKind(order) !== 'cart-confirmation');
   if (!ready.length)
     return toast(
       supplier ? `${supplier}에 담을 주문이 없습니다.` : '장바구니 대기 주문이 없습니다.',
@@ -89,6 +91,10 @@ async function sendCartOrders(orders, supplier = '', { preserveStockOffers = fal
     console.info('[CloverOrder Extension] ping-timeout', location.hostname);
     return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
   }
+  if (state.extensionEvidenceProtocol !== 1)
+    return toast(`실행 확장 ${state.extensionVersion || '미확인'}에 필요한 완료 증거 연결이 없습니다. 새 확장 적용 후 앱을 새로고침해주세요.`);
+  ready = ready.filter(order => !pendingCartRequest(order.id) && !order.cartedAt);
+  if (!ready.length) return toast('이미 처리 중이거나 담김 확인이 필요한 품목은 재전송하지 않았습니다.');
   if (!preserveStockOffers) {
     let changed = false;
     for (const order of ready) {
@@ -107,6 +113,7 @@ async function sendCartOrders(orders, supplier = '', { preserveStockOffers = fal
     source: 'cloverorder-web',
     type: 'CLOVERORDER_APPROVED_MANUAL_ORDERS',
     version: 1,
+    cartEvidenceProtocol: 1,
     nonce: state.extensionNonce,
     orders: ready.map((order) => {
       const product = String(order.code || '').trim()
@@ -158,6 +165,8 @@ async function sendCartOrders(orders, supplier = '', { preserveStockOffers = fal
         attemptedSuppliers: order.attemptedSuppliers || [],
         supplierPriority: FALLBACK_SUPPLIERS,
         manualMapping: mapping,
+        lastAddedAt: Number(order.lastAddedAt) || 0,
+        orderQuantity: Number(order.quantity),
       };
     }),
   };
@@ -568,6 +577,7 @@ function extensionMessage(event) {
     state.extensionVersion = String(data.extensionVersion || '');
     state.extensionBridgeVersion = String(data.bridgeVersion || '확인 불가');
     state.extensionDiagnosticProtocol = Number(data.cartDiagnosticProtocol) || 0;
+    state.extensionEvidenceProtocol = Number(data.cartEvidenceProtocol) || 0;
     state.extensionLastSeen = Date.now();
     if (!wasConnected) updateBottomBar();
     updateExtensionVersionStatus();
@@ -622,6 +632,7 @@ function extensionMessage(event) {
         order = state.orders.find((item) => String(item.id) === id);
       if (
         request &&
+        request.retired !== true &&
         order &&
         !order.cartedAt &&
         normalizeOrderSupplier(request.supplier) === supplier
@@ -637,9 +648,10 @@ function extensionMessage(event) {
       changed = [];
     for (const id of ids) {
       const order = state.orders.find((item) => String(item.id) === id);
-      clearCartRequest(id);
+      retireCartRequest(id);
       if (!order || order.cartedAt) continue;
-      order.extensionMessage = '';
+      order.status = '거래처 확인 필요';
+      order.extensionMessage = '거래처 연결이 끊겨 장바구니 반영을 확인하지 못했습니다. 재전송하지 않고 대기를 유지했습니다.';
       order.matchCandidates = [];
       changed.push(id);
     }
@@ -696,6 +708,9 @@ function extensionMessage(event) {
       return;
     const current = normalizeOrderSupplier(data.supplier || request.supplier || order.supplier);
     if (!request.lowestPriceCompare && request.supplier && current !== request.supplier) return;
+    order.extensionAttemptVersion = String(data.executionVersion || request.executionVersion || '');
+    order.extensionAttemptJobId = String(data.jobId || request.jobId || '');
+    order.extensionAttemptAt = Number(request.createdAt) || 0;
     order.extensionMessage = String(data.message || '');
     if (Array.isArray(data.candidates)) order.matchCandidates = data.candidates;
     order.attemptedSuppliers = normalizeAttemptedSuppliers([
@@ -709,7 +724,11 @@ function extensionMessage(event) {
         [current]: Math.floor(data.stockAvailable),
       };
     }
-    if (data.status === 'carted' && data.cartConfirmed !== true) {
+    const proof = data.cartProof;
+    const proofMatches = proof?.kind === 'quantity_delta' &&
+      insuranceCodeDigits(proof.code) === insuranceCodeDigits(request.code) &&
+      normalizeOrderPack(proof.pack) === request.pack && Number(proof.quantity) === request.quantity;
+    if (data.status === 'carted' && (data.cartConfirmed !== true || !proofMatches)) {
       appendCartHistory(
         order,
         current,
@@ -717,7 +736,7 @@ function extensionMessage(event) {
         '도매몰 장바구니 반영 완료 신호를 받지 못했습니다. 대기 주문을 유지했습니다.',
         order.quantity,
       );
-      clearCartRequest(order.id);
+      retireCartRequest(order.id);
       order.status = '거래처 확인 필요';
       order.cartedAt = '';
       order.cartedSupplier = '';
@@ -814,6 +833,7 @@ function extensionMessage(event) {
         renderCartProgress();
         return;
       }
+      retireCartRequest(order.id);
       if (canAutoFallback && next) {
         order.supplier = next;
         order.status = '확정';
@@ -824,7 +844,6 @@ function extensionMessage(event) {
         sendCartOrders([order], next, { preserveStockOffers: true });
         return;
       }
-      clearCartRequest(order.id);
       renderCartProgress();
       if (canAutoFallback && startAutomaticSplitOrder(order, priority)) return;
       if (canAutoFallback && allSuppliersStockConfirmed(order, priority)) {
@@ -859,13 +878,26 @@ function cartRequestMatchesOrder(order, request) {
     normalizeOrderSupplier(order.supplier) === request.supplier
   );
 }
+function preserveExpiredCartRequests() {
+  const requests = loadPendingCartRequests(), changed = [];
+  for (const order of state.orders) {
+    const request = requests[order.id];
+    if (!request || request.retired === true || Number(request.expiresAt) > Date.now() ||
+      !cartRequestMatchesOrder(order, request) || errorResolutionKind(order) === 'cart-confirmation') continue;
+    order.status = '거래처 확인 필요';
+    order.extensionMessage = '처리 응답 기한이 지나 장바구니 반영을 확인하지 못했습니다. 중복 방지를 위해 대기를 유지했습니다.';
+    changed.push(order.id);
+  }
+  if (changed.length) { saveOrders(changed); refreshOrders(); }
+}
 function pingExtension() {
+  preserveExpiredCartRequests();
   const requests = loadPendingCartRequests();
   const resultsFor = state.orders
     .filter(
       (order) =>
         requests[order.id]?.jobId &&
-        [EXCLUSIVE_SUPPLIER, '백제약품'].includes(requests[order.id].supplier) &&
+        ORDER_SUPPLIERS.includes(requests[order.id].supplier) &&
         cartRequestMatchesOrder(order, requests[order.id]),
     )
     .map((order) => ({
@@ -972,6 +1004,10 @@ function applyVerifiedCartDiagnostic(order, expected, result) {
     !receipt ||
     receipt.status !== 'carted' ||
     receipt.cartConfirmed !== true ||
+    receipt.cartProof?.kind !== 'quantity_delta' ||
+    insuranceCodeDigits(receipt.cartProof.code) !== insuranceCodeDigits(expected.code) ||
+    normalizeOrderPack(receipt.cartProof.pack) !== expected.pack ||
+    Number(receipt.cartProof.quantity) !== expected.quantity ||
     receipt.orderId !== order.id ||
     receipt.supplier !== expected.supplier ||
     insuranceCodeDigits(receipt.code) !== insuranceCodeDigits(expected.code) ||
@@ -1050,13 +1086,16 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: '20261229-cart-reconnect1',
+    webBuild: 'arrival-null-review-0.1.60',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
+    attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',
+    attemptJobId: order.extensionAttemptJobId || '',
     expected,
     status: order.status,
     error: diagnosticSafeText(order.extensionMessage),
     stockChecks: checks,
+    arrivalTrace: orderArrivalTrace(order),
     inspection: sanitizeCartDiagnostic(result),
   };
 }

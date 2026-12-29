@@ -307,6 +307,7 @@ function repairAselionCatalog() {
     changedOrderIds = [];
   // 주문 규격은 마스터 보정으로 변경하지 않는다. 미지정 규격도 추정하지 않는다.
   for (const order of matchingOrders) {
+    const previous = { ...order };
     let changed = false;
     if (order.productId !== product.id) {
       order.productId = product.id;
@@ -316,32 +317,12 @@ function repairAselionCatalog() {
       order.code = ASELION_INSURANCE_CODE;
       changed = true;
     }
-    if (manualSupplier) {
-      if (normalizeOrderSupplier(order.supplier) !== manualSupplier) {
-        order.supplier = manualSupplier;
-        changed = true;
-      }
-      order.supplierManuallySelected = true;
-      order.fixedSupplier = true;
-    } else if (!order.cartedAt && !order.supplierManuallySelected && !order.fixedSupplier) {
-      if (order.supplier !== '신덕' || (order.attemptedSuppliers || []).length) {
-        order.supplier = '신덕';
-        order.attemptedSuppliers = [];
-        changed = true;
-      }
-      order.retryExhausted = false;
-      if (order.extensionMessage || order.matchNeedsReview) {
-        order.extensionMessage = '';
-        order.matchNeedsReview = false;
-        order.matchSuggestions = [];
-        changed = true;
-      }
-      if (order.status !== '확정' && order.status !== '검토 필요') {
-        order.status = orderCanEnterCart(order) ? '확정' : '검토 필요';
-        changed = true;
-      }
+    // 마스터 기본 도매처/보정은 기존 주문의 거래처·처리 상태·실패 증거를 변경하지 않는다.
+    // 신규 주문의 기본값과 등록 규칙은 주문 입력/규칙 적용 경로에서 처리한다.
+    if (changed) {
+      recordOrderArrival('catalog-identity', order, previous, state.syncConfig.roomKey);
+      changedOrderIds.push(order.id);
     }
-    if (changed) changedOrderIds.push(order.id);
   }
   if (changedOrderIds.length) saveOrders(changedOrderIds);
   return changedMaster || changedPrices || changedOrderIds.length > 0;

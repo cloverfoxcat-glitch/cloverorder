@@ -36,7 +36,7 @@
     if (/토큰|token|세션.*만료|session.*expir/i.test(text)) return 'token_error';
     if (status === 'login_required' || /로그인(?:이)?\s*필요|로그인\s*화면|login\s*required/i.test(text)) return 'login_required';
     if (/타임아웃|timeout|시간(?:이)?\s*초과|초\s*안에.*사라지지|로딩이\s*끝나지/i.test(text)) return 'timeout';
-    if (/조회중|로딩|불러오지\s*못|iframe.*(?:없|못)|검색\s*(?:입력|버튼|결과\s*테이블).*(?:없|못)|화면.*확인.*못/i.test(text)) return 'loading_error';
+    if (/검색 응답 오류|조회중|로딩|불러오지\s*못|iframe.*(?:없|못)|검색\s*(?:입력|버튼|결과\s*테이블).*(?:없|못)|화면.*확인.*못/i.test(text)) return 'loading_error';
     if (/실패사유\s*:\s*재고0품절|재고\s*0|재고\s*없|품절|out\s*of\s*stock|sold\s*out/i.test(text)) return 'out_of_stock';
     if (/재고\s*부족|신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(text)) return 'stock_shortage';
     if (/실패사유\s*:\s*보험코드불일치|보험\s*코드.*불일치|기준가\s*코드.*불일치/i.test(text)) return 'code_mismatch';

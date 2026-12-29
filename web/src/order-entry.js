@@ -76,6 +76,7 @@ function addQuickOrder(event) {
     updatedAt: new Date().toISOString(),
   };
   prepareIncomingOrder(order);
+  recordOrderArrival('quick-entry', order, null, state.syncConfig.roomKey);
   queueIncomingOrders([order]);
   pendingDesktopBarcodeCode = '';
   refreshOrders();
@@ -177,6 +178,7 @@ function processIncomingOrderQueue() {
       samePack.status = '확정';
       samePack.extensionMessage = '';
     }
+    recordOrderArrival('barcode-merge', samePack, previous, state.syncConfig.roomKey);
     moveOrderToIncomingPosition(samePack, order);
     saveOrders([samePack.id], [], [order.id]);
     if (state.orderOutboxWriteFailed) {
@@ -205,6 +207,7 @@ function processIncomingOrderQueue() {
     return;
   }
   if (samePack) order.duplicateWarning = true;
+  recordOrderArrival('incoming-insert', order, null, state.syncConfig.roomKey);
   insertIncomingOrderAtTop(order);
   saveOrders([order.id], [], [order.id]);
   if (state.orderOutboxWriteFailed) {

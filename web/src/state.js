@@ -154,6 +154,7 @@ const state = {
   extensionVersion: '',
   extensionBridgeVersion: '',
   extensionDiagnosticProtocol: 0,
+  extensionEvidenceProtocol: 0,
   extensionLastSeen: 0,
   cartRecheckInFlight: false,
   cartRecheckLastAt: 0,

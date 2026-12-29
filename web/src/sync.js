@@ -83,6 +83,12 @@ function orderToRow(order) {
     attemptedSupplierSuffix = attemptedSuppliers.length
       ? ` · [TRIED:${attemptedSuppliers.join('|')}]`
       : '';
+  const retry = Number(order.retryQuantity),
+    retrySuffix = !order.cartedAt && Number.isInteger(retry) && retry > 0 && retry <= Number(order.quantity)
+      ? ` · [RETRY:${retry}]` : '',
+    attempt = /^[0-9]+(?:\.[0-9]+){1,3}$/.test(order.extensionAttemptVersion || '') &&
+      /^[A-Za-z0-9-]{1,64}$/.test(order.extensionAttemptJobId || '')
+      ? ` · [EXT:${order.extensionAttemptVersion}:${order.extensionAttemptJobId}:${Number(order.extensionAttemptAt) || 0}]` : '';
   return {
     id: order.id,
     room_key: state.syncConfig.roomKey,
@@ -93,7 +99,7 @@ function orderToRow(order) {
     order_mode: lowestPriceCompare ? 'lowest_price' : order.orderType || 'unclassified',
     wholesaler: order.supplier || '',
     approved: order.status === '확정',
-    status: `${baseStatus}${barcodeSuffix}${insuranceSuffix}${manualSupplierSuffix}${ruleSuffix}${arrivalSuffix}${addedSuffix}${attemptedSupplierSuffix}`,
+    status: `${baseStatus}${barcodeSuffix}${insuranceSuffix}${manualSupplierSuffix}${ruleSuffix}${arrivalSuffix}${addedSuffix}${attemptedSupplierSuffix}${retrySuffix}${attempt}`,
     source_device: order.sourceDevice || getDeviceId(),
     updated_at: order.updatedAt || new Date().toISOString(),
   };
@@ -175,6 +181,8 @@ function remoteOrder(
     entryMarker = rawStatus.match(/ · \[ENTRY:([A-Za-z0-9-]{1,64}):(\d+)\]/),
     addedMarker = rawStatus.match(/ · \[ADDED:(\d{10,16})\]/),
     triedMarker = rawStatus.match(/ · \[TRIED:([^\]]+)\]/),
+    retryMarker = rawStatus.match(/ · \[RETRY:(\d+)\]/),
+    extensionMarker = rawStatus.match(/ · \[EXT:([\d.]+):([A-Za-z0-9-]{1,64}):(\d+)\]/),
     attemptedSuppliers = triedMarker
       ? normalizeAttemptedSuppliers(triedMarker[1].split('|'))
       : normalizeAttemptedSuppliers(current?.attemptedSuppliers);
@@ -198,11 +206,15 @@ function remoteOrder(
       .replace(/ · \[ENTRY:[A-Za-z0-9-]{1,64}:\d+\]/, '')
       .replace(/ · \[ADDED:\d{10,16}\]/, '')
       .replace(/ · \[TRIED:[^\]]+\]/, '')
+      .replace(/ · \[RETRY:\d+\]/, '')
+      .replace(/ · \[EXT:[\d.]+:[A-Za-z0-9-]{1,64}:\d+\]/, '')
       .replace(' · [SUPPLIER:MANUAL]', '')
       .replace(/ · \[RULE:[^\]]+\]/, '');
   const carted = storedStatus.match(/^장바구니 담기 완료 · (\d{4}-\d{2}-\d{2}) · (.*)$/),
     failure = storedStatus.match(/^(확정|검토 필요|거래처 확인 필요|전 도매처 품절) · (.*)$/),
     status = failure?.[1] || storedStatus;
+  const retryValue = !carted ? Number(retryMarker?.[1] || (currentIsNewer ? current?.retryQuantity : 0)) : 0;
+  const retryQuantity = Number.isInteger(retryValue) && retryValue > 0 && retryValue <= Number(row.qty) ? retryValue : undefined;
   return {
     id: row.id,
     productId: product?.id || '',
@@ -232,6 +244,11 @@ function remoteOrder(
     cartedSupplier: carted?.[2] || (currentIsNewer ? current?.cartedSupplier : ''),
     compareStatus: current?.compareStatus || '',
     supplierFailures: current?.supplierFailures || {},
+    retryQuantity,
+    pendingDuplicateMerge: !!retryQuantity,
+    extensionAttemptVersion: extensionMarker?.[1] || current?.extensionAttemptVersion || '',
+    extensionAttemptJobId: extensionMarker?.[2] || current?.extensionAttemptJobId || '',
+    extensionAttemptAt: Number(extensionMarker?.[3]) || Number(current?.extensionAttemptAt) || 0,
     scannedBarcode: current?.scannedBarcode || scanMarker?.[1] || '',
     arrivalBatchId: entryMarker?.[1] || (currentIsNewer ? current?.arrivalBatchId || '' : ''),
     arrivalBatchIndex: entryMarker
@@ -357,6 +374,7 @@ function mergeOrderRows(rows) {
       byId.delete(row.id);
       continue;
     }
+    recordOrderArrival('remote-merge', chosen, local, state.syncConfig.roomKey);
     byId.set(row.id, chosen);
     if (!existingIds.has(row.id)) {
       existingIds.add(row.id);
@@ -391,7 +409,10 @@ function replaceOrderRows(rows, localChangesAfter = Date.now()) {
   for (const row of rows || []) {
     if (!row?.id || tombstones.has(row.id) || !row.drug_name) continue;
     const order = remoteOrder(row, previousById, productById);
-    if (shouldShowOrderOnTodayScreen(order)) byId.set(row.id, order);
+    if (shouldShowOrderOnTodayScreen(order)) {
+      recordOrderArrival('remote-snapshot', order, previousById.get(row.id), state.syncConfig.roomKey);
+      byId.set(row.id, order);
+    }
     else if (isPreviousCompletedOrder(order)) staleCompleted.push(order);
   }
   const snapshotStartedAt = Number(localChangesAfter) || 0;
