@@ -38,6 +38,7 @@
         nonces.add(message.nonce);
         if (nonces.size > 8) nonces.delete(nonces.values().next().value);
         sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1, extensionVersion: String(response.version||'') }, event.origin);
+        if(Array.isArray(message.resultsFor)&&message.resultsFor.length){const stored=await chrome.runtime.sendMessage({type:'GET_CONFIRMED_CART_RESULTS',queries:message.resultsFor});if(stored?.ok)sendPageMessage({type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:stored.results||[]},event.origin);}
       } catch {
         // Extension runtime may be shutting down; the page will retry its ping.
       }
@@ -56,10 +57,11 @@
         type: 'CLOVERORDER_QUEUE_RECEIVED',
         ok: !!response?.ok,
         count: response?.count || 0,
+        jobId: response?.jobId || '',
         error: response?.error || '',
         loginRequired: response?.loginRequired || [],
         issues: response?.issues || [],
-        orderIds: response?.orderIds || []
+        orderIds: response?.orderIds || orders.map(order=>String(order.id))
       }, event.origin);
     } catch (error) {
       sendPageMessage({ type: 'CLOVERORDER_QUEUE_RECEIVED', ok: false, error: error.message || '확장프로그램 통신 실패', orderIds: orders.map(order=>String(order?.id||'')) }, event.origin);

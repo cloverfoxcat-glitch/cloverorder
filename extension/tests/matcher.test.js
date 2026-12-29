@@ -16,7 +16,7 @@ function wholesaleMatcher(overrides={}) {
     document: {}, window: { addEventListener(type,handler) {windowHandlers[type]=handler;} },
     location:{origin:'https://test.invalid',pathname:'/Order/',search:'',href:'https://test.invalid/Order/'},
     setTimeout,clearTimeout,
-    chrome: { runtime: { getManifest:()=>({version:'0.1.53'}),onMessage: { addListener:listener=>listeners.add(listener),hasListener:listener=>listeners.has(listener),removeListener:listener=>listeners.delete(listener) },sendMessage:async message=>messages.push(message) } },
+    chrome: { runtime: { getManifest:()=>({version:'0.1.54'}),onMessage: { addListener:listener=>listeners.add(listener),hasListener:listener=>listeners.has(listener),removeListener:listener=>listeners.delete(listener) },sendMessage:async message=>messages.push(message) } },
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
@@ -36,7 +36,7 @@ function backgroundMatcher(overrides={}){
     chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){},removeListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
     ...overrides,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup};',context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults};',context);
   return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -385,7 +385,7 @@ test('이전 boolean 주입 표시를 복구하고 정상 수신기는 중복 �
   const api=wholesaleMatcher({__cloverOrderWholesaleListener:true});
   assert.equal(api.listeners.size,1);
   const registration=api.context.__cloverOrderWholesaleListener;
-  assert.equal(registration.version,'0.1.53');
+  assert.equal(registration.version,'0.1.54');
   api.evaluate(fs.readFileSync(path.join(__dirname,'..','wholesale-content.js'),'utf8'));
   assert.equal(api.listeners.size,1);assert.equal(api.context.__cloverOrderWholesaleListener,registration);
   let ping;registration.listener({type:'PING'}, {},result=>{ping=result;});
@@ -397,6 +397,63 @@ test('matcher 로딩 실패는 연결 표시를 남기지 않아 재주입 가�
   const source=fs.readFileSync(path.join(__dirname,'..','wholesale-content.js'),'utf8');
   assert.throws(()=>vm.runInContext(source,context),/matcher-core.js is not loaded/);
   assert.equal(context.__cloverOrderWholesaleListener,undefined);
+});
+
+
+test('청원 담기 확인은 동일 코드·규격의 합산 수량이 요청량만큼 늘어야 함',()=>{
+  const order={code:'643300020',name:'글리아티린',pack:'90C',quantity:2},row={code:'643300020',name:'글리아티린',pack:'90C',quantity:1};
+  const before={rows:[row]},after={rows:[{...row,quantity:3}]};
+  assert.equal(matcher.confirmsCartSnapshotAdd(before,after,order),true);
+  assert.equal(matcher.confirmsCartSnapshotAdd(before,{rows:[{...row,quantity:2}]},order),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd(before,{rows:[{...row,code:'999999999',quantity:3}]},order),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd(before,{rows:[{...row,pack:'900C',quantity:3}]},order),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd(before,{...before,total:999999,count:99},order),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[row]},{rows:[row,{...row,quantity:2}]},order),true);
+});
+
+test('청원 규격 미표시 주문내역은 검증된 선택과 단일 코드 행일 때만 확인',()=>{
+  const order={code:'643300020',name:'글리아티린',pack:'90C',quantity:1},row={code:order.code,name:order.name,quantity:1};
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},order),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},{...order,selectionVerified:true}),true);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row,row]},{...order,selectionVerified:true}),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[{...row,pack:'900C'}]},{rows:[{...row,quantity:2}]},{...order,selectionVerified:true}),false);
+});
+
+test('청원 페이지 리로드는 완료 품목을 대기로 되돌리지 않고 저장된 체크포인트로 확인',async()=>{
+  const bg=backgroundMatcher(fastClock());
+  await bg.evaluate(`(async()=>{const state=await readState(),g=state.jobs[0].groups[0];g.supplier='청원양행';g.orders=[{id:'done',status:'carted',cartConfirmed:true},{id:'pending',status:'searching',code:'643300020',pack:'90C',quantity:2,cartCheckpoint:{tabId:7,order:{code:'643300020',pack:'90C',quantity:2},snapshot:{rows:[{code:'643300020',pack:'90C',quantity:1}]}}}];await writeState(state);})()`);
+  bg.evaluate(`waitForTab=async()=>({id:7,status:'complete'});injectWholesaleScripts=async()=>{};let reads=0;chrome.tabs.sendMessage=async(id,message)=>message.type==='GET_CHUNGONE_ORDER_SNAPSHOT'?{ok:true,snapshot:{rows:++reads===1?[]:[{code:'643300020',pack:'90C',quantity:3}]}}:{ok:true};`);
+  const result=await bg.recoverChungoneReload(7,'job','group',[{id:'done'},{id:'pending'}]);
+  assert.equal(result.confirmed,1);assert.equal(result.uncertain,0);
+  assert.deepEqual(bg.state().jobs[0].groups[0].orders.map(o=>[o.id,o.status,o.cartConfirmed]),[['done','carted',true],['pending','carted',true]]);
+});
+
+test('청원 체크포인트는 새로고침 전에 저장하고 잘못된 탭은 거부',async()=>{
+  const bg=backgroundMatcher(),message={jobId:'job',groupId:'group',itemId:'item',snapshot:{rows:[]}};
+  assert.equal((await bg.storeChungoneCheckpoint(message,{tab:{id:8,url:'https://p.chungone.co.kr/order/order_list.asp'}})).ok,false);
+  assert.equal((await bg.storeChungoneCheckpoint(message,{tab:{id:7,url:'https://p.chungone.co.kr/order/order_list.asp'}})).ok,true);
+  assert.equal(bg.state().jobs[0].groups[0].orders[0].cartCheckpoint.tabId,7);
+});
+
+test('청원 완료 결과 조회는 승인 앱의 동일 작업·코드·규격·수량에만 응답',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:1,url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+  await bg.evaluate(`(async()=>{const state=await readState(),g=state.jobs[0].groups[0];g.supplier='청원양행';Object.assign(g.orders[0],{status:'carted',cartConfirmed:true,code:'643300020',pack:'90C',quantity:2});await writeState(state);})()`);
+  const query={jobId:'job',orderId:'item',code:'643300020',pack:'90C',quantity:2};
+  assert.equal((await bg.confirmedCartResults([query],sender)).length,1);
+  for(const changed of [{pack:'900C'},{quantity:3},{jobId:'old'},{code:'999999999'}])assert.equal((await bg.confirmedCartResults([{...query,...changed}],sender)).length,0);
+  assert.equal((await bg.confirmedCartResults([query],{tab:{url:'https://example.test/'}})).length,0);
+});
+
+
+test('청원 정상 알림은 실제 동일 규격 수량 증가 증거가 있을 때만 완료로 유지',async()=>{
+  const order={id:'item',code:'643300020',name:'글리아티린',pack:'90C',quantity:2},row={code:order.code,name:order.name,pack:'90C',quantity:1};
+  for(const valid of [true,false]){
+    const api=wholesaleMatcher(fastClock()),message={adapter:'chungone',supplier:'청원양행',jobId:'j',groupId:'g'};
+    await api.report(message,order,'searching','검색중');api.getCapture().messages.push('장바구니에 반영했습니다.');
+    await api.report(message,order,'carted','실제 반영 확인',[],undefined,{before:{rows:[row]},after:{rows:[{...row,pack:valid?'90C':'900C',quantity:3}]},selectionVerified:true});
+    assert.equal(api.messages.at(-1).status,valid?'carted':'manual_review');
+    assert.equal(api.messages.at(-1).cartConfirmed,valid);
+  }
 });
 
 async function main(){

@@ -4,15 +4,13 @@ function loadCachedOrders(roomKey) {
   try {
     const rows = JSON.parse(localStorage.getItem(`${ORDER_CACHE_PREFIX}${roomKey}`) || '[]');
     return Array.isArray(rows)
-      ? rows
-          .filter(shouldShowOrderOnTodayScreen)
-          .map((order) => ({
-            ...normalizeStoredOrder(order),
-            lastAddedAt:
-              Number(order.lastAddedAt) ||
-              Date.parse(order.createdAt || order.updatedAt || '') ||
-              Date.now(),
-          }))
+      ? rows.filter(shouldShowOrderOnTodayScreen).map((order) => ({
+          ...normalizeStoredOrder(order),
+          lastAddedAt:
+            Number(order.lastAddedAt) ||
+            Date.parse(order.createdAt || order.updatedAt || '') ||
+            Date.now(),
+        }))
       : [];
   } catch {
     return [];
@@ -103,12 +101,20 @@ function markCartRequests(orders) {
     requests = loadPendingCartRequests();
   for (const order of orders)
     requests[order.id] = {
+      createdAt: now,
+      code: String(order.code || ''),
+      pack: normalizeOrderPack(order.pack),
+      quantity: Number(order.retryQuantity) || Number(order.quantity),
+      orderQuantity: Number(order.quantity),
       expiresAt: now + CART_REQUEST_TTL_MS,
       supplier: normalizeOrderSupplier(order.supplier),
       lowestPriceCompare: orderNeedsLowestPriceCompare(order),
     };
   for (const [id, request] of Object.entries(requests))
-    if (!Number.isFinite(Number(request?.expiresAt)) || Number(request.expiresAt) <= now)
+    if (
+      !Number.isFinite(Number(request?.expiresAt)) ||
+      Number(request.expiresAt) + 24 * 60 * 60 * 1000 <= now
+    )
       delete requests[id];
   savePendingCartRequests(requests);
 }
@@ -118,8 +124,6 @@ function pendingCartRequest(orderId) {
     request = requests[orderId];
   if (!request) return null;
   if (!Number.isFinite(Number(request.expiresAt)) || Number(request.expiresAt) <= Date.now()) {
-    delete requests[orderId];
-    savePendingCartRequests(requests);
     return null;
   }
   return request;

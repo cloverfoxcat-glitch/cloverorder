@@ -363,3 +363,26 @@ test('신덕 장시간 진행 신호는 해당 대기 요청만 연장하고 주
   assert.equal(requests.completed.expiresAt,1);
   assert.equal(requests.unknown,undefined);
 });
+
+test('청원 완료 응답을 놓쳐도 동일 작업 영수증으로 대기에서 완료로 이동하고 숫자·규격·약가 유지',()=>{
+  const {run,json,element}=app();
+  run(`repairAselionCatalog();for(const order of state.orders)order.supplier='청원양행';markCartRequests(state.orders);const requests=loadPendingCartRequests();for(const request of Object.values(requests)){request.jobId='job';request.expiresAt=Date.now()-1;}savePendingCartRequests(requests);updateBottomBar();`);
+  const count=element('cart-order-count').textContent;
+  run(`extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{jobId:'job',orderId:'order-0',supplier:'청원양행',status:'carted',cartConfirmed:true,code:'693902650',pack:'30C',quantity:1}]}});updateBottomBar();`);
+  assert.equal(run('state.orders[0].cartedAt'),run('todayLocal()'));
+  assert.equal(run('state.orders[1].cartedAt||""'),'');
+  assert.deepEqual(json('state.orders.map(o=>[o.pack,o.quantity,orderPrice(o).price])'),[['30C',1,5370],['300C',1,53700]]);
+  assert.equal(element('cart-order-count').textContent,count);
+  assert.equal(run('loadPendingCartRequests()["order-0"]'),undefined);
+});
+
+test('청원 완료 재조회는 다른 작업·코드·규격·수량 및 이미 완료된 주문에 적용하지 않음',()=>{
+  const {run}=app();
+  run(`repairAselionCatalog();state.orders[0].supplier='청원양행';markCartRequests([state.orders[0]]);const requests=loadPendingCartRequests();requests['order-0'].jobId='job';savePendingCartRequests(requests);globalThis.receipt={jobId:'job',orderId:'order-0',supplier:'청원양행',status:'carted',cartConfirmed:true,code:'693902650',pack:'30C',quantity:1};`);
+  for(const changed of [{jobId:'old'},{code:'999999999'},{pack:'300C'},{quantity:2},{cartConfirmed:false}]){
+    run(`extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{...receipt,...${JSON.stringify(changed)}}]}});`);
+    assert.equal(run('state.orders[0].cartedAt||""'),'');
+  }
+  run(`state.orders[0].quantity=2;extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[receipt]}});`);
+  assert.equal(run('state.orders[0].cartedAt||""'),'');
+});

@@ -100,5 +100,17 @@
     const picked = selectCandidates(candidates);
     return picked ? { item: picked, reason: 'name-pack-stocked' } : { error: candidates.length ? '재고0품절' : '일치행없음' };
   }
-  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure };
+  function confirmsCartSnapshotAdd(before,after,order){
+    const snapshotPack=value=>packKey(String(value||'').replace(/\s+/g,''));
+    const code=normalizeCode(order?.code),pack=snapshotPack(order?.pack),quantity=Number(order?.quantity);
+    if(!pack||!Number.isInteger(quantity)||quantity<1)return false;
+    const names=[order?.name,...(order?.aliases||[])].map(normalizeText).filter(name=>name.length>=3);
+    const identity=row=>code?normalizeCode(row?.code)===code:names.some(name=>normalizeText(row?.name).includes(name));
+    const oldRows=(before?.rows||[]).filter(identity),newRows=(after?.rows||[]).filter(identity);
+    const allowUnknown=order.selectionVerified===true&&oldRows.length<=1&&newRows.length===1&&![...oldRows,...newRows].some(row=>row.pack&&snapshotPack(row.pack)!==pack);
+    const matches=row=>snapshotPack(row.pack)===pack||(!row.pack&&allowUnknown);
+    const sum=rows=>rows.filter(row=>matches(row,rows)).reduce((total,row)=>total+Math.max(0,Number(row.quantity)||0),0);
+    return sum(newRows)-sum(oldRows)>=quantity;
+  }
+  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, confirmsCartSnapshotAdd };
 });

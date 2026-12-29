@@ -532,8 +532,14 @@ function extensionMessage(event) {
   }
   if (data.type === 'CLOVERORDER_QUEUE_RECEIVED') {
     updateBottomBar();
-    if (data.ok) toast(`${data.count || 0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);
-    else {
+    if (data.ok) {
+      if (data.jobId) {
+        const requests = loadPendingCartRequests();
+        for (const id of data.orderIds || []) if (requests[id]) requests[id].jobId = data.jobId;
+        savePendingCartRequests(requests);
+      }
+      toast(`${data.count || 0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);
+    } else {
       for (const id of data.orderIds || []) clearCartRequest(id);
       renderCartProgress();
       toast(data.error || 'Extension에 전달하지 못했습니다.');
@@ -553,10 +559,17 @@ function extensionMessage(event) {
     return;
   }
   if (data.type === 'CLOVERORDER_QUEUE_PROGRESS') {
-    const requests = loadPendingCartRequests(), supplier = normalizeOrderSupplier(data.supplier);
+    const requests = loadPendingCartRequests(),
+      supplier = normalizeOrderSupplier(data.supplier);
     for (const id of Array.isArray(data.orderIds) ? data.orderIds.map(String) : []) {
-      const request = requests[id], order = state.orders.find(item => String(item.id) === id);
-      if (request && order && !order.cartedAt && normalizeOrderSupplier(request.supplier) === supplier) {
+      const request = requests[id],
+        order = state.orders.find((item) => String(item.id) === id);
+      if (
+        request &&
+        order &&
+        !order.cartedAt &&
+        normalizeOrderSupplier(request.supplier) === supplier
+      ) {
         request.expiresAt = Date.now() + CART_REQUEST_TTL_MS;
       }
     }
@@ -584,11 +597,40 @@ function extensionMessage(event) {
     );
     return;
   }
+  if (data.type === 'CLOVERORDER_CONFIRMED_CART_RESULTS') {
+    for (const result of Array.isArray(data.results) ? data.results : [])
+      extensionMessage({
+        source: window,
+        origin: window.location.origin,
+        data: {
+          ...result,
+          source: 'cloverorder-extension',
+          type: 'CLOVERORDER_ITEM_STATUS',
+          reconciled: true,
+        },
+      });
+    return;
+  }
   if (data.type === 'CLOVERORDER_ITEM_STATUS') {
     const order = state.orders.find((item) => item.id === data.orderId);
     if (!order) return;
-    const request = pendingCartRequest(order.id);
-    if (!request) return;
+    const stored = loadPendingCartRequests()[order.id];
+    if (
+      data.reconciled &&
+      !(
+        stored &&
+        stored.jobId === data.jobId &&
+        data.status === 'carted' &&
+        data.cartConfirmed === true &&
+        cartRequestMatchesOrder(order, stored) &&
+        insuranceCodeDigits(data.code) === insuranceCodeDigits(stored.code) &&
+        normalizeOrderPack(data.pack) === stored.pack &&
+        Number(data.quantity) === stored.quantity
+      )
+    )
+      return;
+    const request = data.reconciled ? stored : pendingCartRequest(order.id);
+    if (!request || (request.jobId && data.jobId && request.jobId !== data.jobId)) return;
     const current = normalizeOrderSupplier(data.supplier || request.supplier || order.supplier);
     if (!request.lowestPriceCompare && request.supplier && current !== request.supplier) return;
     order.extensionMessage = String(data.message || '');
@@ -729,13 +771,39 @@ function updateExtensionVersionStatus() {
     node.textContent = `확장 버전: ${state.extensionConnected && state.extensionVersion ? `v${state.extensionVersion}` : '미연결'}`;
 }
 
+function cartRequestMatchesOrder(order, request) {
+  return (
+    Number(request.expiresAt) + 24 * 60 * 60 * 1000 > Date.now() &&
+    isPendingOrder(order) &&
+    insuranceCodeDigits(order.code) === insuranceCodeDigits(request.code) &&
+    normalizeOrderPack(order.pack) === request.pack &&
+    Number(order.quantity) === request.orderQuantity &&
+    normalizeOrderSupplier(order.supplier) === request.supplier
+  );
+}
 function pingExtension() {
+  const requests = loadPendingCartRequests();
+  const resultsFor = state.orders
+    .filter(
+      (order) =>
+        requests[order.id]?.jobId &&
+        requests[order.id].supplier === EXCLUSIVE_SUPPLIER &&
+        cartRequestMatchesOrder(order, requests[order.id]),
+    )
+    .map((order) => ({
+      orderId: order.id,
+      jobId: requests[order.id].jobId,
+      code: requests[order.id].code,
+      pack: requests[order.id].pack,
+      quantity: requests[order.id].quantity,
+    }));
   window.postMessage(
     {
       source: 'cloverorder-web',
       type: 'CLOVERORDER_EXTENSION_PING',
       version: 1,
       nonce: state.extensionNonce,
+      resultsFor,
     },
     window.location.origin,
   );
