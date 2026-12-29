@@ -2,9 +2,9 @@ const {chromium}=require('playwright');
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=require('node:path').resolve(__dirname,'..');
 const core=fs.readFileSync(root+'/matcher-core.js','utf8'),background=fs.readFileSync(root+'/background.js','utf8');
-const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)\(\);\s*$/,'globalThis.api={searchTjpProducts,matchTjpProduct,runTjpQueueNow};})();');
+const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)\(\);\s*$/,'globalThis.api={searchTjpProducts,matchTjpProduct,runTjpQueueNow,searchOrderRows};})();');
 (async()=>{const browser=await chromium.launch({headless:true,channel:'chromium',args:['--no-sandbox']});try{
- for(const scenario of ['stale-overlay','busy-request','hidden-overlay-busy','empty-completed','unknown-state','no-new-response','wrong-pack','null-response','null-text','null-processing','invalid-json','dt-error','code-two-packs','queue-null']){
+ for(const scenario of ['stale-overlay','busy-request','hidden-overlay-busy','empty-completed','unknown-state','no-new-response','wrong-pack','null-response','null-text','null-processing','invalid-json','dt-error','code-two-packs','queue-null','otc-code-empty-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty']){
   const page=await browser.newPage();
   const html=`<!doctype html><meta charset="utf-8"><input name="radio_view" value="1" type="radio" checked><div id="search_div_1"><input id="search_name_1" placeholder="상품명/보험코드 입력"><input id="search_name_2" placeholder="제약사명 입력"><button type="button">검색</button></div><div id="overlay_1">조회중</div><table id="table_id_1"><thead><tr><th>제약사</th><th>상품명</th><th>규격</th><th>특성</th><th>보험코드</th><th>단가</th><th>분당재고</th><th>평택재고</th></tr></thead><tbody><tr><td colspan="8" class="dataTables_empty">검색 결과 없음</td></tr></tbody></table><button id="final">최종 주문</button>`;
   await page.route('**/*',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:html}));
@@ -23,9 +23,9 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
     document.querySelector('#search_div_1 button').onclick=()=>{
       searchClicks++;window.clickedAt=Date.now()-startedAt;window.sentQuery=search_name_1.value;window.sentCompany=search_name_2.value;
       if(scenario==='no-new-response')return;
-      jq.active++;tableState.jqXHR={readyState:2};ajaxHandlers['ajaxSend.cloverOrderSearchProbe']?.();
+      jq.active++;tableState.jqXHR={readyState:2};ajaxHandlers['ajaxSend.cloverOrderSearchProbe']?.({},tableState.jqXHR,{data:scenario==='client-wrapped-empty'?JSON.stringify({keyword:search_name_1.value}):{keyword:scenario==='unrelated-ajax-empty'?'DIFFERENT_QUERY':search_name_1.value}});
       setTimeout(()=>{
-        if(!['empty-completed','null-response','null-text','null-processing','invalid-json','dt-error','queue-null','code-two-packs'].includes(scenario))document.querySelector('tbody').innerHTML='<tr><td>제약사</td><td>란투스주 솔로스타</td><td>'+(scenario==='wrong-pack'?'10PEN':'5PEN')+'</td><td></td><td>123456789</td><td>10000</td><td>8</td><td>4</td></tr>';
+        if(!['empty-completed','null-response','null-text','null-processing','invalid-json','dt-error','queue-null','code-two-packs','otc-code-empty-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty'].includes(scenario))document.querySelector('tbody').innerHTML='<tr><td>제약사</td><td>란투스주 솔로스타</td><td>'+(scenario==='wrong-pack'?'10PEN':'5PEN')+'</td><td></td><td>123456789</td><td>10000</td><td>8</td><td>4</td></tr>';
         let json=scenario==='empty-completed'?[]:[{}];
         if(['null-response','null-processing','queue-null'].includes(scenario))json=null;
         if(scenario==='code-two-packs'){
@@ -35,13 +35,24 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
             document.querySelector('tbody').innerHTML=['30C','300C'].map(pack=>'<tr><td>셀트리온제약</td><td>아셀리온캡슐 100mg</td><td>'+pack+'</td><td></td><td>693902650</td><td>1000</td><td>10</td><td>0</td></tr>').join('');
           }
         }
+        if(['client-ajax-empty','unrelated-ajax-empty'].includes(scenario))json=[];
+        if(scenario==='client-wrapped-empty')json={d:'[]'};
+        if(scenario==='client-ajax-null')json=null;
+        if(scenario==='otc-code-empty-name'){
+          json=[];
+          document.querySelector('tbody').innerHTML='<tr><td class="dataTables_empty" colspan="8">No data available in table</td></tr>';
+          if(search_name_1.value==='후시메드연고'){
+            json=[{code:'643600832',pack:'10g'}];
+            document.querySelector('tbody').innerHTML='<tr><td>제약사</td><td>후시메드연고</td><td>10g</td><td></td><td>643600832</td><td>950</td><td>8</td><td>4</td></tr>';
+          }
+        }
         jq.active--;tableState.jqXHR.readyState=4;tableState.jqXHR.status=200;
         if(scenario==='null-text')tableState.jqXHR.responseText='null';
         else if(scenario==='invalid-json')tableState.jqXHR.responseText='PRIVATE_INVALID_BODY';
         else tableState.jqXHR.responseJSON=json;
         if(scenario==='null-processing')tableState.bDrawing=true;
         if(scenario==='dt-error')ajaxHandlers['error.dt.cloverOrderSearchProbe']?.({},tableState,7,'PRIVATE_DATATABLE_ERROR');
-        ajaxHandlers['ajaxComplete.cloverOrderSearchProbe']?.();
+        const completed=tableState.jqXHR;if(['client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty'].includes(scenario))delete tableState.jqXHR;ajaxHandlers['ajaxComplete.cloverOrderSearchProbe']?.({},completed);
         // Deliberately leave #overlay_1 visible: no DOM hiding is allowed as a recovery.
       },1000);
     };
@@ -50,15 +61,21 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
   const context=vm.createContext({
     console,URL,setTimeout,clearTimeout,importScripts(){},CloverOrderMatcher:require(root+'/matcher-core.js'),
     chrome:{tabs:{onUpdated:{addListener(){}}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}},scripting:{
-      executeScript:async({world,func})=>{assert.equal(world,'MAIN');return [{result:await page.evaluate('('+func.toString()+')()')}];},
+      executeScript:async({world,func,args=[]})=>{assert.equal(world,'MAIN');return [{result:await page.evaluate('('+func.toString()+')('+JSON.stringify(args[0]||{})+')')}];},
     }},
   });
   vm.runInContext(background+'\nglobalThis.getState=readTjpSearchState;',context);
-  await page.exposeFunction('readActualProbe',()=>context.getState({tab:{id:7,url:'https://www.tjp.co.kr/Order/'}}));
-  await page.evaluate(()=>{window.chrome={runtime:{getManifest:()=>({version:'0.1.60'}),onMessage:{addListener(){}},sendMessage:async message=>{if(message.type==='READ_TJP_SEARCH_STATE')return readActualProbe();events.push(message);return {ok:true};}}};});
+  await page.exposeFunction('readActualProbe',options=>context.getState({tab:{id:7,url:'https://www.tjp.co.kr/Order/'}},options));
+  await page.evaluate(()=>{window.chrome={runtime:{getManifest:()=>({version:'0.1.61'}),onMessage:{addListener(){}},sendMessage:async message=>{if(message.type==='READ_TJP_SEARCH_STATE')return readActualProbe(message);events.push(message);return {ok:true};}}};});
   await page.addScriptTag({content:core});await page.addScriptTag({content});
   const result=await page.evaluate(async scenario=>{
     const order={id:'lantus',name:'란투스주 솔로스타',code:'123456789',pack:'5PEN',quantity:1};
+    if(scenario==='otc-code-empty-name'){
+      Object.assign(order,{name:'후시메드연고 10g',code:'643600832',pack:'10g',supplier:'티제이팜',lowestPriceCompare:true});
+      const searched=await api.searchOrderRows(order,api.searchTjpProducts,api.matchTjpProduct,{maxSearchRetries:0});
+      const quotes=await api.runTjpQueueNow({adapter:'tjp-darami',supplier:'티제이팜',jobId:'j',groupId:'g',orders:[order],quoteOnly:true});
+      return {matched:searched.matched.item?.pack,term:searched.term,wrongCode:!!api.matchTjpProduct(searched.result.rows,{...order,code:'643600833'}).item,wrongPack:!!api.matchTjpProduct(searched.result.rows,{...order,pack:'5g'}).item,quotes,searchClicks,finalClicks};
+    }
     if(scenario==='code-two-packs'){
       order.code='693902650';order.name='아셀리온캡슐 100mg';order.pack='30C';
       let fullNameError='';try{await api.searchTjpProducts(order.name,order);}catch(error){fullNameError=error.message;}
@@ -81,14 +98,15 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
     return {error,rows,item,searchClicks,finalClicks,sentQuery:window.sentQuery,sentCompany:window.sentCompany,clickedAt:window.clickedAt,overlayVisible:getComputedStyle(document.querySelector('#overlay_1')).display!=='none'};
   },scenario);
   assert.equal(result.finalClicks,0);
-  if(scenario==='code-two-packs'){assert.match(result.fullNameError,/JSON null/);assert.equal(result.rows,2);assert.deepEqual(result.packs,['30C','300C',null]);assert.equal(result.searchClicks,2);}
+  if(scenario==='otc-code-empty-name'){assert.equal(result.matched,'10g');assert.equal(result.term,'후시메드연고');assert.equal(result.quotes[0].price,950);assert.equal(result.searchClicks,4);assert.equal(result.wrongCode,false);assert.equal(result.wrongPack,false);}
+  else if(scenario==='code-two-packs'){assert.match(result.fullNameError,/JSON null/);assert.equal(result.rows,2);assert.deepEqual(result.packs,['30C','300C',null]);assert.equal(result.searchClicks,2);}
   else if(scenario==='queue-null'){assert.equal(result.retry,0);assert.equal(result.failed,0);assert.equal(result.searchClicks,2);assert.equal(result.status,'manual_review');assert.equal(result.kind,'loading_error');assert.equal(result.stockConfirmed,false);assert.match(result.error,/검색건수: 미확인/);assert.equal(/PRIVATE_/.test(result.error),false);}
   else if(scenario==='unknown-state'){assert.equal(result.failedFrom,0);assert.equal(result.searchClicks,0);assert.match(result.error,/검색건수: 미확인/);assert.match(result.error,/검색 전 요청 안정화/);}
-  else if(['null-response','null-text','null-processing','invalid-json','dt-error'].includes(scenario)){assert.match(result.error,/검색 응답 오류/);assert.equal(result.rows,-1);assert.equal(result.item,null);}
-  else if(scenario==='no-new-response'){assert.match(result.error,/검색 로딩/);assert.equal(result.searchClicks,1);}
+  else if(['null-response','null-text','null-processing','invalid-json','dt-error','client-ajax-null'].includes(scenario)){assert.match(result.error,/검색 응답 오류/);assert.equal(result.rows,-1);assert.equal(result.item,null);}
+  else if(['no-new-response','unrelated-ajax-empty'].includes(scenario)){assert.match(result.error,/검색 로딩/);assert.equal(result.searchClicks,1);}
   else {
     assert.equal(result.error,'');assert.equal(result.searchClicks,1);assert.equal(result.sentQuery,'123456789');assert.equal(result.sentCompany,'');
-    if(scenario==='empty-completed'){assert.equal(result.rows,0);assert.equal(result.item,null);}
+    if(['empty-completed','client-ajax-empty','client-wrapped-empty'].includes(scenario)){assert.equal(result.rows,0);assert.equal(result.item,null);}
     else if(scenario==='wrong-pack'){assert.equal(result.rows,1);assert.equal(result.item,null);}
     else {assert.deepEqual(result.item,{code:'123456789',pack:'5PEN'});if(scenario!=='hidden-overlay-busy')assert.equal(result.overlayVisible,true);}
     if(scenario==='busy-request'||scenario==='hidden-overlay-busy')assert.ok(result.clickedAt>=4000,'must not search while a real request is active');

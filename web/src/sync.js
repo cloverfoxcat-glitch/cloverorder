@@ -173,10 +173,8 @@ function remoteOrder(
       ? row.order_mode
       : 'unclassified';
   const code = codeFromMarker || product?.code || '',
-    hasInsuranceCode = /^\d{6,}$/.test(insuranceCodeDigits(code)),
-    type = hasInsuranceCode && rawType === 'lowest_price' ? 'manual' : rawType,
-    lowestPriceCompare =
-      !hasInsuranceCode && (rawType === 'lowest_price' || !!current?.lowestPriceCompare);
+    type = rawType,
+    lowestPriceCompare = rawType === 'lowest_price';
   const scanMarker = rawStatus.match(/ · \[SCAN:(\d{6,20})\]/),
     entryMarker = rawStatus.match(/ · \[ENTRY:([A-Za-z0-9-]{1,64}):(\d+)\]/),
     addedMarker = rawStatus.match(/ · \[ADDED:(\d{10,16})\]/),

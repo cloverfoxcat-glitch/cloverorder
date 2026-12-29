@@ -15,12 +15,7 @@ function shouldShowOrderOnTodayScreen(order) {
 function normalizeStoredOrder(order) {
   if (!order) return order;
   const normalized = { ...order, pack: normalizeOrderPack(order.pack) };
-  if (!/^\d{6,}$/.test(insuranceCodeDigits(order.code))) return normalized;
-  return {
-    ...normalized,
-    lowestPriceCompare: false,
-    orderType: order.orderType === 'lowest_price' ? 'manual' : order.orderType,
-  };
+  return { ...normalized, lowestPriceCompare: !!order.lowestPriceCompare || order.orderType === 'lowest_price' };
 }
 
 function visibleOrders() {
@@ -40,11 +35,19 @@ function orderCanEnterCart(order) {
 
 function orderNeedsLowestPriceCompare(order) {
   if (normalizeOrderSupplier(order?.supplier) === EXCLUSIVE_SUPPLIER) return false;
-  if (order?.supplierManuallySelected) return !!order.lowestPriceCompare;
-  const product = state.master.find((item) => item.id === order?.productId),
-    digits = insuranceCodeDigits(order?.code || product?.code);
+  if (order?.lowestPriceCompare || order?.orderType === 'lowest_price') return true;
+  if (order?.supplierManuallySelected) return false;
+  const byId = state.master.find((item) => item.id === order?.productId),
+    code = productCodeKey(order?.code),
+    product = !code || productCodeKey(byId?.code) === code ? byId
+      : state.master.find(item => productCodeKey(item.code) === code),
+    scoped = packSettingsFor(product, order?.pack),
+    explicit = scoped ? scoped.lowestPriceCompare || scoped.orderType === 'lowest_price'
+      : product?.lowestPriceCompare || product?.orderType === 'lowest_price';
+  if (explicit) return true;
+  const digits = insuranceCodeDigits(order?.code || product?.code);
   if (/^\d{6,}$/.test(digits)) return false;
-  return !!(order?.lowestPriceCompare || !orderPrice(order));
+  return !orderPrice(order);
 }
 
 function isGloballyOutOfStock(order) {
@@ -83,9 +86,11 @@ function updateOrderField(id, field, value, renderImmediately = false) {
   }
   if (field === 'orderType') {
     o.orderType = value;
+    o.lowestPriceCompare = value === 'lowest_price';
     const p = state.master.find((x) => x.id === o.productId);
     if (p) {
       p.orderType = value;
+      p.lowestPriceCompare = value === 'lowest_price';
       saveMaster([p.id]);
     }
     o.status = '검토 필요';
@@ -405,6 +410,7 @@ async function retryOrderFromError(
     !window.confirm('담김 여부가 불확실한 품목입니다. 거래처에서 미반영을 직접 확인했고 다시 담기를 실행할까요?')) return;
   if (!(await ensureExtensionConnection()))
     return toast('확장프로그램이 연결된 뒤 다시 시도해주세요.');
+  const keepComparison = !supplier && !candidate && orderNeedsLowestPriceCompare(order);
   const targetSupplier = normalizeOrderSupplier(supplier || order.supplier);
   if (!ORDER_SUPPLIERS.includes(targetSupplier)) {
     toast('재시도할 거래처를 선택해주세요.');
@@ -433,9 +439,10 @@ async function retryOrderFromError(
   if (targetSupplier !== normalizeOrderSupplier(order.supplier)) order.fixedSupplier = false;
   order.supplier = targetSupplier;
   order.supplierRuleKeyword = '';
-  order.supplierManuallySelected = true;
-  order.lowestPriceCompare = false;
-  if (order.orderType === 'lowest_price') order.orderType = 'manual';
+  order.supplierManuallySelected = !keepComparison;
+  order.lowestPriceCompare = keepComparison;
+  if (keepComparison) order.orderType = 'lowest_price';
+  else if (order.orderType === 'lowest_price') order.orderType = 'manual';
   order.status = '확정';
   order.retryExhausted = false;
   order.extensionMessage = '';

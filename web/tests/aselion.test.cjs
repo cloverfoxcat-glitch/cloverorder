@@ -703,3 +703,51 @@ test('초기 캐시 복원 진단은 state 초기화 전에도 안전하고 원�
   const trace=JSON.parse(storage.get('cloverorder.arrival-trace.v1:clover'));
   assert.equal(trace[0].source,'cache-restore');assert.equal(trace[0].orderId,'cached-100');assert.equal(trace[0].current.pack,'100C');
 });
+
+test('후시메드처럼 코드 있는 일반약의 명시적 최저가 설정은 마스터·저장·원격 수신·전송까지 유지',async()=>{
+  const {run,json}=app();
+  run(`state.master=[normalizeProduct({id:'otc',name:'후시메드연고 10g',code:'643600832',packs:['10g'],orderType:'lowest_price',lowestPriceCompare:true,supplier:'티제이팜'})];state.orders=[{...state.orders[0],id:'otc-order',productId:'otc',name:'후시메드연고 10g',code:'643600832',pack:'10g',customPack:'10g',supplier:'티제이팜',orderType:'lowest_price',lowestPriceCompare:true}];`);
+  assert.equal(run('state.master[0].lowestPriceCompare'),true);
+  run(`saveOrders(['otc-order']);globalThis.restored=remoteOrder(orderToRow(state.orders[0]));state.orders=[restored];ensureExtensionConnection=async()=>true;window.postMessage=message=>globalThis.sent=message;`);
+  assert.equal(run('restored.lowestPriceCompare'),true);
+  await run('sendCartOrders(state.orders)');
+  assert.deepEqual(json('sent.orders.map(order=>[order.code,order.pack,order.lowestPriceCompare])'),[['643600832','10g',true]]);
+});
+
+test('일반약 코드만으로 비교를 자동 활성화하지 않고 명시 설정·규격별 비교만 적용',()=>{
+  const {run}=app();
+  assert.equal(run("orderNeedsLowestPriceCompare({...state.orders[0],code:'643600832',lowestPriceCompare:false,orderType:'manual'})"),false);
+  assert.equal(run("orderNeedsLowestPriceCompare({...state.orders[0],code:'643600832',lowestPriceCompare:true,orderType:'lowest_price'})"),true);
+});
+
+test('TJP 검색 응답 미확인은 담기 확인 필요로 표시하지 않고 검색 오류로 안내',()=>{
+  const {run}=app();
+  const detail='[티제이팜] 실제검색어: 643600832 / 검색건수: 미확인 / 실패사유: 로딩오류 · 티제이팜 검색 응답 오류 · 정상 빈 배열 응답을 확인하지 못했습니다.';
+  assert.equal(run(`shortOrderFailureSummary(${JSON.stringify(detail)})`),'티제이팜 검색 응답 오류');
+  assert.equal(run(`errorResolutionKind({extensionMessage:${JSON.stringify(detail)}})`),'search');
+});
+
+test('숫자 코드의 규격별 일반약 비교 설정은 보존하되 다른 규격·수동 거래처에는 확대하지 않음',()=>{
+  const {run}=app();
+  run(`state.master=[normalizeProduct({id:'otc',name:'후시메드연고',code:'643600832',packs:['10g','5g'],orderType:'manual',packSettings:{'10g':{orderType:'lowest_price',lowestPriceCompare:true},'5g':{orderType:'manual',lowestPriceCompare:false}}})];`);
+  assert.equal(run("orderNeedsLowestPriceCompare({productId:'otc',code:'643600832',pack:'10g',supplier:'티제이팜'})"),true);
+  assert.equal(run("orderNeedsLowestPriceCompare({productId:'otc',code:'643600832',pack:'5g',supplier:'티제이팜'})"),false);
+  assert.equal(run("orderNeedsLowestPriceCompare({productId:'otc',code:'643600832',pack:'10g',supplier:'청원양행',lowestPriceCompare:true})"),false);
+});
+
+test('일반약 검색 오류 재시도는 비교 모드를 유지하고 명시 거래처 변경은 단일 담기로 전환',async()=>{
+  for(const explicitSupplier of [false,true]){
+    const {run}=app();
+    run(`Object.assign(state.orders[0],{code:'643600832',name:'후시메드연고 10g',pack:'10g',supplier:'티제이팜',orderType:'lowest_price',lowestPriceCompare:true,extensionMessage:'티제이팜 검색 응답 오류'});ensureExtensionConnection=async()=>true;sendCartOrders=async orders=>globalThis.retried=orders[0];closeOrderErrorDialog=()=>{};`);
+    await run(`retryOrderFromError('order-0',${explicitSupplier?"{supplier:'백제약품'}":"{manualSearchTerm:'후시메드연고'}"})`);
+    assert.equal(run('retried.lowestPriceCompare'),!explicitSupplier);
+    assert.equal(run('retried.orderType'),explicitSupplier?'manual':'lowest_price');
+  }
+});
+
+test('최저가 설정을 사용자가 수동으로 바꾸면 오래된 비교 플래그를 다시 살리지 않음',()=>{
+  const {run}=app();
+  run(`state.orders[0].lowestPriceCompare=true;state.orders[0].orderType='lowest_price';state.master[0].lowestPriceCompare=true;state.master[0].orderType='lowest_price';updateOrderField('order-0','orderType','manual');`);
+  assert.equal(run('state.orders[0].lowestPriceCompare'),false);
+  assert.equal(run('state.master[0].lowestPriceCompare'),false);
+});

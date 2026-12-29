@@ -113,13 +113,12 @@ function loadPackProductSettings() {
 
 function normalizeProduct(p = {}) {
   const code = String(p.code || p.insuranceCode || '').trim(),
-    hasInsuranceCode = /^\d{6,}$/.test(insuranceCodeDigits(code)),
     rawType = ['auto', 'manual', 'unclassified', 'lowest_price'].includes(p.orderType)
       ? p.orderType
       : 'unclassified',
     lowestPriceCompare =
-      !hasInsuranceCode && (!!p.lowestPriceCompare || rawType === 'lowest_price'),
-    type = hasInsuranceCode && rawType === 'lowest_price' ? 'manual' : rawType;
+      !!p.lowestPriceCompare || rawType === 'lowest_price',
+    type = rawType;
   const rawSupplier = String(p.supplier || p.wholesaler || '').trim(),
     source = String(p.supplierSource || '').trim(),
     supplierRuleKeyword = String(p.supplierRuleKeyword || '').trim(),

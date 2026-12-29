@@ -20,7 +20,7 @@ function recordOrderArrival(source, order, previous, roomKey) {
       history = Array.isArray(stored) ? stored.slice(-79) : [],
       last = history.at(-1), signature = JSON.stringify(event);
     if (last?.signature === signature) { last.seen = (Number(last.seen) || 1) + 1; last.at = Date.now(); }
-    else history.push({ ...event, signature, seen: 1, at: Date.now(), webBuild: 'arrival-null-review-0.1.60' });
+    else history.push({ ...event, signature, seen: 1, at: Date.now(), webBuild: 'otc-compare-review-0.1.61' });
     localStorage.setItem(key, JSON.stringify(history));
   } catch { /* 진단 저장 실패가 주문 처리나 저장을 막지 않는다. */ }
 }

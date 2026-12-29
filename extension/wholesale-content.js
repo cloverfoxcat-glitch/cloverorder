@@ -221,6 +221,9 @@
     return Number.isFinite(stock)&&stock>0;
   }
   function extractUnitPrice(row) {
+    const table=row.closest?.('table'),headers=[...(table?.querySelectorAll('thead tr:last-child th,thead tr:last-child td')||[])],cells=[...row.querySelectorAll(':scope > td')];
+    const priceIndex=headers.findIndex(cell=>/^(?:단가|공급가|공급단가|판매가|매입가)$/.test(textOf(cell).replace(/\s/g,'')));
+    if(priceIndex>=0){const raw=textOf(cells[priceIndex]).replace(/[,\s₩￦원]/g,'');if(/^\d+(?:\.\d+)?$/.test(raw)&&Number(raw)>0)return Number(raw);}
     const nodes=[...row.querySelectorAll('[class*=price i],[id*=price i],[class*=단가],[class*=금액],[data-price]')];
     for(const node of nodes){const text=String(node.getAttribute('data-price')||node.innerText||node.textContent||'').replace(/,/g,'').trim();const match=text.match(/(?:₩\s*)?(\d{2,})(?:\s*원)?/);if(match){const price=Number(match[1]);if(Number.isFinite(price)&&price>0)return price;}}
     const rowText=String(row.innerText||row.textContent||''),currencyMatch=rowText.match(/(?:₩|￦)\s*([\d,]+)(?:\s*원)?|([\d,]+)\s*원/);
@@ -347,9 +350,9 @@
   function tjpRows() { return [...(query('#table_id_1 tbody')?.querySelectorAll('tr')||[])]; }
   function tjpTableSignature() { return tjpRows().map(row=>(row.innerText||row.textContent||'').trim()).join('\n'); }
   let tjpProbeCache=null,tjpProbeAt=0;
-  async function readTjpProbe(force=false){
+  async function readTjpProbe(force=false,searchTerm=null){
     if(!force&&tjpProbeCache&&Date.now()-tjpProbeAt<250)return tjpProbeCache;
-    try{tjpProbeCache=await chrome.runtime.sendMessage({type:'READ_TJP_SEARCH_STATE'});}catch{tjpProbeCache={ok:false};}
+    try{tjpProbeCache=await chrome.runtime.sendMessage({type:'READ_TJP_SEARCH_STATE',...(searchTerm===null?{}:{searchTerm,beginSearch:true})});}catch{tjpProbeCache={ok:false};}
     tjpProbeAt=Date.now();return tjpProbeCache;
   }
   function tjpVerifiedIdle(probe){
@@ -417,7 +420,8 @@
     const {nameField,searchField,searchButton}=tjpSearchControls();
     if(!nameField||!searchField||!searchButton||!visible(searchField)||!visible(searchButton)||searchButton.disabled)throw new Error('티제이팜 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
     searchDiagnostics.set(order.id,{supplier:'티제이팜',term:queryText,count:null,phase:'검색 전 요청 안정화'});
-    const beforeProbe=await waitForTjpOverlayClear();
+    await waitForTjpOverlayClear();
+    const beforeProbe=await readTjpProbe(true,queryText);
     if(nameField!==searchField)setField(nameField,'');setField(searchField,queryText);
     const previousSignature=tjpTableSignature(),observer=observeMutations(query('#table_id_1'));
     searchDiagnostics.set(order.id,{supplier:'티제이팜',term:queryText,count:null,phase:'검색 후 결과 대기'});

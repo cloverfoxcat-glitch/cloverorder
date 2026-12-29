@@ -189,21 +189,41 @@ async function setMainWorldDialogInterception(tabId,active) {
     bridge.active=!!enabled;
   }});
 }
-async function readTjpSearchState(sender){
+async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
   if(!isTjpDomainTab(sender.tab))return {ok:false,reason:'티제이팜 탭에서만 확인할 수 있습니다.'};
-  const results=await chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',func:()=>{
+  const results=await chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',args:[{searchTerm:String(searchTerm).slice(0,120),beginSearch:beginSearch===true}],func:(arm={})=>{
     const jq=window.jQuery,table=document.querySelector('#table_id_1');
     const key='__cloverOrderTjpSearchProbeV1';
     let probe=window[key];
     if(!probe){probe={started:0,completed:0};Object.defineProperty(window,key,{value:probe});}
     if(!probe.xhrIds){probe.xhrIds=new WeakMap();probe.nextXhr=0;probe.responses=0;probe.tableErrors=0;}
+    const queryKey=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').toLocaleLowerCase('ko');
+    if(arm.beginSearch){probe.searchTerm=queryKey(arm.searchTerm);probe.targetXhr=null;}
+    const matchesSearch=settings=>{
+      if(!probe.searchTerm)return false;
+      const values=[],data=settings?.data;
+      const collect=(value,depth=0)=>{
+        if(typeof value==='string'||typeof value==='number')values.push(value);
+        else if(value&&typeof value==='object'&&depth<2)for(const child of Object.values(value).slice(0,30))collect(child,depth+1);
+      };
+      if(typeof data==='string'&&data.length<=200000){
+        try{collect(JSON.parse(data));}catch{try{values.push(...new URLSearchParams(data).values());}catch{}}
+      }else if(data&&typeof data==='object')collect(data);
+      try{values.push(...new URL(settings?.url||'',location.href).searchParams.values());}catch{}
+      return values.some(value=>queryKey(value)===probe.searchTerm);
+    };
     const xhrId=xhr=>{if(!xhr||typeof xhr!=='object')return 0;if(!probe.xhrIds.has(xhr))probe.xhrIds.set(xhr,++probe.nextXhr);return probe.xhrIds.get(xhr);};
-    const describe=(xhr,json,hasJson)=>{
+    const describe=(xhr,json,hasJson,depth=0)=>{
       let kind='unobserved',rows=null;
       if(hasJson){
         if(json===null)kind='null';
         else if(Array.isArray(json)){kind='array';rows=json.length;}
         else if(json&&typeof json==='object'){
+          if(depth<2&&Object.prototype.hasOwnProperty.call(json,'d')){
+            let nested=json.d;
+            if(typeof nested==='string'&&nested.length<=2000000){try{nested=JSON.parse(nested);}catch{return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,kind:'invalid_json',rows:null};}}
+            return describe(xhr,nested,true,depth+1);
+          }
           const data=Array.isArray(json.data)?json.data:Array.isArray(json.aaData)?json.aaData:null;
           kind=data?'array':'object';rows=data?.length??null;
         }else kind='invalid_json';
@@ -215,8 +235,8 @@ async function readTjpSearchState(sender){
     };
     if(jq?.fn?.on&&probe.jquery!==jq){
       if(probe.jquery)probe.jquery(document).off('.cloverOrderSearchProbe');
-      jq(document).on('ajaxSend.cloverOrderSearchProbe',()=>{probe.started++;});
-      jq(document).on('ajaxComplete.cloverOrderSearchProbe',()=>{probe.completed++;});
+      jq(document).on('ajaxSend.cloverOrderSearchProbe',(event,xhr,settings)=>{probe.started++;if(matchesSearch(settings))probe.targetXhr=xhr;});
+      jq(document).on('ajaxComplete.cloverOrderSearchProbe',(event,xhr)=>{probe.completed++;if(xhr&&xhr===probe.targetXhr){probe.responses++;probe.lastResponse=describe(xhr,xhr.responseJSON,xhr.responseJSON!==undefined);}});
       jq(document).on('xhr.dt.cloverOrderSearchProbe',(event,settings,json,xhr)=>{
         if(settings?.nTable!==table)return;
         probe.responses++;probe.lastResponse=describe(xhr,json,json!==undefined);
@@ -892,7 +912,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if(message?.type==='PING'){reply({ok:true,version:chrome.runtime.getManifest().version,cartEvidenceProtocol:1});return;}
   if(message?.type==='READ_TJP_SEARCH_STATE'){
-    void readTjpSearchState(sender).then(reply,()=>reply({ok:false,reason:'티제이팜 요청 상태 확인 불가'}));return true;
+    void readTjpSearchState(sender,message).then(reply,()=>reply({ok:false,reason:'티제이팜 요청 상태 확인 불가'}));return true;
   }
   if(message?.type==='QUEUE_APPROVED_ORDERS'){
     if(!trustedAppSender(sender)){reply({ok:false,error:'허용된 약국 주문작업대 페이지에서만 주문을 받을 수 있습니다.'});return;}

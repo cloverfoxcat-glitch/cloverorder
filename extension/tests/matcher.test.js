@@ -625,7 +625,7 @@ test('티제이팜 실제 요청 상태는 MAIN 세계의 AJAX·DataTables 상�
   bg.evaluate(`globalThis.handlers={};globalThis.probeCalls=0;const table={};globalThis.document={readyState:'complete',querySelector:selector=>selector==='#table_id_1'?table:null};
     const settings={nTable:table,bDrawing:false,bInitialised:true,_bInitComplete:true,jqXHR:{readyState:4}};
     function jq(){return {on:(event,handler)=>{handlers[event]=handler;},off:()=>{}};}jq.active=0;jq.fn={on(){},dataTable:{settings:[settings]}};globalThis.window={jQuery:jq};globalThis.settings=settings;
-    chrome.scripting={executeScript:async({world,func})=>{if(world!=='MAIN')throw new Error('wrong world');probeCalls++;return [{result:func()}];}};`);
+    chrome.scripting={executeScript:async({world,func,args=[]})=>{if(world!=='MAIN')throw new Error('wrong world');probeCalls++;return [{result:func(...args)}];}};`);
   const sender={tab:{id:7,url:'https://www.tjp.co.kr/Order/'}};
   const idle=await bg.readTjpSearchState(sender);
   assert.equal(idle.jqueryActive,0);assert.equal(idle.tableKnown,true);assert.equal(idle.processing,false);
@@ -723,6 +723,20 @@ test('TJP 다른 AJAX 완료·과거 null·기존 코드 행은 새 검색 응�
   assert.doesNotThrow(()=>api.assertTjpSearchResponse(unrelated,before));
   assert.equal(api.tjpFreshResponse({...unrelated,responseSequence:3},before),true);
   assert.equal(api.tjpFreshResponse({...unrelated,response:{xhrId:4,kind:'array',rows:0}},before),true);
+});
+
+
+test('후시메드 코드·규격을 유지한 명시 일반약 요청은 네 곳 견적 후 최저가 한 곳만 담음',async()=>{
+  const bg=backgroundMatcher();
+  bg.evaluate(`globalThis.calls=[];processJobOriginal=processJob;processJob=async()=>new Promise(()=>{});`);
+  const queued=await bg.queueOrders([{id:'otc-item',name:'후시메드연고 10g',code:'643600832',pack:'10g',quantity:1,supplier:'티제이팜',lowestPriceCompare:true}],1);
+  const job=bg.state().jobs.find(job=>job.id===queued.jobId);assert.equal(job.compareOrders.length,1);assert.equal(job.groups.length,0);
+  bg.evaluate(`processGroup=async(jobId,groupId)=>{const state=await readState(),job=state.jobs.find(job=>job.id===jobId),group=job.groups.find(group=>group.id===groupId),item=group.orders[0];calls.push({supplier:group.supplier,quote:!!group.quoteOnly,code:item.code,pack:item.pack});if(group.quoteOnly)return {quotes:[{supplier:group.supplier,price:({'신덕':1400,'지오팜':1000,'티제이팜':950,'백제약품':1200})[group.supplier]}]};await mutateGroup(jobId,groupId,g=>Object.assign(g.orders[0],{status:'carted',cartConfirmed:true,cartProof:{kind:'quantity_delta',code:item.code,pack:item.pack,quantity:item.quantity},executionVersion:'0.1.61'}));return {ok:true};};`);
+  await bg.evaluate(`processJobOriginal('${queued.jobId}')`);
+  const calls=JSON.parse(bg.evaluate('JSON.stringify(calls)'));
+  assert.deepEqual(calls.map(call=>[call.supplier,call.quote]),[['신덕',true],['지오팜',true],['티제이팜',true],['백제약품',true],['티제이팜',false]]);
+  assert.equal(calls.every(call=>call.code==='643600832'&&call.pack==='10g'),true);
+  const completed=bg.state().jobs.find(job=>job.id===queued.jobId).compareOrders[0];assert.equal(completed.supplier,'티제이팜');assert.equal(completed.status,'carted');assert.equal(completed.priceComparison.offers.length,4);
 });
 
 async function main(){

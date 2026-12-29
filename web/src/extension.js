@@ -122,17 +122,8 @@ async function sendCartOrders(orders, supplier = '', { preserveStockOffers = fal
             resolveProductMatch({ name: order.name }).product,
         code = String(order.code || product?.code || '').trim(),
         pack = normalizeOrderPack(order.pack),
-        supplier = normalizeOrderSupplier(order.supplier),
-        hasInsuranceCode = /^\d{6,}$/.test(insuranceCodeDigits(code));
+        supplier = normalizeOrderSupplier(order.supplier);
       if (code && insuranceCodeDigits(order.code) !== insuranceCodeDigits(code)) order.code = code;
-      if (hasInsuranceCode) {
-        order.lowestPriceCompare = false;
-        if (order.orderType === 'lowest_price')
-          order.orderType =
-            product?.orderType && product.orderType !== 'lowest_price'
-              ? product.orderType
-              : 'manual';
-      }
       if (supplier === EXCLUSIVE_SUPPLIER && order.lowestPriceCompare) {
         order.lowestPriceCompare = false;
         if (order.orderType === 'lowest_price') order.orderType = 'unclassified';
@@ -1086,7 +1077,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'arrival-null-review-0.1.60',
+    webBuild: 'otc-compare-review-0.1.61',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',
