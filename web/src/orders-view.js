@@ -173,12 +173,19 @@ function focusCartSearchOrder(orderId) {
     );
   const index = group.findIndex((item) => item.id === order.id);
   selectedCartPage = index < 0 ? 0 : Math.floor(index / 25);
-  state.scannedOrderHighlightId = order.id;
+  highlightCartOrder(order.id);
+}
+
+function highlightCartOrder(orderId) {
   clearTimeout(state.scannedOrderHighlightTimer);
+  cancelAnimationFrame(state.scannedOrderHighlightFrame);
+  state.scannedOrderHighlightId = orderId;
   refreshOrders(true);
-  requestAnimationFrame(() => {
+  state.scannedOrderHighlightFrame = requestAnimationFrame(() => {
+    state.scannedOrderHighlightFrame = 0;
+    if (state.scannedOrderHighlightId !== orderId) return;
     const card = document.querySelector(
-      `#vendor-cart-groups [data-order="${CSS.escape(order.id)}"]`,
+      `#vendor-cart-groups .cart-order-row[data-order="${CSS.escape(orderId)}"]`,
     );
     if (!card) {
       state.scannedOrderHighlightId = '';
@@ -189,8 +196,12 @@ function focusCartSearchOrder(orderId) {
     void card.offsetWidth;
     card.classList.add('barcode-scan-highlight');
     state.scannedOrderHighlightTimer = setTimeout(() => {
+      if (state.scannedOrderHighlightId !== orderId) return;
       state.scannedOrderHighlightId = '';
-      card.classList.remove('barcode-scan-highlight');
+      document
+        .querySelectorAll('#vendor-cart-groups .barcode-scan-highlight')
+        .forEach((element) => element.classList.remove('barcode-scan-highlight'));
+      state.scannedOrderHighlightTimer = 0;
     }, 3000);
   });
 }

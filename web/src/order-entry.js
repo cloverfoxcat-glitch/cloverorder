@@ -187,7 +187,7 @@ function processIncomingOrderQueue() {
     }
     state.duplicateQueue.shift();
     persistIncomingOrderQueue();
-    refreshOrders(true);
+    revealScannedOrder(samePack);
     processIncomingOrderQueue();
     return;
   }
@@ -215,7 +215,8 @@ function processIncomingOrderQueue() {
   }
   state.duplicateQueue.shift();
   persistIncomingOrderQueue();
-  refreshOrders(!!order.barcodeScan);
+  if (order.barcodeScan) revealScannedOrder(order);
+  else refreshOrders();
   processIncomingOrderQueue();
 }
 

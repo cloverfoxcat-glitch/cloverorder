@@ -457,3 +457,74 @@ test('진단은 실제 실행 중인 이전 확장이나 이전 연결 코드를
   const oldBridge=await run(`requestCartDiagnostic(cartDiagnosticOrder(state.orders[0]))`);
   assert.match(oldBridge.reason,/Ctrl\+Shift\+R/);assert.equal(run('sent'),0);
 });
+
+test('바코드 규격 확인창의 신규 추가와 기존 카드 합산 모두 저장된 카드 강조로 연결', () => {
+  const { run, json, element } = supplierRuleApp();
+  run(`state.orders=[];resetQuickOrderDialog=()=>{};refreshOrders=()=>{};
+    globalThis.revealed=[];
+    revealScannedOrder=order=>revealed.push({id:order.id,saved:state.orders.includes(order),quantity:order.quantity,pack:order.pack,supplier:order.supplier,price:orderPrice(order).price});`);
+  element('quick-order-name').value = '로수젯정 10/20mg';
+  element('quick-order-name').dataset.productId = 'rosuzet';
+  element('quick-order-code').value = '643507800';
+  element('quick-order-pack').value = '30T';
+  element('quick-order-quantity').value = '1';
+  element('quick-order-supplier').value = '신덕';
+  for (let scan = 0; scan < 2; scan++)
+    run("pendingDesktopBarcodeCode='8806435078000';addQuickOrder({preventDefault(){}});");
+  const events = json('revealed');
+  assert.equal(events.length, 2);
+  assert.equal(events[0].id, events[1].id);
+  assert.deepEqual(events.map(({ id, ...event }) => event), [
+    {saved:true,quantity:1,pack:'30T',supplier:'청원양행',price:32790},
+    {saved:true,quantity:2,pack:'30T',supplier:'청원양행',price:32790},
+  ]);
+  assert.equal(run('state.orders.length'), 1);
+});
+
+test('직접 인식·완료 카드 재스캔도 합산된 카드만 강조하고 저장 실패는 강조하지 않음', () => {
+  const { run, json } = supplierRuleApp();
+  run(`state.master[0].packs=['30T'];state.orders=[state.orders[0]];
+    state.orders[0].cartedAt=todayLocal();state.orders[0].status='장바구니 담기 완료';
+    globalThis.revealed=[];revealScannedOrder=order=>revealed.push(order.id);
+    addDesktopScannedProduct(state.master[0],'8806435078000');`);
+  assert.deepEqual(json('revealed'), ['rosuzet30T']);
+  assert.deepEqual(json('state.orders.map(o=>[o.quantity,o.retryQuantity,o.pack,o.cartedAt,orderPrice(o).price])'), [[2,1,'30T','',32790]]);
+  run(`saveOrders=()=>{state.orderOutboxWriteFailed=true;};addDesktopScannedProduct(state.master[0],'8806435078000');`);
+  assert.deepEqual(json('revealed'), ['rosuzet30T']);
+  assert.equal(run('state.orders[0].quantity'), 2);
+});
+
+test('바코드 표시는 완료 카드를 제외한 실제 정렬로 페이지를 찾고 거래처·대기로 이동', () => {
+  const { run, json } = supplierRuleApp();
+  run(`state.orders=Array.from({length:60},(_,index)=>({...state.orders[0],id:'row-'+index,supplier:'청원양행',lastAddedAt:1000-index,cartedAt:index<30?todayLocal():''}));
+    globalThis.highlighted='';highlightCartOrder=id=>{highlighted=id;};
+    selectedCartSupplier='신덕';cartListMode='completed';cartOrderSort='name';
+    revealScannedOrder(state.orders[59]);`);
+  assert.deepEqual(json('[selectedCartSupplier,cartListMode,cartOrderSort,selectedCartPage,highlighted]'), ['청원양행','pending','entry',1,'row-59']);
+});
+
+test('연속 강조는 이전 프레임·타이머를 취소하고 다시 렌더된 현재 카드에서도 해제', () => {
+  const { run, context } = app(), frames = new Map(), timers = new Map();
+  let sequence = 0, scrolls = 0, removals = 0;
+  context.requestAnimationFrame = callback => { const id = ++sequence; frames.set(id, callback); return id; };
+  context.cancelAnimationFrame = id => frames.delete(id);
+  context.setTimeout = callback => { const id = ++sequence; timers.set(id, callback); return id; };
+  context.clearTimeout = id => timers.delete(id);
+  context.CSS = { escape: value => value };
+  context.document.querySelector = () => ({offsetWidth:20,scrollIntoView:options=>{assert.equal(options.block,'center');scrolls++;},classList:{add(){},remove(){}}});
+  context.document.querySelectorAll = () => [{classList:{remove:()=>removals++}}];
+  run('refreshOrders=()=>{};highlightCartOrder("first");highlightCartOrder("second");');
+  assert.equal(frames.size, 1);
+  const flush = () => {const callbacks=[...frames.values()];frames.clear();callbacks.forEach(callback=>callback());};
+  flush();
+  const staleTimer = [...timers.values()][0];
+  run('highlightCartOrder("third");');
+  assert.equal(timers.size, 0);
+  staleTimer();
+  assert.equal(run('state.scannedOrderHighlightId'), 'third');
+  flush();
+  assert.equal(scrolls, 2);
+  [...timers.values()][0]();
+  assert.equal(run('state.scannedOrderHighlightId'), '');
+  assert.equal(removals, 1);
+});

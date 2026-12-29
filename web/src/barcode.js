@@ -438,42 +438,22 @@ function bindSerialBarcode() {
 
 function revealScannedOrder(order) {
   if (!order) return;
+  const supplier = normalizeOrderSupplier(order?.supplier);
+  if (!orderCanEnterCart(order) || !ORDER_SUPPLIERS.includes(supplier)) {
+    refreshOrders(true);
+    return;
+  }
+  document.querySelector('.tab[data-view="orders"]')?.click();
   cartOrderSort = 'entry';
   localStorage.setItem('cloverorder.cart-order-sort.v1', cartOrderSort);
   cartListMode = 'pending';
-  selectedCartPage = 0;
-  state.scannedOrderHighlightId =
-    orderCanEnterCart(order) && ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier))
-      ? order.id
-      : '';
-  const supplier = normalizeOrderSupplier(order.supplier);
-  if (orderCanEnterCart(order) && ORDER_SUPPLIERS.includes(supplier)) {
-    selectedCartSupplier = supplier;
-    const group = ordersForSupplier(supplier, readyCartOrders());
-    const index = group.findIndex((item) => item.id === order.id);
-    if (index >= 0) selectedCartPage = Math.floor(index / 25);
-  }
-  refreshOrders(true);
-  requestAnimationFrame(() => {
-    const card = document.querySelector(
-      `#vendor-cart-groups [data-order="${CSS.escape(order.id)}"]`,
-    );
-    if (!card) {
-      state.scannedOrderHighlightId = '';
-      return;
-    }
-    card.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-    card.classList.remove('barcode-scan-highlight');
-    void card.offsetWidth;
-    card.classList.add('barcode-scan-highlight');
-    clearTimeout(state.scannedOrderHighlightTimer);
-    state.scannedOrderHighlightTimer = setTimeout(() => {
-      state.scannedOrderHighlightId = '';
-      document
-        .querySelectorAll('#vendor-cart-groups .barcode-scan-highlight')
-        .forEach((element) => element.classList.remove('barcode-scan-highlight'));
-    }, 3000);
-  });
+  selectedCartSupplier = supplier;
+  const group = ordersForSupplier(supplier, readyCartOrders())
+    .filter((item) => !item.cartedAt)
+    .sort(compareIncomingOrderPlacement);
+  const index = group.findIndex((item) => item.id === order.id);
+  selectedCartPage = index < 0 ? 0 : Math.floor(index / 25);
+  highlightCartOrder(order.id);
 }
 
 function addDesktopScannedProduct(product, scanCode) {
@@ -494,12 +474,10 @@ function addDesktopScannedProduct(product, scanCode) {
     }
     addScannedProduct(product, scanCode);
     setDesktopBarcodeStatus(`✅ 인식됨 · ${product.name} 수량 ${Number(existing.quantity || 0)}개`);
-    revealScannedOrder(existing);
     return;
   }
-  const added = addScannedProduct(product, scanCode);
+  addScannedProduct(product, scanCode);
   setDesktopBarcodeStatus(`✅ 인식됨 · ${product.name} 주문 목록에 추가됨`);
-  revealScannedOrder(added);
 }
 
 function openQuickOrderFromBarcode(code, product = null) {

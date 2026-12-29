@@ -136,6 +136,8 @@ const state = {
   serialRetryTimer: null,
   serialAutoStartedAt: 0,
   scannedOrderHighlightId: '',
+  scannedOrderHighlightTimer: 0,
+  scannedOrderHighlightFrame: 0,
   barcodePacks: loadBarcodePacks(),
   barcodePackVerified: loadBarcodePackVerified(),
   productManufacturers: loadProductManufacturers(),
