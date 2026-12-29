@@ -329,6 +329,11 @@ async function initializeApp() {
     console.error('[CloverOrder Init] 아셀리온 마스터 보정 실패', error);
   }
   try {
+    reconcileConfirmedStockFailures();
+  } catch (error) {
+    console.error('[CloverOrder Init] stock reconciliation failed', error);
+  }
+  try {
     processIncomingOrderQueue();
   } catch (error) {
     console.error('[CloverOrder Init] pending scan restore failed', error);

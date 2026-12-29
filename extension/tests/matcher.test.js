@@ -16,7 +16,7 @@ function wholesaleMatcher(overrides={}) {
     document: {}, window: { addEventListener(type,handler) {windowHandlers[type]=handler;} },
     location:{origin:'https://test.invalid',pathname:'/Order/',search:'',href:'https://test.invalid/Order/'},
     setTimeout,clearTimeout,
-    chrome: { runtime: { getManifest:()=>({version:'0.1.54'}),onMessage: { addListener:listener=>listeners.add(listener),hasListener:listener=>listeners.has(listener),removeListener:listener=>listeners.delete(listener) },sendMessage:async message=>messages.push(message) } },
+    chrome: { runtime: { getManifest:()=>({version:'0.1.55'}),onMessage: { addListener:listener=>listeners.add(listener),hasListener:listener=>listeners.has(listener),removeListener:listener=>listeners.delete(listener) },sendMessage:async message=>messages.push(message) } },
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
@@ -385,7 +385,7 @@ test('이전 boolean 주입 표시를 복구하고 정상 수신기는 중복 �
   const api=wholesaleMatcher({__cloverOrderWholesaleListener:true});
   assert.equal(api.listeners.size,1);
   const registration=api.context.__cloverOrderWholesaleListener;
-  assert.equal(registration.version,'0.1.54');
+  assert.equal(registration.version,'0.1.55');
   api.evaluate(fs.readFileSync(path.join(__dirname,'..','wholesale-content.js'),'utf8'));
   assert.equal(api.listeners.size,1);assert.equal(api.context.__cloverOrderWholesaleListener,registration);
   let ping;registration.listener({type:'PING'}, {},result=>{ping=result;});
@@ -454,6 +454,34 @@ test('청원 정상 알림은 실제 동일 규격 수량 증가 증거가 있�
     assert.equal(api.messages.at(-1).status,valid?'carted':'manual_review');
     assert.equal(api.messages.at(-1).cartConfirmed,valid);
   }
+});
+
+
+test('백제 정상 담기 알림은 정확한 코드·규격의 수량 증가가 확인될 때 완료',async()=>{
+  const api=wholesaleMatcher(fastClock()),message={adapter:'baikje',supplier:'백제약품',jobId:'j',groupId:'g'},order={id:'silotan',code:'111111111',pack:'100T',quantity:1};
+  await api.report(message,order,'searching','검색중');api.getCapture().messages.push('장바구니에 담았습니다.');
+  await api.report(message,order,'carted','목록 반영 확인',[],undefined,{before:{rows:[{code:order.code,pack:'100T',quantity:1}]},after:{rows:[{code:order.code,pack:'100T',quantity:2}]},selectionVerified:true});
+  assert.equal(api.messages.at(-1).status,'carted');assert.equal(api.messages.at(-1).cartConfirmed,true);
+});
+
+test('백제 정확 행 재고 0 증거는 팝업으로 지워지지 않고 알림만으로는 품절 확정하지 않음',async()=>{
+  const message={adapter:'baikje',supplier:'백제약품',jobId:'j',groupId:'g'},order={id:'unito'};
+  for(const confirmed of [true,false]){
+    const api=wholesaleMatcher(fastClock());await api.report(message,order,'searching','검색중');api.getCapture().messages.push('재고가 없습니다.');
+    await api.report(message,order,'failed',confirmed?'[백제약품] 실제검색어: 111111111 / 검색건수: 1 / 실패사유: 재고0품절 · 보험코드·규격 일치 행의 재고가 0':'도매상 알림: 재고가 없습니다.',[],confirmed?0:undefined);
+    assert.equal(api.messages.at(-1).stockConfirmed,confirmed);
+  }
+});
+
+
+test('백제 확인된 완료 결과도 동일 작업·규격 조회로 복구하고 미확정 결과는 제외',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:1,url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+  await bg.evaluate(`(async()=>{const state=await readState(),g=state.jobs[0].groups[0];g.supplier='백제약품';Object.assign(g.orders[0],{status:'carted',cartConfirmed:true,code:'111111111',pack:'100T',quantity:1});await writeState(state);})()`);
+  const query={jobId:'job',orderId:'item',code:'111111111',pack:'100T',quantity:1};
+  assert.equal((await bg.confirmedCartResults([query],sender)).length,1);
+  assert.equal((await bg.confirmedCartResults([{...query,pack:'1000T'}],sender)).length,0);
+  await bg.evaluate(`(async()=>{const state=await readState();state.jobs[0].groups[0].orders[0].cartConfirmed=false;await writeState(state);})()`);
+  assert.equal((await bg.confirmedCartResults([query],sender)).length,0);
 });
 
 async function main(){

@@ -386,3 +386,40 @@ test('청원 완료 재조회는 다른 작업·코드·규격·수량 및 이�
   run(`state.orders[0].quantity=2;extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[receipt]}});`);
   assert.equal(run('state.orders[0].cartedAt||""'),'');
 });
+
+test('네 거래처 재고 0이 확인되면 마지막 백제를 직접 선택했어도 전체 품절로 이동',()=>{
+  const {run,json,element}=app();
+  run(`repairAselionCatalog();state.orders=[state.orders[0]];const order=state.orders[0];order.supplier='백제약품';order.fixedSupplier=true;order.supplierManuallySelected=true;order.supplierFailures=Object.fromEntries(FALLBACK_SUPPLIERS.slice(0,3).map(s=>[s,{kind:'out_of_stock',stockConfirmed:true}]));markCartRequests(state.orders);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:order.id,supplier:'백제약품',status:'failed',failureKind:'out_of_stock',stockConfirmed:true,stockAvailable:0,retryable:false,message:'실패사유: 재고0품절 · 재고 0'}});updateBottomBar();`);
+  assert.equal(run('state.orders[0].status'),'전 도매처 품절');
+  assert.deepEqual(json('state.orders.map(o=>[o.pack,o.quantity,orderPrice(o).price])'),[['30C',1,5370]]);
+  assert.equal(element('cart-order-count').textContent,'0');assert.equal(element('all-out-of-stock-count').textContent,'1');
+});
+
+test('백제 한 곳의 품절·다른 거래처 미확인 또는 일부 양수 재고는 전체 품절로 오인하지 않음',()=>{
+  for(const partial of [false,true]){
+    const {run}=app();
+    run(`state.orders=[state.orders[0]];const order=state.orders[0];order.supplier='백제약품';order.fixedSupplier=true;order.supplierManuallySelected=true;order.quantity=2;order.supplierFailures=${partial?"Object.fromEntries(FALLBACK_SUPPLIERS.slice(0,3).map(s=>[s,{kind:'stock_shortage',stockConfirmed:true}]))":"{}"};order.stockOffers=${partial?"{신덕:1,지오팜:1,티제이팜:1}":"{}"};markCartRequests(state.orders);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:order.id,supplier:'백제약품',status:'failed',failureKind:'out_of_stock',stockConfirmed:true,stockAvailable:0,retryable:false,message:'실패사유: 재고0품절 · 재고 0'}});`);
+    assert.equal(run('isGloballyOutOfStock(state.orders[0])'),false);assert.equal(run('state.orders[0].quantity'),2);
+  }
+});
+
+test('저장된 네 곳 재고 0 대기만 재분류하고 완료·미확인·진행 중 품목은 유지',()=>{
+  const {run,json}=app();
+  run(`const base={...state.orders[0],sourceDevice:getDeviceId()},proof=Object.fromEntries(FALLBACK_SUPPLIERS.map(s=>[s,{kind:'out_of_stock',stockConfirmed:true}]));state.orders=[{...base,id:'zero',supplier:'백제약품',supplierFailures:proof},{...base,id:'done',cartedAt:todayLocal(),supplierFailures:proof},{...base,id:'unknown'},{...base,id:'active',supplierFailures:proof}];markCartRequests([state.orders[3]]);globalThis.before=JSON.stringify(state.orders.slice(1));reconcileConfirmedStockFailures();`);
+  assert.equal(run('state.orders[0].status'),'전 도매처 품절');assert.equal(run('JSON.stringify(state.orders.slice(1))===before'),true);
+  assert.deepEqual(json('state.orders.map(o=>o.pack)'),['30C','30C','30C','30C']);
+});
+
+test('다른 규격의 이전 재고 기록이나 수량 수정 전 기록은 전체 품절 근거로 쓰지 않음',()=>{
+  const {run}=app();
+  run(`const order=state.orders[0];order.supplierFailures=Object.fromEntries(FALLBACK_SUPPLIERS.map(s=>[s,{kind:'out_of_stock',stockConfirmed:true,code:order.code,pack:'300C',quantity:1}]));`);
+  assert.equal(run('allSuppliersStockConfirmed(state.orders[0])'),false);
+  run(`markCartRequests([state.orders[0]]);handleOrderAction('increase','order-0');`);
+  assert.equal(run('state.orders[0].supplierFailures'),undefined);assert.equal(run('loadPendingCartRequests()["order-0"]'),undefined);
+});
+
+test('백제 실로탄 100T의 놓친 완료 응답은 재전송 없이 완료로 복구',()=>{
+  const {run}=app();
+  run(`state.orders=[{...state.orders[0],id:'silotan',name:'실로탄정 100mg',code:'111111111',pack:'100T',quantity:1,supplier:'백제약품',extensionMessage:'백제약품 담기 확인 필요'}];markCartRequests(state.orders);const requests=loadPendingCartRequests();requests.silotan.jobId='job';requests.silotan.expiresAt=Date.now()-1;savePendingCartRequests(requests);globalThis.sent=0;window.postMessage=()=>sent++;extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{jobId:'job',orderId:'silotan',supplier:'백제약품',status:'carted',cartConfirmed:true,code:'111111111',pack:'100T',quantity:1}]}});`);
+  assert.equal(run('state.orders[0].status'),'장바구니 담기 완료');assert.equal(run('state.orders[0].pack'),'100T');assert.equal(run('sent'),0);
+});

@@ -248,10 +248,10 @@ async function confirmedCartResults(queries,sender){
   const state=await readState(),results=[];
   for(const query of (Array.isArray(queries)?queries:[]).slice(0,250)){
     const job=state.jobs.find(item=>item.id===query.jobId);if(!job)continue;
-    const group=job.groups.find(group=>group.supplier==='청원양행'&&group.orders.some(order=>order.id===query.orderId));
+    const group=job.groups.find(group=>['chungone','baikje'].includes(vendorFor(state.vendors,group.supplier)?.adapter)&&group.orders.some(order=>order.id===query.orderId));
     const order=group?.orders.find(item=>item.id===query.orderId);
     if(order?.status!=='carted'||order.cartConfirmed!==true||Matcher.normalizeCode(order.code)!==Matcher.normalizeCode(query.code)||String(order.pack||'').normalize('NFKC').trim()!==String(query.pack||'').normalize('NFKC').trim()||Number(order.quantity)!==Number(query.quantity))continue;
-    results.push({jobId:job.id,orderId:order.id,supplier:group.supplier,status:'carted',cartConfirmed:true,message:order.message||'청원양행 담기 완료 결과를 다시 반영했습니다.',code:order.code,pack:order.pack,quantity:order.quantity});
+    results.push({jobId:job.id,orderId:order.id,supplier:group.supplier,status:'carted',cartConfirmed:true,message:order.message||'거래처 담기 완료 결과를 다시 반영했습니다.',code:order.code,pack:order.pack,quantity:order.quantity});
   }
   return results;
 }

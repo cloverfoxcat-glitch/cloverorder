@@ -59,9 +59,19 @@ function ordersForSupplier(supplier, orders = readyCartOrders()) {
   return orders.filter((order) => normalizeOrderSupplier(order.supplier) === supplier);
 }
 
+function invalidateOrderStockEvidence(order) {
+  delete order.supplierFailures;
+  delete order.stockOffers;
+  order.attemptedSuppliers = [];
+  order.retryExhausted = false;
+  clearCartRequest(order.id);
+}
+
 function updateOrderField(id, field, value, renderImmediately = false) {
   const o = state.orders.find((x) => x.id === id);
   if (!o) return;
+  const previousPack = normalizeOrderPack(o.pack),
+    previousQuantity = Number(o.quantity);
   if (field === 'quantity') {
     const quantity = Number(value);
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
@@ -127,6 +137,11 @@ function updateOrderField(id, field, value, renderImmediately = false) {
     o.pack = value.trim();
     o.customPackActive = true;
   }
+  if (
+    (['pack', 'customPack'].includes(field) && normalizeOrderPack(o.pack) !== previousPack) ||
+    (field === 'quantity' && Number(o.quantity) !== previousQuantity)
+  )
+    invalidateOrderStockEvidence(o);
   if ((field === 'pack' || field === 'customPack') && o.pack) learnOrderPack(o);
   if (field === 'supplier' || field === 'pack' || field === 'customPack' || field === 'quantity') {
     if (o.cartedAt) {
@@ -164,6 +179,7 @@ function updateOrderField(id, field, value, renderImmediately = false) {
 function handleOrderAction(action, id) {
   const o = state.orders.find((x) => x.id === id);
   if (!o) return;
+  const previousQuantity = Number(o.quantity);
   if (action === 'delete') {
     state.orders = state.orders.filter((x) => x.id !== id);
     saveOrders([], [id]);
@@ -173,6 +189,7 @@ function handleOrderAction(action, id) {
   if (action === 'increase') o.quantity = Number(o.quantity || 0) + 1;
   if (action === 'decrease') o.quantity = Math.max(1, Number(o.quantity || 1) - 1);
   if (action === 'increase' || action === 'decrease') {
+    if (Number(o.quantity) !== previousQuantity) invalidateOrderStockEvidence(o);
     o.status = '검토 필요';
     saveOrders([id]);
     refreshOrders();

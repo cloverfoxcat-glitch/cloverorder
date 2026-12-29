@@ -190,10 +190,51 @@ function supplierFallbackReason(detail) {
 function allSuppliersStockConfirmed(order, priority = FALLBACK_SUPPLIERS) {
   return (
     priority.length > 0 &&
-    priority.every((supplier) => order.supplierFailures?.[supplier]?.stockConfirmed === true)
+    priority.every((supplier) => {
+      const evidence = order.supplierFailures?.[supplier];
+      return (
+        evidence?.stockConfirmed === true &&
+        (!evidence.code ||
+          insuranceCodeDigits(evidence.code) === insuranceCodeDigits(order.code)) &&
+        (!evidence.pack || normalizeOrderPack(evidence.pack) === normalizeOrderPack(order.pack)) &&
+        (!evidence.quantity ||
+          evidence.quantity === (Number(order.retryQuantity) || Number(order.quantity)))
+      );
+    })
   );
 }
 
+function allSuppliersOutOfStock(order, priority = FALLBACK_SUPPLIERS) {
+  return (
+    allSuppliersStockConfirmed(order, priority) &&
+    priority.every(
+      (supplier) =>
+        order.supplierFailures[supplier].kind === 'out_of_stock' ||
+        order.stockOffers?.[supplier] === 0,
+    )
+  );
+}
+function markConfirmedGlobalOutOfStock(order) {
+  if (!isPendingOrder(order) || !allSuppliersOutOfStock(order)) return false;
+  order.supplier = '';
+  order.status = '전 도매처 품절';
+  order.retryExhausted = true;
+  return true;
+}
+function reconcileConfirmedStockFailures() {
+  const changed = [];
+  for (const order of state.orders) {
+    if (
+      order.workDate !== todayLocal() ||
+      isGloballyOutOfStock(order) ||
+      pendingCartRequest(order.id)
+    )
+      continue;
+    if (markConfirmedGlobalOutOfStock(order)) changed.push(order.id);
+  }
+  if (changed.length) saveOrders(changed);
+  return changed;
+}
 function startAutomaticSplitOrder(order, priority) {
   const tried = new Set(normalizeAttemptedSuppliers(order.attemptedSuppliers || []));
   if (
@@ -631,6 +672,13 @@ function extensionMessage(event) {
       return;
     const request = data.reconciled ? stored : pendingCartRequest(order.id);
     if (!request || (request.jobId && data.jobId && request.jobId !== data.jobId)) return;
+    if (
+      request.code !== undefined &&
+      (insuranceCodeDigits(order.code) !== insuranceCodeDigits(request.code) ||
+        normalizeOrderPack(order.pack) !== request.pack ||
+        Number(order.quantity) !== request.orderQuantity)
+    )
+      return;
     const current = normalizeOrderSupplier(data.supplier || request.supplier || order.supplier);
     if (!request.lowestPriceCompare && request.supplier && current !== request.supplier) return;
     order.extensionMessage = String(data.message || '');
@@ -698,9 +746,17 @@ function extensionMessage(event) {
       const kind = String(data.failureKind || 'unknown'),
         stockConfirmed =
           data.stockConfirmed === true && ['out_of_stock', 'stock_shortage'].includes(kind);
+      if (stockConfirmed && kind === 'out_of_stock')
+        order.stockOffers = { ...(order.stockOffers || {}), [current]: 0 };
       order.supplierFailures = {
         ...(order.supplierFailures || {}),
-        [current]: { kind, stockConfirmed },
+        [current]: {
+          kind,
+          stockConfirmed,
+          code: order.code || '',
+          pack: normalizeOrderPack(order.pack),
+          quantity: Number(order.retryQuantity) || Number(order.quantity),
+        },
       };
       order.attemptedSuppliers = normalizeAttemptedSuppliers([
         ...(order.attemptedSuppliers || []),
@@ -736,6 +792,13 @@ function extensionMessage(event) {
         `${order.extensionMessage || '도매상 장바구니 처리 실패'}${canAutoFallback && next ? ` → ${next}로 전환` : ''}`,
         order.quantity,
       );
+      if (markConfirmedGlobalOutOfStock(order)) {
+        clearCartRequest(order.id);
+        saveOrders([order.id]);
+        refreshOrders();
+        renderCartProgress();
+        return;
+      }
       if (canAutoFallback && next) {
         order.supplier = next;
         order.status = '확정';
@@ -787,7 +850,7 @@ function pingExtension() {
     .filter(
       (order) =>
         requests[order.id]?.jobId &&
-        requests[order.id].supplier === EXCLUSIVE_SUPPLIER &&
+        [EXCLUSIVE_SUPPLIER, '백제약품'].includes(requests[order.id].supplier) &&
         cartRequestMatchesOrder(order, requests[order.id]),
     )
     .map((order) => ({
