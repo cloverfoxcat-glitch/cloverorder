@@ -773,7 +773,7 @@ body[data-device-mode="mobile"]{padding-bottom:calc(160px + env(safe-area-inset-
    The 1672:941 artwork renders at <=10% of its former cover size, capped at 144px. */
 html,body{min-height:100vh;height:100%;margin:0}
 html{background-color:#fcfaf7}
-body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:url("./assets/clover-cat-bg.png");background-size:min(144px,max(10vw,17.768vh)) auto;background-position:center bottom;background-repeat:repeat-x;background-attachment:fixed}
+body{padding-bottom:120px!important;background-color:#fcfaf7;background-image:none;background-size:min(144px,max(10vw,17.768vh)) auto;background-position:center bottom;background-repeat:repeat-x;background-attachment:fixed}
 body:not([data-device-mode="mobile"]){padding-bottom:120px!important}
 body[data-device-mode="mobile"]{padding-bottom:calc(120px + env(safe-area-inset-bottom))!important}
 main,.app,.page,#app,#root,.view,#orders-view,.results-section,.vendor-cart-groups,.vendor-cart-detail{background:transparent;background-color:transparent}

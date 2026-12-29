@@ -8,7 +8,6 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 for (const file of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'sw.js']) await cp(join(root, file), join(out, file));
 await cp(join(root, 'icons'), join(out, 'icons'), { recursive: true });
-await cp(join(root, 'assets'), join(out, 'assets'), { recursive: true });
 const html = await readFile(join(out, 'index.html'), 'utf8');
 for (const asset of ['app.js', 'style.css', 'manifest.webmanifest', 'sw.js', 'icons/icon-192.png']) {
   if (!html.includes(`./${asset}`)) throw new Error(`index.html does not reference ${asset}`);
