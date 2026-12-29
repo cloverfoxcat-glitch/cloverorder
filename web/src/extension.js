@@ -896,6 +896,7 @@ function cartDiagnosticOrder(order) {
     quantity: Number(order.retryQuantity) || Number(order.quantity),
     orderQuantity: Number(order.quantity),
     supplier: normalizeOrderSupplier(order.supplier),
+    confirmationPending: errorResolutionKind(order) === 'cart-confirmation',
     lastAddedAt:
       Number(order.lastAddedAt) || Date.parse(order.createdAt || order.updatedAt || '') || 0,
   };
@@ -904,7 +905,7 @@ function sameCartDiagnosticOrder(order, expected) {
   const current = cartDiagnosticOrder(order);
   return (
     isPendingOrder(order) &&
-    ['id', 'code', 'pack', 'quantity', 'orderQuantity', 'supplier', 'lastAddedAt'].every(
+    ['id', 'code', 'pack', 'quantity', 'orderQuantity', 'supplier', 'lastAddedAt', 'confirmationPending'].every(
       (key) => current[key] === expected[key],
     )
   );
@@ -1049,7 +1050,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: '20261229-vendor-evidence1',
+    webBuild: '20261229-cart-reconnect1',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     expected,

@@ -271,7 +271,8 @@
       ||failureKind==='stock_shortage'&&stockAvailable!==undefined&&Number.isFinite(Number(stockAvailable))&&Number(stockAvailable)>=0;
     const payload={type:'ITEM_STATUS',executionId:message.executionId,jobId:message.jobId,groupId:message.groupId,itemId:order.id,status,message:detail,failureKind,stockConfirmed,retryable,cartConfirmed:status==='carted',candidates};
     if(stockAvailable!==undefined&&Number.isFinite(Number(stockAvailable)))payload.stockAvailable=Number(stockAvailable);
-    await chrome.runtime.sendMessage(payload);
+    const response=await chrome.runtime.sendMessage(payload);
+    return response?.accepted!==false;
   }
   function supplierFallbackReason(detail) { return Matcher.canTryNextSupplier(detail); }
   async function runQueue(message) {
@@ -279,7 +280,7 @@
     if (!s.searchInput || !s.resultItems || !s.packSelect || !s.quantityInput || !s.addButton) throw new Error('설정에서 searchInput, resultItems, packSelect, quantityInput, addButton 선택자를 지정하세요.');
     for (const order of message.orders || []) {
       try {
-        await report(message, order, 'searching', '상품 검색 중');
+        if(await report(message, order, 'searching', '상품 검색 중')===false)continue;
         const search = query(s.searchInput);
         const resultNodes=[...document.querySelectorAll(s.resultItems)],previousSignature=resultNodes.map(el=>(el.innerText||el.textContent||'').trim()).join('\n');
         setField(search, order.name);
@@ -518,7 +519,7 @@
       const order=orders[orderIndex];
       let cartAttempted=false;
       try{
-        await report(message,order,'searching','티제이팜 상품 검색 중');
+        if(await report(message,order,'searching','티제이팜 상품 검색 중')===false)continue;
         const searched=await searchOrderRows(order,searchTjpProducts,matchTjpProduct,{valid:validTjpNameQuery,maxSearchRetries:0});
         searchDiagnostics.set(order.id,{supplier:'티제이팜',term:searched.term||'미실행',count:Number(searched.result?.rows?.length||0)});
         const results=searched.result,matched=searched.matched;
@@ -882,7 +883,7 @@
     const quotes=[];
     for(const order of message.orders||[]){
       try{
-        await report(message,order,'searching','백제약품 상품 검색 중');
+        if(await report(message,order,'searching','백제약품 상품 검색 중')===false)continue;
         const searched=await searchOrderRows(order,term=>searchBaekje(term,order),matchBaekjeRows);
         searchDiagnostics.set(order.id,{supplier:'백제약품',term:searched.term||'미실행',count:Number(searched.result?.rows?.length||0)});
         const results=searched.result,matched=searched.matched;
@@ -1050,7 +1051,7 @@
     if(message.quoteOnly)return quotes;
     for(const order of message.orders||[]){
       try{
-        await report(message,order,'searching','청원양행 상품 검색 중');
+        if(await report(message,order,'searching','청원양행 상품 검색 중')===false)continue;
         const codeTerm=String(order.code||'').replace(/\D/g,''),searched=await searchOrderRows(order,(term)=>searchChungone(term,order,!!codeTerm&&term===codeTerm),matchChungoneRows,{terms:chungoneSearchTerms(order),exactTerms:true}),result=searched.result,matched=searched.matched;
         searchDiagnostics.set(order.id,{supplier:'청원양행',term:searched.term||'미실행',count:Number(result?.rows?.length||0)});
         const rows=result?.rows||[];
@@ -1172,7 +1173,7 @@
     const quotes=[];
     for(const order of message.orders||[]){
       try{
-        await report(message,order,'searching','지오팜 상품 검색 중');
+        if(await report(message,order,'searching','지오팜 상품 검색 중')===false)continue;
         const codeTerm=normalizeInsuranceCode(order.code),searched=await searchOrderRows(order,async term=>{
           await waitForVendorSearchReady('geopharm');
           const listFrame=query('#item_list_iframe'),nameField=query('#item_name'),pharmacyField=query('#pharm_name'),form=query('form[name="f2"]'),submit=query('input.btn_order_small2',form||document);
@@ -1810,7 +1811,7 @@
           break;
         }
         await requireUpharmProgress(message,order,'claim');
-        await report(message, order, 'searching', `유팜몰 상품 검색 중 · 요청 규격 ${order.pack||'미지정'}`);
+        if(await report(message, order, 'searching', `유팜몰 상품 검색 중 · 요청 규격 ${order.pack||'미지정'}`)===false)continue;
         let info=null,bestMatchingInfo=null,bestMatchingTerm='',searchTerm='';const triedTerms=[];
         for(const term of upharmSearchTerms(order)){
           await requireUpharmProgress(message,order,'search');
