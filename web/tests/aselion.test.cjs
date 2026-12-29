@@ -347,3 +347,19 @@ test('규칙 저장 버튼에서 키워드를 변경해도 이전 품목은 기�
   assert.equal(run('state.master[0].supplierSource'), 'default');
   assert.equal(run('state.master[0].supplier'), '신덕');
 });
+
+test('신덕 장시간 진행 신호는 해당 대기 요청만 연장하고 주문·완료·다른 거래처는 유지', () => {
+  const { run, json } = app();
+  run(`
+    state.orders.push({...state.orders[0],id:'completed',cartedAt:todayLocal()});
+    savePendingCartRequests({'order-0':{supplier:'신덕',expiresAt:1},'order-1':{supplier:'지오팜',expiresAt:1},completed:{supplier:'신덕',expiresAt:1}});
+    globalThis.previousOrders=JSON.stringify(state.orders);
+    extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_QUEUE_PROGRESS',supplier:'신덕',orderIds:['order-0','order-1','completed','unknown']}});
+  `);
+  assert.equal(run('JSON.stringify(state.orders)===previousOrders'),true);
+  const requests=json('loadPendingCartRequests()');
+  assert.ok(requests['order-0'].expiresAt>Date.now());
+  assert.equal(requests['order-1'].expiresAt,1);
+  assert.equal(requests.completed.expiresAt,1);
+  assert.equal(requests.unknown,undefined);
+});

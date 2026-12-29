@@ -11,6 +11,9 @@
   const sendPageMessage = (payload, targetOrigin) => window.postMessage({ source, ...payload }, targetOrigin);
 
   chrome.runtime.onMessage.addListener(message => {
+    if (message?.type === 'APP_QUEUE_PROGRESS') {
+      sendPageMessage({ type: 'CLOVERORDER_QUEUE_PROGRESS', ...message.payload }, location.origin);
+    }
     if (message?.type === 'APP_ITEM_STATUS') {
       sendPageMessage({ type: 'CLOVERORDER_ITEM_STATUS', ...message.payload }, location.origin);
     }

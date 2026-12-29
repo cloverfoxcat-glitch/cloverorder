@@ -10,18 +10,18 @@ const tests = [];
 function test(name, run) { tests.push({ name, run }); }
 
 function wholesaleMatcher(overrides={}) {
-  const windowHandlers={},messages=[];
+  const windowHandlers={},messages=[],listeners=new Set();
   const context = vm.createContext({
     CloverOrderMatcher: matcher, console,
     document: {}, window: { addEventListener(type,handler) {windowHandlers[type]=handler;} },
     location:{origin:'https://test.invalid',pathname:'/Order/',search:'',href:'https://test.invalid/Order/'},
     setTimeout,clearTimeout,
-    chrome: { runtime: { onMessage: { addListener() {} },sendMessage:async message=>messages.push(message) } },
+    chrome: { runtime: { getManifest:()=>({version:'0.1.53'}),onMessage: { addListener:listener=>listeners.add(listener),hasListener:listener=>listeners.has(listener),removeListener:listener=>listeners.delete(listener) },sendMessage:async message=>messages.push(message) } },
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
   vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,getCapture:()=>activeDialogCapture};})();'), context);
-  return {...context.testMatcher,context,windowHandlers,messages,evaluate:code=>vm.runInContext(code,context)};
+  return {...context.testMatcher,context,windowHandlers,messages,listeners,evaluate:code=>vm.runInContext(code,context)};
 }
 
 function fastClock() {
@@ -29,13 +29,14 @@ function fastClock() {
   return {Date:class extends Date {static now(){return now;}},setTimeout(callback,ms){const id=++sequence;queueMicrotask(()=>{if(!cancelled.has(id)){now+=ms;callback();}});return id;},clearTimeout:id=>cancelled.add(id)};
 }
 
-function backgroundMatcher(){
+function backgroundMatcher(overrides={}){
   let saved={vendors:[],jobs:[{id:'job',sourceTabId:1,groups:[{id:'group',supplier:'티제이팜',tabId:7,orders:[{id:'item',status:'searching'}]}]}]};
   const messages=[],context=vm.createContext({
     CloverOrderMatcher:matcher,importScripts(){},console,URL,setTimeout,clearTimeout,crypto:require('node:crypto'),
-    chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
+    chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){},removeListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
+    ...overrides,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={updateItemStatus,sendWholesaleMessage};',context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup};',context);
   return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -301,6 +302,101 @@ test('매칭 팝업은 카드 클릭으로만 열고 탭 연결 복구 실패는
   assert.match(web, /if\(openOrderId&&visibleReviews\.length&&!dialog\.open\)dialog\.showModal\(\)/);
   assert.match(web, /renderSupplierMatchReviews\(String\(id\)\);return;/);
   assert.doesNotMatch(web, /if\(pendingSupplierMatchReviews\.length&&!dialog\.open\)dialog\.showModal\(\)/);
+});
+
+
+test('신덕 진행 신호가 계속되면 전체 묶음 제한 시간을 넘어도 기다림',async()=>{
+  const bg=backgroundMatcher(fastClock());
+  bg.evaluate(`let reads=0;chrome.tabs.get=async()=>{reads++;if(reads%2===0){const state=await readState(),group=state.jobs[0].groups[0];group.progressAt=Date.now();if(reads>=10)group.orders[0].status='carted';await writeState(state);}return {id:7,status:'complete'};};`);
+  const result=await bg.waitForUpharmGroup('job','group',7,1000);
+  assert.equal(result.done,true);
+  assert.ok(bg.evaluate('Date.now()')>2000,'total elapsed exceeds the old whole-batch deadline');
+});
+
+test('신덕 진행이 실제로 멈춘 경우에만 비활동 시간초과',async()=>{
+  const bg=backgroundMatcher(fastClock());bg.evaluate(`chrome.tabs.get=async()=>({id:7,status:'complete'});`);
+  const result=await bg.waitForUpharmGroup('job','group',7,1000);
+  assert.equal(result.timeout,true);
+});
+
+test('신덕 실행권과 담기 허가는 정확 탭·작업에 한 번만 부여',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:7,url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'}};
+  bg.evaluate(`globalThis.setup=(async()=>{const state=await readState(),g=state.jobs[0].groups[0];g.supplier='신덕';g.executionId='run';g.upharmClaimProtocol=1;g.orders[0].status='waiting';await writeState(state);})();`);await bg.context.setup;
+  const message={jobId:'job',groupId:'group',itemId:'item',executionId:'run',phase:'claim'};
+  assert.equal((await bg.claimUpharmProgress({...message,executionId:'old'},sender)).ok,false);
+  assert.equal((await bg.claimUpharmProgress(message,{tab:{...sender.tab,id:8}})).ok,false);
+  const claims=await Promise.all([bg.claimUpharmProgress(message,sender),bg.claimUpharmProgress(message,sender)]);
+  assert.deepEqual(claims.map(r=>r.ok),[true,false]);
+  const permits=await Promise.all([bg.claimUpharmProgress({...message,phase:'cart'},sender),bg.claimUpharmProgress({...message,phase:'cart'},sender)]);
+  assert.deepEqual(permits.map(r=>r.ok),[true,false]);
+  assert.equal(bg.state().jobs[0].groups[0].orders[0].cartStarted,true);
+});
+
+test('신덕 중단은 완료를 유지하고 실행 중 품목을 재전송하지 않으며 미실행만 반환',async()=>{
+  const bg=backgroundMatcher();
+  await bg.evaluate(`(async()=>{const state=await readState(),g=state.jobs[0].groups[0];g.supplier='신덕';g.executionId='run';g.upharmClaimProtocol=1;g.orders=[{id:'done',status:'carted',cartConfirmed:true},{id:'current',status:'searching',cartStarted:true},{id:'waiting',status:'waiting'}];await writeState(state);})()`);
+  const pending=await bg.interruptUpharmExecution('job','group','reload',{resume:true});
+  assert.deepEqual(Array.from(pending,o=>o.id),['waiting']);
+  const group=bg.state().jobs[0].groups[0];
+  assert.equal(group.orders[0].status,'carted');assert.equal(group.orders[1].status,'manual_review');assert.equal(group.orders[1].stockConfirmed,false);assert.equal(group.orders[2].status,'waiting');assert.equal(group.executionId,'');
+  await bg.updateItemStatus({jobId:'job',groupId:'group',itemId:'current',executionId:'run',status:'carted',cartConfirmed:true},{tab:{id:7}});
+  assert.equal(bg.state().jobs[0].groups[0].orders[1].status,'manual_review','revoked execution cannot overwrite reconciled state');
+});
+
+test('이전 신덕 실행 프로토콜은 미실행 여부를 추정하여 자동 재전송하지 않음',async()=>{
+  const bg=backgroundMatcher();
+  await bg.evaluate(`(async()=>{const state=await readState();state.jobs[0].groups[0].orders=[{id:'waiting',status:'waiting'}];await writeState(state);})()`);
+  assert.equal((await bg.interruptUpharmExecution('job','group','legacy reload',{resume:true})).length,0);
+  assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'waiting');
+});
+
+test('신덕 페이지 새로고침 복구는 미실행 주문만 딱 한 번 이어감',async()=>{
+  const bg=backgroundMatcher();
+  await bg.evaluate(`(async()=>{const state=await readState(),g=state.jobs[0].groups[0];g.supplier='신덕';g.orders=[{id:'done',status:'waiting'},{id:'current',status:'waiting'},{id:'waiting',status:'waiting'}];await writeState(state);})()`);
+  bg.evaluate(`
+    globalThis.sentQueues=[];globalThis.waitCalls=0;
+    const tab={id:7,status:'complete',url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'};
+    chrome.permissions={contains:async()=>true};chrome.tabs.update=async()=>tab;chrome.tabs.get=async()=>tab;
+    getReusableUpharmTab=async()=>tab;enterUpharmSimpleOrder=async()=>tab;isUpharmSimpleOrderSurface=async()=>true;waitForTab=async()=>tab;
+    prepareWholesaleTabForRetry=async()=>({ok:true,upharmClaimProtocol:1});setMainWorldDialogInterception=async()=>{};
+    waitForUpharmGroup=async()=>++waitCalls===1?{done:false,reloaded:true}:{done:true};
+    sendWholesaleMessage=async(id,message)=>{
+      sentQueues.push(message.orders.map(o=>o.id));
+      const state=await readState(),g=state.jobs[0].groups[0];
+      if(sentQueues.length===1){g.orders[0].status='carted';g.orders[0].cartConfirmed=true;g.orders[1].status='searching';g.orders[1].cartStarted=true;}
+      else g.orders[2].status='carted';
+      await writeState(state);return {ok:true,accepted:true};
+    };
+  `);
+  await bg.processGroup('job','group');
+  assert.deepEqual(JSON.parse(bg.evaluate('JSON.stringify(sentQueues)')),[['done','current','waiting'],['waiting']]);
+  assert.deepEqual(bg.state().jobs[0].groups[0].orders.map(o=>o.status),['carted','manual_review','carted']);
+});
+
+test('신덕 연결 준비 중 frame 교체는 읽기 확인과 주입만 한 번 재시도',async()=>{
+  const bg=backgroundMatcher(fastClock());
+  bg.evaluate(`globalThis.injects=0;chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'});chrome.scripting={executeScript:async()=>{injects++;if(injects===1)throw new Error('Frame with id 0 was removed');}};`);
+  assert.equal((await bg.prepareWholesaleTabForRetry(7)).ok,true);
+  assert.equal(bg.context.injects,2);
+  assert.deepEqual(bg.messages.map(m=>m.type),['PING']);
+});
+
+test('이전 boolean 주입 표시를 복구하고 정상 수신기는 중복 등록하지 않음',()=>{
+  const api=wholesaleMatcher({__cloverOrderWholesaleListener:true});
+  assert.equal(api.listeners.size,1);
+  const registration=api.context.__cloverOrderWholesaleListener;
+  assert.equal(registration.version,'0.1.53');
+  api.evaluate(fs.readFileSync(path.join(__dirname,'..','wholesale-content.js'),'utf8'));
+  assert.equal(api.listeners.size,1);assert.equal(api.context.__cloverOrderWholesaleListener,registration);
+  let ping;registration.listener({type:'PING'}, {},result=>{ping=result;});
+  assert.equal(ping.upharmClaimProtocol,1);
+});
+
+test('matcher 로딩 실패는 연결 표시를 남기지 않아 재주입 가능',()=>{
+  const context=vm.createContext({});
+  const source=fs.readFileSync(path.join(__dirname,'..','wholesale-content.js'),'utf8');
+  assert.throws(()=>vm.runInContext(source,context),/matcher-core.js is not loaded/);
+  assert.equal(context.__cloverOrderWholesaleListener,undefined);
 });
 
 async function main(){

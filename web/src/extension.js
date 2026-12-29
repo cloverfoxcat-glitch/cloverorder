@@ -552,6 +552,17 @@ function extensionMessage(event) {
     }
     return;
   }
+  if (data.type === 'CLOVERORDER_QUEUE_PROGRESS') {
+    const requests = loadPendingCartRequests(), supplier = normalizeOrderSupplier(data.supplier);
+    for (const id of Array.isArray(data.orderIds) ? data.orderIds.map(String) : []) {
+      const request = requests[id], order = state.orders.find(item => String(item.id) === id);
+      if (request && order && !order.cartedAt && normalizeOrderSupplier(request.supplier) === supplier) {
+        request.expiresAt = Date.now() + CART_REQUEST_TTL_MS;
+      }
+    }
+    savePendingCartRequests(requests);
+    return;
+  }
   if (data.type === 'CLOVERORDER_VENDOR_TAB_DISCONNECTED') {
     const ids = [...new Set((Array.isArray(data.orderIds) ? data.orderIds : []).map(String))],
       changed = [];

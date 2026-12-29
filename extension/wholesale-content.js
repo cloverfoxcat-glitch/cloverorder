@@ -1,8 +1,10 @@
 (() => {
-  if (globalThis.__cloverOrderWholesaleListener) return;
-  globalThis.__cloverOrderWholesaleListener = true;
   const Matcher=globalThis.CloverOrderMatcher;
   if(!Matcher)throw new Error('CloverOrder matcher-core.js is not loaded.');
+  const listenerVersion=chrome.runtime.getManifest?.().version||'unknown';
+  const previousListener=globalThis.__cloverOrderWholesaleListener;
+  if(previousListener?.version===listenerVersion&&previousListener.listener&&chrome.runtime.onMessage.hasListener?.(previousListener.listener))return;
+  if(previousListener?.listener)try{chrome.runtime.onMessage.removeListener(previousListener.listener);}catch{};
 
   let activeDialogCapture=null;
   let activeTjpCartWaitCleanup=null;
@@ -259,7 +261,7 @@
     // Only a matched row's explicit stock result is evidence of stock failure.
     const stockConfirmed=failureKind==='out_of_stock'&&/실패사유:\s*재고0품절/.test(String(text||''))
       ||failureKind==='stock_shortage'&&stockAvailable!==undefined&&Number.isFinite(Number(stockAvailable))&&Number(stockAvailable)>=0;
-    const payload={type:'ITEM_STATUS',jobId:message.jobId,groupId:message.groupId,itemId:order.id,status,message:detail,failureKind,stockConfirmed,retryable,cartConfirmed:status==='carted',candidates};
+    const payload={type:'ITEM_STATUS',executionId:message.executionId,jobId:message.jobId,groupId:message.groupId,itemId:order.id,status,message:detail,failureKind,stockConfirmed,retryable,cartConfirmed:status==='carted',candidates};
     if(stockAvailable!==undefined&&Number.isFinite(Number(stockAvailable)))payload.stockAvailable=Number(stockAvailable);
     await chrome.runtime.sendMessage(payload);
   }
@@ -1723,6 +1725,12 @@
   async function upharmReportAll(message, orders, status, text) {
     for (const order of orders) await report(message, order, status, text);
   }
+  class UpharmQueueCancelled extends Error {}
+  async function requireUpharmProgress(message,order,phase){
+    if(message.quoteOnly)return;
+    let reply;try{reply=await chrome.runtime.sendMessage({type:'UPHARM_QUEUE_PROGRESS',jobId:message.jobId,groupId:message.groupId,itemId:order.id,executionId:message.executionId,phase});}catch(error){throw new UpharmQueueCancelled('신덕 진행 상태 연결 끊김: '+(error?.message||''));}
+    if(reply?.ok!==true)throw new UpharmQueueCancelled('신덕 진행 상태 저장을 확인하지 못해 자동 담기를 중지했습니다.');
+  }
   async function runUpharmQueue(message) {
     const quotes=[];
     const orders = message.orders || [];
@@ -1752,9 +1760,11 @@
           await upharmReportAll(message, orders.slice(index), 'login_required', '[신덕] 로그인이 필요합니다.');
           break;
         }
+        await requireUpharmProgress(message,order,'claim');
         await report(message, order, 'searching', `유팜몰 상품 검색 중 · 요청 규격 ${order.pack||'미지정'}`);
         let info=null,bestMatchingInfo=null,bestMatchingTerm='',searchTerm='';const triedTerms=[];
         for(const term of upharmSearchTerms(order)){
+          await requireUpharmProgress(message,order,'search');
           searchTerm=term;triedTerms.push(term);
           searchDiagnostics.set(order.id,{supplier:'신덕',term,count:0});
           const sameQuery=normalize(textOf(area.input))===normalize(term)&&previousQuery===normalize(term);
@@ -1813,8 +1823,9 @@
           continue;
         }
         setField(quantityInput, order.quantity);
-        const cartBefore = observeCartBeforeAdd();
-        assertBasketOnlyControl(cart);cart.click();
+        await requireUpharmProgress(message,order,'cart');
+        assertUpharmRequestedPack(row,order);assertBasketOnlyControl(cart);
+        const cartBefore = observeCartBeforeAdd();cart.click();
         const added = await waitForCartUpdate(cartBefore);
         if (!added) {
           await report(message, order, 'manual_review', '행별 장바구니 버튼을 눌렀지만 #totalItemCnt 증가 또는 #cartList 갱신을 확인하지 못했습니다. 장바구니를 확인하세요.');
@@ -1823,6 +1834,7 @@
         }
         await report(message, order, 'carted', `장바구니 반영 확인 · 요청 규격 ${order.pack} / 신덕 행 ${selectedPack||'확인 불가'}. 주문하기는 누르지 않았습니다.`);
       } catch (error) {
+        if(error instanceof UpharmQueueCancelled)return quotes;
         await report(message, order, 'manual_review', `${error.message || '유팜몰 처리 중 오류'} · 수동 확인 필요`);
         previousQuery = normalize(order.name);
       }
@@ -1830,10 +1842,10 @@
     return quotes;
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  const wholesaleListener=(message, _sender, sendResponse) => {
     let responded=false;
     const reply=value=>{if(responded)return;responded=true;try{sendResponse(value);}catch{}};
-    if(message?.type==='PING'){reply({ok:true,version:chrome.runtime.getManifest().version});return;}
+    if(message?.type==='PING'){reply({ok:true,version:listenerVersion,upharmClaimProtocol:1});return;}
     if(message?.type==='RUN_VENDOR_LOGIN_ASSIST'){
       void runVendorLoginAssist().catch(error=>logAutoLogin('skipped',`unexpected-error:${error?.name||'Error'}`));reply({ok:true});return;
     }
@@ -1880,5 +1892,7 @@
       reply({ok:false,error:error?.message||'거래처 자동 처리 실패',quotes:[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[]});
     });
     return true;
-  });
+  };
+  chrome.runtime.onMessage.addListener(wholesaleListener);
+  globalThis.__cloverOrderWholesaleListener={version:listenerVersion,listener:wholesaleListener};
 })();

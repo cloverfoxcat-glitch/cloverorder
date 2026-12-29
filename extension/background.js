@@ -12,6 +12,8 @@ const LOGIN_PREFLIGHT_ORDER = ['신덕','지오팜','티제이팜','백제약품
 const AUTOMATIC_FALLBACK_ORDER = ['신덕','지오팜','티제이팜','백제약품'];
 let jobQueue = Promise.resolve();
 const chungoneCartCheckpoints=new Map();
+let vendorProgressQueue=Promise.resolve();
+function serializeVendorProgress(operation){const pending=vendorProgressQueue.catch(()=>{}).then(operation);vendorProgressQueue=pending;return pending;}
 
 async function readState() {
   const data = await chrome.storage.local.get(STORAGE_KEY);
@@ -81,16 +83,6 @@ async function setGroupFailure(jobId, groupId, error) {
   await writeState(state);
   if(!group.quoteOnly&&!group.comparisonAttempt)for(const order of group.orders.filter(item=>item.status==='failed'))await reportItemToApp(job,order,group.supplier);
 }
-async function reconcileInterruptedGroup(jobId,groupId,detail) {
-  const state=await readState(),job=state.jobs.find(item=>item.id===jobId),group=job?.groups.find(item=>item.id===groupId);if(!group)return;
-  const uncertain=[];
-  for(const order of group.orders){
-    if(['waiting','searching'].includes(order.status)){order.status='manual_review';order.retryable=false;order.message=`거래처 탭 응답이 끊겼습니다. 장바구니 상태를 확인한 뒤 다시 시도하세요. (${String(detail||'탭 재로드').slice(0,100)})`;uncertain.push(order);}
-  }
-  group.status=group.orders.some(order=>order.status==='manual_review')?'manual_review':group.orders.some(order=>order.status==='failed')?'failed':group.orders.every(order=>order.status==='carted')?'carted':'searching';
-  group.message=uncertain[0]?.message||group.message;await writeState(state);
-  if(!group.quoteOnly&&!group.comparisonAttempt)for(const order of uncertain)await reportItemToApp(job,order,group.supplier);
-}
 async function notifyVendorTabDisconnected(jobId,groupId,detail) {
   const state=await readState(),job=state.jobs.find(item=>item.id===jobId),group=job?.groups.find(item=>item.id===groupId);if(!group)return;
   const orderIds=[];
@@ -104,23 +96,61 @@ async function notifyVendorTabDisconnected(jobId,groupId,detail) {
     try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_VENDOR_TAB_DISCONNECTED',payload:{jobId,groupId,supplier:group.supplier,orderIds,message:'확장 업데이트 후 거래처 탭을 F5로 새로고침해 주세요.'}});}catch{}
   }
 }
+async function reportUpharmProgressToApp(job,group) {
+  if(!job?.sourceTabId||group.quoteOnly||group.comparisonAttempt)return;
+  const orderIds=group.orders.filter(order=>['waiting','searching'].includes(order.status)).map(order=>String(order.id));
+  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_QUEUE_PROGRESS',payload:{supplier:group.supplier,orderIds}});}catch{}
+}
+function claimUpharmProgress(message,sender){return serializeVendorProgress(()=>claimUpharmProgressUnlocked(message,sender));}
+async function claimUpharmProgressUnlocked(message,sender) {
+  const state=await readState(),job=state.jobs.find(item=>item.id===message.jobId),group=job?.groups.find(item=>item.id===message.groupId);
+  if(!group||!isUpharmDomainTab(sender.tab)||group.tabId!==sender.tab.id||!message.executionId||group.executionId!==message.executionId)return {ok:false};
+  const order=group.orders.find(item=>item.id===message.itemId);if(!order)return {ok:false};
+  if(message.phase==='claim'){
+    if(order.status!=='waiting')return {ok:false};
+    order.status='searching';order.executionId=message.executionId;order.cartStarted=false;
+  }else{
+    if(order.status!=='searching'||order.executionId!==message.executionId||order.cartStarted)return {ok:false};
+    if(message.phase==='cart')order.cartStarted=true;
+    else if(message.phase!=='search')return {ok:false};
+  }
+  group.progressAt=Date.now();await writeState(state);await reportUpharmProgressToApp(job,group);
+  return {ok:true};
+}
+function interruptUpharmExecution(jobId,groupId,detail,options){return serializeVendorProgress(()=>interruptUpharmExecutionUnlocked(jobId,groupId,detail,options));}
+async function interruptUpharmExecutionUnlocked(jobId,groupId,detail,{resume=false}={}) {
+  const state=await readState(),job=state.jobs.find(item=>item.id===jobId),group=job?.groups.find(item=>item.id===groupId);if(!group)return [];
+  const canResume=resume&&!!group.executionId&&group.upharmClaimProtocol===1;
+  group.executionId='';
+  const uncertain=group.orders.filter(order=>order.status==='searching');
+  for(const order of uncertain){order.status='manual_review';order.retryable=false;order.stockConfirmed=false;order.failureKind='connection_error';order.message='신덕 처리 중 연결이 끊겨 담기 여부를 확인하지 못했습니다. 이 품목은 재전송하지 않았습니다. 장바구니를 확인하세요. ('+detail+')';}
+  const waiting=group.orders.filter(order=>order.status==='waiting');
+  group.status='manual_review';group.message=canResume&&waiting.length?'신덕 연결 복구 중 · 미실행 품목만 이어서 처리':'신덕 연결 확인 필요 · 미실행 품목은 대기에 유지';
+  await writeState(state);
+  for(const order of uncertain)await reportItemToApp(job,order,group.supplier);
+  if(!canResume&&waiting.length&&job.sourceTabId){try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_VENDOR_TAB_DISCONNECTED',payload:{supplier:group.supplier,orderIds:waiting.map(order=>String(order.id)),message:'신덕 작업이 중단돼 미실행 품목은 대기에 남겼습니다. 거래처 탭을 확인한 뒤 다시 담기를 눌러주세요.'}});}catch{}}
+  return canResume?waiting:[];
+}
 async function waitForUpharmGroup(jobId,groupId,tabId,timeoutMs=180000) {
-  const deadline=Date.now()+timeoutMs;let sawLoading=false,reloaded=false;
+  let activityAt=Date.now(),signature='',sawLoading=false,reloaded=false;
   const onUpdated=(updatedId,changeInfo)=>{if(updatedId!==tabId)return;if(changeInfo.status==='loading')sawLoading=true;else if(sawLoading&&changeInfo.status==='complete')reloaded=true;};
   chrome.tabs.onUpdated.addListener(onUpdated);
   try{
-    while(Date.now()<deadline){
+    while(true){
       const state=await readState(),job=state.jobs.find(item=>item.id===jobId),group=job?.groups.find(item=>item.id===groupId);
       if(!group)return {done:true};
       if(group.orders.length&&group.orders.every(order=>['carted','failed','login_required','manual_review'].includes(order.status)))return {done:true};
+      const current=JSON.stringify([group.progressAt,group.orders.map(order=>[order.id,order.status,order.message])]);
+      if(current!==signature){signature=current;activityAt=Date.now();}
       if(reloaded)return {done:false,reloaded:true};
+      if(Date.now()-activityAt>=timeoutMs)return {done:false,timeout:true};
       try{const tab=await chrome.tabs.get(tabId);if(tab.status==='loading')sawLoading=true;}
-      catch{return {done:false,reloaded:true};}
+      catch{return {done:false,closed:true};}
       await new Promise(resolve=>setTimeout(resolve,350));
     }
-    return {done:false,timeout:true};
   }finally{chrome.tabs.onUpdated.removeListener(onUpdated);}
 }
+
 function isClosedTabMessageChannel(error) { return /message channel closed|asynchronous response by returning true|receiving end does not exist|could not establish connection|거래처 탭 F5 새로고침 필요|frame with id .* removed|tab.*closed/i.test(String(error?.message||error||'')); }
 function supplierFallbackReason(detail) { return Matcher.canTryNextSupplier(detail); }
 function compactQuoteFailure(detail) {
@@ -172,15 +202,21 @@ async function injectWholesaleScripts(tabId) {
   await chrome.scripting.executeScript({target:{tabId},files:['matcher-core.js','wholesale-content.js']});
 }
 async function prepareWholesaleTabForRetry(tabId) {
-  let tab=await chrome.tabs.get(tabId);
-  const blank=!String(tab.url||'').trim()||/^about:blank(?:#.*)?$/i.test(String(tab.url||''));
-  if(tab.discarded||blank){
-    await chrome.tabs.reload(tabId);
-    tab=await waitForTab(tabId,60000);
-  }else if(tab.status!=='complete')tab=await waitForTab(tabId,60000);
-  await injectWholesaleScripts(tabId);
-  const ping=await chrome.tabs.sendMessage(tabId,{type:'PING'});
-  if(!ping?.ok)throw new Error('거래처 content script PING 응답을 확인하지 못했습니다.');
+  for(let attempt=0;attempt<2;attempt++){
+    try{
+      let tab=await chrome.tabs.get(tabId);
+      const blank=!String(tab.url||'').trim()||/^about:blank(?:#.*)?$/i.test(String(tab.url||''));
+      if(tab.discarded||blank){await chrome.tabs.reload(tabId);tab=await waitForTab(tabId,60000);}
+      else if(tab.status!=='complete')tab=await waitForTab(tabId,60000);
+      await injectWholesaleScripts(tabId);
+      const ping=await chrome.tabs.sendMessage(tabId,{type:'PING'});
+      if(!ping?.ok)throw new Error('거래처 content script PING 응답을 확인하지 못했습니다.');
+      return ping;
+    }catch(error){
+      if(attempt||!(/PING|frame.*(?:removed|not found)|no frame/i.test(String(error?.message||''))||isUnavailableWholesaleReceiver(error)))throw error;
+      await new Promise(resolve=>setTimeout(resolve,350));
+    }
+  }
 }
 async function sendWholesaleMessage(tabId,message) {
   try { return await chrome.tabs.sendMessage(tabId,message); }
@@ -545,18 +581,34 @@ async function processGroup(jobId, groupId) {
     }
     await chrome.tabs.update(tab.id, { active: true });
     await waitForTab(tab.id);
-    await injectWholesaleScripts(tab.id);
     await mutateGroup(jobId, groupId, g => { g.tabId = tab.id; g.message = '상품 검색 시작'; });
     const sendVendorQueue=async(orders,tjpOverlayRecoveryAttempt=false)=>{
+      const receiver=await prepareWholesaleTabForRetry(tab.id);
+      let executionId='';
+      if(vendor.adapter==='upharm-wos'&&!group.quoteOnly){
+        if(receiver.upharmClaimProtocol!==1)throw new Error('신덕 연결 모듈 업데이트가 필요합니다. 확장 새로고침 후 신덕 탭을 F5로 새로고침하세요.');
+        executionId=crypto.randomUUID();
+        await mutateGroup(jobId,groupId,g=>{g.executionId=executionId;g.upharmClaimProtocol=1;g.progressAt=Date.now();});
+      }
       await setMainWorldDialogInterception(tab.id,true);
-      try{return await sendWholesaleMessage(tab.id,{type:'RUN_VENDOR_QUEUE',adapter:vendor.adapter||'generic',jobId,groupId,supplier:group.supplier,orders,quoteOnly:!!group.quoteOnly,selectors:vendor.selectors||{},tjpOverlayRecoveryAttempt});}
+      try{return await sendWholesaleMessage(tab.id,{type:'RUN_VENDOR_QUEUE',adapter:vendor.adapter||'generic',jobId,groupId,supplier:group.supplier,orders,quoteOnly:!!group.quoteOnly,selectors:vendor.selectors||{},tjpOverlayRecoveryAttempt,executionId});}
       catch(error){if(vendor.adapter==='chungone'&&!group.quoteOnly&&isUnavailableWholesaleReceiver(error))return recoverChungoneReload(tab.id,jobId,groupId,orders);throw error;}
       finally{await setMainWorldDialogInterception(tab.id,false).catch(()=>{});}
     };
     let result=await sendVendorQueue(group.orders);
     if(vendor.adapter==='upharm-wos'&&!group.quoteOnly&&result?.accepted){
-      const progress=await waitForUpharmGroup(jobId,groupId,tab.id);
-      if(!progress.done){await reconcileInterruptedGroup(jobId,groupId,progress.reloaded?'신덕 탭이 재로드되었습니다.':'신덕 처리 시간이 초과되었습니다.');return;}
+      let recovered=false;
+      while(result?.accepted){
+        const progress=await waitForUpharmGroup(jobId,groupId,tab.id);
+        if(progress.done)return;
+        const pending=await interruptUpharmExecution(jobId,groupId,progress.reloaded?'페이지 새로고침':progress.closed?'탭 닫힘':'품목 진행 신호 시간초과',{resume:!recovered&&!progress.closed});
+        if(!pending.length)return;
+        recovered=true;
+        await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+        if(isUpharmLoginTab(tab))return setGroupLoginRequired(jobId,groupId,'[신덕] 로그인이 필요합니다.');
+        result=await sendVendorQueue(pending);
+      }
+      if(!result?.ok)throw new Error(result?.error||'신덕 미실행 품목 연결 복구에 실패했습니다.');
       return;
     }
     if(vendor.adapter==='tjp-darami'&&Number.isInteger(result?.tjpOverlayRecoveryFrom)){
@@ -573,7 +625,8 @@ async function processGroup(jobId, groupId) {
     if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[]};
   } catch (error) {
     const message = error.message || '도매몰 탭 처리 실패';
-    if(isClosedTabMessageChannel(error))await notifyVendorTabDisconnected(jobId,groupId,message);
+    if(isClosedTabMessageChannel(error)&&vendor.adapter==='upharm-wos')await interruptUpharmExecution(jobId,groupId,message);
+    else if(isClosedTabMessageChannel(error))await notifyVendorTabDisconnected(jobId,groupId,message);
     else if (/유팜몰 로그인 필요|\[[^\]]+\] 로그인이 필요합니다\.|(?:백제약품|청원양행|지오팜|티제이팜) 로그인 필요/.test(message)) await setGroupLoginRequired(jobId, groupId, message);
     else await setGroupFailure(jobId, groupId, message);
     if(group.quoteOnly)return {quotes:[],diagnostics:[{supplier:group.supplier,status:/로그인/.test(message)?'login_required':'failed',message}]};
@@ -692,15 +745,18 @@ async function queueOrders(orders, sourceTabId) {
   jobQueue=jobQueue.catch(()=>{}).then(()=>processJob(job.id)).catch(error=>console.error('주문 대기열 처리 실패',error));
   return { ok: true, count: normalized.length, jobId: job.id };
 }
-async function updateItemStatus(message, sender) {
+function updateItemStatus(message,sender){return serializeVendorProgress(()=>updateItemStatusUnlocked(message,sender));}
+async function updateItemStatusUnlocked(message, sender) {
   const tabId = sender.tab?.id;
   const state = await readState(); const job = state.jobs.find(x => x.id === message.jobId);
   const group = job?.groups.find(x => x.id === message.groupId);
   if (!group || (group.tabId && group.tabId !== tabId)) return;
   const item = group.orders.find(x => x.id === message.itemId);
   if (!item || !['searching', 'carted', 'failed', 'login_required', 'manual_review'].includes(message.status)) return;
+  if(group.upharmClaimProtocol===1&&(!group.executionId||message.executionId!==group.executionId||item.status==='carted'))return;
   const acceptedStatus=message.status==='carted'&&message.cartConfirmed!==true?'manual_review':message.status;
   if(acceptedStatus!=='searching')chungoneCartCheckpoints.delete(chungoneCheckpointKey(message.jobId,message.groupId,message.itemId));
+  group.progressAt=Date.now();
   item.status = acceptedStatus; item.message = String(acceptedStatus==='manual_review'&&message.status==='carted'?'장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.':message.message || '').slice(0, 1200);
   item.failureKind=Matcher.failureKind(item.message,acceptedStatus);
   item.stockConfirmed=message.stockConfirmed===true&&['out_of_stock','stock_shortage'].includes(item.failureKind);
@@ -734,6 +790,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if(!trustedAppSender(sender)){reply({ok:false,error:'허용된 약국 주문작업대 페이지에서만 주문을 받을 수 있습니다.'});return;}
     void queueOrders(Array.isArray(message.orders)?message.orders.slice(0,250):[],sender.tab.id).then(reply,error=>reply({ok:false,error:error?.message||'주문 대기열을 저장하지 못했습니다.'}));
     return true;
+  }
+  if(message?.type==='UPHARM_QUEUE_PROGRESS'){
+    void claimUpharmProgress(message,sender).then(reply,error=>reply({ok:false,error:error?.message||'신덕 진행 상태 저장 실패'}));return true;
   }
   if(message?.type==='ITEM_STATUS'){
     void updateItemStatus(message,sender).then(()=>reply({ok:true}),error=>reply({ok:false,error:error?.message||'품목 상태를 저장하지 못했습니다.'}));
