@@ -234,9 +234,12 @@ async function sendWholesaleMessage(tabId,message) {
     }
   }
 }
-function storeChungoneCheckpoint(message,sender){return serializeVendorProgress(async()=>{
+function storeChungoneCheckpoint(message,sender){return storeVendorCartCheckpoint({...message,adapter:'chungone'},sender);}
+function storeVendorCartCheckpoint(message,sender){return serializeVendorProgress(async()=>{
   const state=await readState(),job=state.jobs.find(item=>item.id===message.jobId),group=job?.groups.find(item=>item.id===message.groupId),item=group?.orders.find(item=>item.id===message.itemId);
-  if(!item||!isChungoneDomainTab(sender.tab)||group.tabId!==sender.tab.id||!Array.isArray(message.snapshot?.rows))return {ok:false};
+  const vendor=group&&vendorFor(state.vendors,group.supplier);
+  const sourceMatches=message.adapter==='chungone'?isChungoneDomainTab(sender.tab):message.adapter==='baikje'&&isBaekjeDomainTab(sender.tab);
+  if(!item||!sourceMatches||vendor?.adapter!==message.adapter||group.tabId!==sender.tab.id||!Array.isArray(message.snapshot?.rows))return {ok:false};
   const rows=message.snapshot.rows.filter(row=>!Matcher.normalizeCode(item.code)||Matcher.normalizeCode(row.code)===Matcher.normalizeCode(item.code));
   const checkpoint={tabId:sender.tab.id,order:{id:item.id,name:item.name,aliases:item.aliases||[],code:item.code,pack:item.pack,quantity:item.quantity,selectionVerified:true},snapshot:{rows},at:Date.now()};
   item.cartCheckpoint=checkpoint;await writeState(state);
@@ -821,6 +824,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if(message?.type==='CHUNGONE_CART_CHECKPOINT'){
     void storeChungoneCheckpoint(message,sender).then(reply,error=>reply({ok:false,error:error?.message||'청원양행 반영 확인 정보 저장 실패'}));return true;
   }
+  if(message?.type==='VENDOR_CART_CHECKPOINT'){void storeVendorCartCheckpoint(message,sender).then(reply,error=>reply({ok:false,error:error?.message||'반영 확인 정보 저장 실패'}));return true;}
+  if(message?.type==='GET_ORDER_DIAGNOSTIC'){void inspectOrderDiagnostic(message,sender).then(reply,error=>reply({ok:false,reason:diagnosticText(error?.message||'진단 실패'),extensionVersion:chrome.runtime.getManifest().version}));return true;}
   if(message?.type==='GET_CONFIRMED_CART_RESULTS'){
     void confirmedCartResults(message.queries,sender).then(results=>reply({ok:true,results}),()=>reply({ok:false,results:[]}));return true;
   }
@@ -829,3 +834,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 });
+
+function diagnosticText(value){
+  return String(value||'').replace(/https?:\/\/[^\s)]+/gi,raw=>{try{const url=new URL(raw);return url.origin+url.pathname;}catch{return '[주소]';}}).replace(/((?:token|password|passwd|api[_-]?key)\s*[=:]\s*)[^\n·,;]+/gi,'$1[제외]').slice(0,2000);
+}
+async function inspectOrderDiagnostic(message,sender){
+  if(!trustedAppSender(sender))return {ok:false,reason:'허용된 앱에서만 진단할 수 있습니다.'};
+  const expected=message.order||{},requestedCode=Matcher.normalizeCode(expected.code),requestedPack=String(expected.pack||'').normalize('NFKC').trim(),requestedQuantity=Number(expected.quantity);
+  if(!expected.id||!requestedPack||!Number.isInteger(requestedQuantity)||requestedQuantity<1||requestedQuantity>999)return {ok:false,reason:'확인할 품목 정보가 유효하지 않습니다.'};
+  const state=await readState(),vendor=vendorFor(state.vendors,expected.supplier),adapter=vendor?.adapter;
+  const result={ok:true,extensionVersion:chrome.runtime.getManifest().version,reason:'확인할 저장 작업이 없습니다.'};
+  if(!['chungone','baikje'].includes(adapter))return {...result,reason:'이 거래처는 담김 진단 대상이 아닙니다.'};
+  const jobs=state.jobs||[],job=message.jobId?jobs.find(job=>job.id===message.jobId):jobs.find(job=>job.groups?.some(group=>vendorFor(state.vendors,group.supplier)?.adapter===adapter&&group.orders?.some(order=>String(order.id)===String(expected.id))));
+  const group=job?.groups.find(group=>vendorFor(state.vendors,group.supplier)?.adapter===adapter&&group.orders?.some(order=>String(order.id)===String(expected.id))),item=group?.orders.find(order=>String(order.id)===String(expected.id));
+  if(!item)return result;
+  const checkpoint=item.cartCheckpoint||chungoneCartCheckpoints.get(chungoneCheckpointKey(job.id,group.id,item.id));
+  result.job={id:job.id,createdAt:job.createdAt||'',status:item.status,error:diagnosticText(item.message),hasBaseline:!!checkpoint,cartConfirmed:item.cartConfirmed===true};
+  const sameOrder=Matcher.normalizeCode(item.code)===requestedCode&&String(item.pack||'').normalize('NFKC').trim()===requestedPack&&Number(item.quantity)===requestedQuantity;
+  const fresh=message.jobId===job.id||Number(expected.lastAddedAt)>0&&Date.parse(job.createdAt||'')>=Number(expected.lastAddedAt)-5000;
+  result.job.matchesCurrentOrder=sameOrder;result.job.afterLastAddition=fresh;
+  if(checkpoint)result.baseline={order:{code:checkpoint.order?.code||'',pack:checkpoint.order?.pack||'',quantity:checkpoint.order?.quantity||0,selectionVerified:checkpoint.order?.selectionVerified===true},rows:(checkpoint.snapshot?.rows||[]).slice(0,8).map(row=>({name:String(row.name||'').slice(0,160),code:row.code||'',pack:row.pack||'',quantity:Number(row.quantity)||0}))};
+  if(!sameOrder||!fresh)result.reason='저장된 작업과 현재 품목·규격·수량 또는 추가 시점이 달라 자동 완료로 바꾸지 않았습니다.';
+  let page=null;
+  if(group.tabId){
+    try{
+      const tab=await chrome.tabs.get(group.tabId);
+      const correctPage=adapter==='chungone'?isChungoneDomainTab(tab):isBaekjeDomainTab(tab);
+      if(!correctPage)throw new Error('저장된 거래처 탭이 다른 페이지로 바뀌었습니다.');
+      if(tab.status!=='complete')await waitForTab(tab.id,10000);
+      await injectWholesaleScripts(tab.id);
+      const ping=await chrome.tabs.sendMessage(tab.id,{type:'PING'});
+      page=await chrome.tabs.sendMessage(tab.id,{type:'GET_CART_DIAGNOSTIC',adapter,order:{code:expected.code,name:expected.name,pack:requestedPack,quantity:requestedQuantity}});
+      result.contentVersion=String(ping?.version||'응답 없음');
+      if(page?.ok){result.page=page;}
+      else result.page={ok:false,reason:'거래처 탭의 진단 응답을 받지 못했습니다.'};
+    }catch(error){result.page={ok:false,reason:diagnosticText(error?.message||'거래처 탭 확인 실패')};}
+  }else result.page={ok:false,reason:'저장된 거래처 탭 연결이 없습니다.'};
+  const baselineMatches=checkpoint&&Matcher.normalizeCode(checkpoint.order?.code)===requestedCode&&String(checkpoint.order?.pack||'').normalize('NFKC').trim()===requestedPack&&Number(checkpoint.order?.quantity)===requestedQuantity;
+  let confirmed=item.status==='carted'&&item.cartConfirmed===true;
+  if(!confirmed&&sameOrder&&fresh&&baselineMatches&&checkpoint?.tabId===group.tabId&&page?.ok&&Matcher.confirmsCartSnapshotAdd(checkpoint.snapshot,page.snapshot,checkpoint.order||item)){
+    await updateItemStatus({jobId:job.id,groupId:group.id,itemId:item.id,status:'carted',cartConfirmed:true,retryable:false,message:'읽기 전용 재확인에서 동일 품목·규격의 요청 수량 반영을 확인했습니다. 재전송하지 않았습니다.'},{tab:{id:group.tabId}});
+    confirmed=true;
+  }
+  if(sameOrder&&fresh&&confirmed){result.receipt={jobId:job.id,orderId:item.id,supplier:expected.supplier,status:'carted',cartConfirmed:true,code:item.code,pack:item.pack,quantity:item.quantity,message:'저장 결과 또는 실제 수량 증가를 재확인해 완료로 반영했습니다.'};result.reason='장바구니 반영 증거를 확인했습니다.';}
+  else if(sameOrder&&fresh)result.reason=!checkpoint?'담기 전 기록이 없어 현재 목록만으로 자동 완료로 바꾸지 않았습니다.':page?.ok?'현재 읽힌 목록에서 요청 수량 증가를 확인하지 못했습니다.':result.page?.reason||'거래처 목록 확인이 필요합니다.';
+  return result;
+}

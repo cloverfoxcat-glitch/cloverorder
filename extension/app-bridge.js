@@ -7,6 +7,7 @@
   if (!trustedPage()) return;
 
   const source = 'cloverorder-extension';
+  const bridgeVersion='0.1.56';
   const nonces = new Set();
   const sendPageMessage = (payload, targetOrigin) => window.postMessage({ source, ...payload }, targetOrigin);
 
@@ -37,7 +38,7 @@
         if (!response?.ok) return;
         nonces.add(message.nonce);
         if (nonces.size > 8) nonces.delete(nonces.values().next().value);
-        sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1, extensionVersion: String(response.version||'') }, event.origin);
+        sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1, extensionVersion: String(response.version||''),bridgeVersion,cartDiagnosticProtocol:1 }, event.origin);
         if(Array.isArray(message.resultsFor)&&message.resultsFor.length){const stored=await chrome.runtime.sendMessage({type:'GET_CONFIRMED_CART_RESULTS',queries:message.resultsFor});if(stored?.ok)sendPageMessage({type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:stored.results||[]},event.origin);}
       } catch {
         // Extension runtime may be shutting down; the page will retry its ping.
@@ -45,6 +46,10 @@
       return;
     }
 
+    if(message.type==='CLOVERORDER_ORDER_DIAGNOSTIC'&&nonces.has(message.nonce)){
+      let result;try{result=await chrome.runtime.sendMessage({type:'GET_ORDER_DIAGNOSTIC',order:message.order,jobId:message.jobId||''});}catch(error){result={ok:false,reason:error?.message||'확장 진단 연결 실패'};}
+      sendPageMessage({type:'CLOVERORDER_ORDER_DIAGNOSTIC',requestId:message.requestId,result:result||{ok:false,reason:'실행 중인 확장에 진단 기능이 없습니다.'}},event.origin);return;
+    }
     if (message.type !== 'CLOVERORDER_APPROVED_MANUAL_ORDERS' || !nonces.has(message.nonce)) return;
     const orders = Array.isArray(message.orders) ? message.orders : [];
     if (!orders.length || orders.length > 250) {

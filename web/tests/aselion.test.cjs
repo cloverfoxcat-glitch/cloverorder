@@ -423,3 +423,37 @@ test('백제 실로탄 100T의 놓친 완료 응답은 재전송 없이 완료�
   run(`state.orders=[{...state.orders[0],id:'silotan',name:'실로탄정 100mg',code:'111111111',pack:'100T',quantity:1,supplier:'백제약품',extensionMessage:'백제약품 담기 확인 필요'}];markCartRequests(state.orders);const requests=loadPendingCartRequests();requests.silotan.jobId='job';requests.silotan.expiresAt=Date.now()-1;savePendingCartRequests(requests);globalThis.sent=0;window.postMessage=()=>sent++;extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:[{jobId:'job',orderId:'silotan',supplier:'백제약품',status:'carted',cartConfirmed:true,code:'111111111',pack:'100T',quantity:1}]}});`);
   assert.equal(run('state.orders[0].status'),'장바구니 담기 완료');assert.equal(run('state.orders[0].pack'),'100T');assert.equal(run('sent'),0);
 });
+
+test('백제·청원의 실제 담기 확인 오류는 수동 확인 필요 문구가 있어도 완료 확인 화면으로 분류',()=>{
+  const {run}=app();
+  for(const message of ['백제약품 오른쪽 장바구니에 품목이 추가된 것을 확인하지 못했습니다. 화면을 확인하세요.','청원양행 장바구니 반영을 확인하지 못했습니다. 주문은 대기 상태로 유지합니다. · 수동 확인 필요','거래처 담기 확인 필요','백제약품 담기 확인 필요','청원양행 담기 확인 필요']){
+    assert.equal(run(`errorResolutionKind({supplier:'백제약품',extensionMessage:${JSON.stringify(message)},matchCandidates:[{},{}]})`),'cart-confirmation');
+  }
+  assert.equal(run(`errorResolutionKind({extensionMessage:'검색 결과 없음 · 수동 확인 필요'})`),'search');
+});
+
+test('옛 대기 진단에서 검증된 결과만 복구하고 규격 변경·삭제된 주문은 완료로 바꾸지 않음',()=>{
+  const {run,json}=app();
+  run(`state.orders[0].supplier='청원양행';globalThis.expected=cartDiagnosticOrder(state.orders[0]);globalThis.receipt={jobId:'old-job',orderId:'order-0',supplier:'청원양행',code:'693902650',pack:'30C',quantity:1,status:'carted',cartConfirmed:true};globalThis.sent=0;window.postMessage=()=>sent++;`);
+  assert.equal(run(`applyVerifiedCartDiagnostic(state.orders[0],expected,{receipt:{...receipt,pack:'300C'}})`),false);
+  assert.equal(run(`applyVerifiedCartDiagnostic(state.orders[0],expected,{receipt})`),true);
+  assert.equal(run('state.orders[0].cartedAt'),run('todayLocal()'));assert.equal(run('sent'),0);
+  assert.deepEqual(json('state.orders.map(o=>o.pack)'),['30C','300C']);
+});
+
+test('오류 진단 복사는 키·비밀번호·쿠키·URL 토큰을 포함하지 않음',()=>{
+  const {run}=app();
+  const text=run(`JSON.stringify(buildCartDiagnostic(state.orders[0],cartDiagnosticOrder(state.orders[0]),{ok:true,password:'PRIVATE_PASSWORD',apiKey:'PRIVATE_KEY',cookie:'PRIVATE_COOKIE',reason:'https://example.test/cart?token=PRIVATE_TOKEN',page:{quantity:1}}))`);
+  for(const secret of ['PRIVATE_PASSWORD','PRIVATE_KEY','PRIVATE_COOKIE','PRIVATE_TOKEN'])assert.equal(text.includes(secret),false);
+  assert.equal(text.includes('693902650'),true);
+});
+
+test('진단은 실제 실행 중인 이전 확장이나 이전 연결 코드를 감지하고 거래처 작업을 보내지 않음',async()=>{
+  const {run}=app();
+  run(`ensureExtensionConnection=async()=>true;globalThis.sent=0;window.postMessage=()=>sent++;state.extensionVersion='0.1.55';state.extensionDiagnosticProtocol=0;`);
+  const oldExtension=await run(`requestCartDiagnostic(cartDiagnosticOrder(state.orders[0]))`);
+  assert.match(oldExtension.reason,/0.1.56/);assert.equal(run('sent'),0);
+  run(`state.extensionVersion='0.1.56';state.extensionBridgeVersion='확인 불가';`);
+  const oldBridge=await run(`requestCartDiagnostic(cartDiagnosticOrder(state.orders[0]))`);
+  assert.match(oldBridge.reason,/Ctrl\+Shift\+R/);assert.equal(run('sent'),0);
+});

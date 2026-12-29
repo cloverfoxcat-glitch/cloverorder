@@ -16,7 +16,7 @@ function wholesaleMatcher(overrides={}) {
     document: {}, window: { addEventListener(type,handler) {windowHandlers[type]=handler;} },
     location:{origin:'https://test.invalid',pathname:'/Order/',search:'',href:'https://test.invalid/Order/'},
     setTimeout,clearTimeout,
-    chrome: { runtime: { getManifest:()=>({version:'0.1.55'}),onMessage: { addListener:listener=>listeners.add(listener),hasListener:listener=>listeners.has(listener),removeListener:listener=>listeners.delete(listener) },sendMessage:async message=>messages.push(message) } },
+    chrome: { runtime: { getManifest:()=>({version:'0.1.56'}),onMessage: { addListener:listener=>listeners.add(listener),hasListener:listener=>listeners.has(listener),removeListener:listener=>listeners.delete(listener) },sendMessage:async message=>messages.push(message) } },
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
@@ -36,7 +36,7 @@ function backgroundMatcher(overrides={}){
     chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){},removeListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
     ...overrides,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults};',context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint};',context);
   return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -385,7 +385,7 @@ test('이전 boolean 주입 표시를 복구하고 정상 수신기는 중복 �
   const api=wholesaleMatcher({__cloverOrderWholesaleListener:true});
   assert.equal(api.listeners.size,1);
   const registration=api.context.__cloverOrderWholesaleListener;
-  assert.equal(registration.version,'0.1.55');
+  assert.equal(registration.version,'0.1.56');
   api.evaluate(fs.readFileSync(path.join(__dirname,'..','wholesale-content.js'),'utf8'));
   assert.equal(api.listeners.size,1);assert.equal(api.context.__cloverOrderWholesaleListener,registration);
   let ping;registration.listener({type:'PING'}, {},result=>{ping=result;});
@@ -431,6 +431,7 @@ test('청원 페이지 리로드는 완료 품목을 대기로 되돌리지 않�
 test('청원 체크포인트는 새로고침 전에 저장하고 잘못된 탭은 거부',async()=>{
   const bg=backgroundMatcher(),message={jobId:'job',groupId:'group',itemId:'item',snapshot:{rows:[]}};
   assert.equal((await bg.storeChungoneCheckpoint(message,{tab:{id:8,url:'https://p.chungone.co.kr/order/order_list.asp'}})).ok,false);
+  await bg.evaluate(`(async()=>{const state=await readState();state.jobs[0].groups[0].supplier='청원양행';await writeState(state);})()`);
   assert.equal((await bg.storeChungoneCheckpoint(message,{tab:{id:7,url:'https://p.chungone.co.kr/order/order_list.asp'}})).ok,true);
   assert.equal(bg.state().jobs[0].groups[0].orders[0].cartCheckpoint.tabId,7);
 });
@@ -482,6 +483,33 @@ test('백제 확인된 완료 결과도 동일 작업·규격 조회로 복구�
   assert.equal((await bg.confirmedCartResults([{...query,pack:'1000T'}],sender)).length,0);
   await bg.evaluate(`(async()=>{const state=await readState();state.jobs[0].groups[0].orders[0].cartConfirmed=false;await writeState(state);})()`);
   assert.equal((await bg.confirmedCartResults([query],sender)).length,0);
+});
+
+
+test('읽기 전용 담김 재확인은 옛 대기의 저장 기준과 실제 증가가 일치할 때만 완료 복구',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:1,url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+  await bg.evaluate(`(async()=>{const state=await readState(),job=state.jobs[0],g=job.groups[0];job.createdAt=new Date().toISOString();g.supplier='청원양행';g.orders=[{id:'item',name:'글리아티린',code:'111111111',pack:'90C',quantity:2,status:'manual_review',cartCheckpoint:{tabId:7,order:{code:'111111111',pack:'90C',quantity:2},snapshot:{rows:[{code:'111111111',pack:'90C',quantity:1}]}}}];await writeState(state);})()`);
+  bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.56'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://p.chungone.co.kr/order/order_list.asp'});chrome.tabs.reload=chrome.tabs.update=chrome.tabs.create=async()=>{throw new Error('read-only violation');};injectWholesaleScripts=async()=>{};globalThis.requests=[];chrome.tabs.sendMessage=async(id,message)=>{requests.push(message.type);if(message.type==='PING')return{ok:true,version:'0.1.56'};if(message.type==='GET_CART_DIAGNOSTIC')return{ok:true,snapshot:{rows:[{code:'111111111',pack:'90C',quantity:3}]},documents:[]};return {ok:true};};`);
+  const result=await bg.inspectOrderDiagnostic({order:{id:'item',name:'글리아티린',code:'111111111',pack:'90C',quantity:2,supplier:'청원양행',lastAddedAt:Date.now()-1000}},sender);
+  assert.equal(result.receipt.cartConfirmed,true);assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'carted');
+  assert.deepEqual(JSON.parse(bg.evaluate('JSON.stringify(requests.filter(type=>type!=="APP_ITEM_STATUS"))')),['PING','GET_CART_DIAGNOSTIC']);
+});
+
+test('현재 장바구니에 상품이 있어도 담기 전 기준이 없으면 읽기 전용 확인이 완료를 추정하지 않음',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:1,url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+  await bg.evaluate(`(async()=>{const state=await readState(),job=state.jobs[0],g=job.groups[0];job.createdAt=new Date().toISOString();g.supplier='백제약품';g.orders=[{id:'item',name:'실로탄정',code:'111111111',pack:'100T',quantity:1,status:'manual_review'}];await writeState(state);})()`);
+  bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.56'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://ibjp.co.kr/dist/comOrd'});injectWholesaleScripts=async()=>{};chrome.tabs.sendMessage=async(id,m)=>m.type==='PING'?{ok:true,version:'0.1.56'}:{ok:true,snapshot:{rows:[{code:'111111111',pack:'100T',quantity:99}]},documents:[]};`);
+  const result=await bg.inspectOrderDiagnostic({order:{id:'item',name:'실로탄정',code:'111111111',pack:'100T',quantity:1,supplier:'백제약품',lastAddedAt:Date.now()-1000}},sender);
+  assert.equal(result.receipt,undefined);assert.match(result.reason,/담기 전 기록/);assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'manual_review');
+  assert.equal((await bg.inspectOrderDiagnostic({order:{}},{tab:{url:'https://example.test/'}})).ok,false);
+});
+
+test('읽기 전용 재확인은 다른 규격의 이전 기준으로 완료 처리하지 않음',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:1,url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+  await bg.evaluate(`(async()=>{const state=await readState(),job=state.jobs[0],g=job.groups[0];job.createdAt=new Date().toISOString();g.supplier='백제약품';g.orders=[{id:'item',code:'111111111',pack:'100T',quantity:1,status:'manual_review',cartCheckpoint:{tabId:7,order:{code:'111111111',pack:'1000T',quantity:1},snapshot:{rows:[]}}}];await writeState(state);})()`);
+  bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.56'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://ibjp.co.kr/dist/comOrd'});injectWholesaleScripts=async()=>{};chrome.tabs.sendMessage=async(id,m)=>m.type==='PING'?{ok:true,version:'0.1.56'}:{ok:true,snapshot:{rows:[{code:'111111111',pack:'1000T',quantity:1}]},documents:[]};`);
+  const result=await bg.inspectOrderDiagnostic({jobId:'job',order:{id:'item',code:'111111111',pack:'100T',quantity:1,supplier:'백제약품',lastAddedAt:Date.now()-1000}},sender);
+  assert.equal(result.receipt,undefined);assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'manual_review');
 });
 
 async function main(){

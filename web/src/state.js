@@ -150,6 +150,8 @@ const state = {
   orderOutboxWriteFailed: false,
   extensionConnected: false,
   extensionVersion: '',
+  extensionBridgeVersion: '',
+  extensionDiagnosticProtocol: 0,
   extensionLastSeen: 0,
   extensionNonce: crypto.randomUUID(),
 };
@@ -197,3 +199,5 @@ let supplierRuleSource = null,
   };
 
 let activeSupplierMatchReviewId = '';
+
+const pendingCartDiagnostics = new Map();
