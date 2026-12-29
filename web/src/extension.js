@@ -571,6 +571,11 @@ function extensionMessage(event) {
     state.extensionLastSeen = Date.now();
     if (!wasConnected) updateBottomBar();
     updateExtensionVersionStatus();
+    if (
+      state.extensionDiagnosticProtocol === 1 &&
+      state.extensionVersion.localeCompare('0.1.57', undefined, { numeric: true }) >= 0
+    )
+      void recheckUnconfirmedCarts();
     return;
   }
   if (data.type === 'CLOVERORDER_ORDER_DIAGNOSTIC') {
@@ -1044,7 +1049,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: '20261229-cart-diagnostic1',
+    webBuild: '20261229-vendor-evidence1',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     expected,
@@ -1092,5 +1097,44 @@ async function inspectPendingCart(id, copy) {
       field?.select();
       toast('진단 내용이 표시됐습니다. 선택해 복사해주세요.');
     }
+  }
+}
+
+async function recheckUnconfirmedCarts() {
+  if (state.cartRecheckInFlight || Date.now() - state.cartRecheckLastAt < 30000)
+    return;
+  const orders = state.orders.filter(
+    (order) =>
+      isPendingOrder(order) &&
+      ['청원양행', '백제약품'].includes(
+        normalizeOrderSupplier(order.supplier),
+      ) &&
+      errorResolutionKind(order) === 'cart-confirmation' &&
+      !pendingCartRequest(order.id),
+  );
+  if (!orders.length) return;
+  state.cartRecheckInFlight = true;
+  state.cartRecheckLastAt = Date.now();
+  const start = state.cartRecheckCursor % orders.length;
+  const targets = Array.from(
+    { length: Math.min(6, orders.length) },
+    (_, index) => orders[(start + index) % orders.length],
+  );
+  state.cartRecheckCursor = start + targets.length;
+  try {
+    for (const order of targets) {
+      const expected = cartDiagnosticOrder(order);
+      try {
+        const result = await requestCartDiagnostic(expected);
+        applyVerifiedCartDiagnostic(order, expected, result);
+      } catch (error) {
+        console.info(
+          '[CloverOrder Cart] read-only recheck unavailable',
+          error?.name || 'Error',
+        );
+      }
+    }
+  } finally {
+    state.cartRecheckInFlight = false;
   }
 }

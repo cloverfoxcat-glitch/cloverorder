@@ -528,3 +528,27 @@ test('연속 강조는 이전 프레임·타이머를 취소하고 다시 렌더
   assert.equal(run('state.scannedOrderHighlightId'), '');
   assert.equal(removals, 1);
 });
+
+test('청원·백제 옛 담기 확인 대기는 자동 읽기 재확인으로 완료 이동하고 재전송하지 않음', async () => {
+  const { run, json } = app();
+  run(`repairAselionCatalog();globalThis.sentQueues=0;globalThis.checked=[];window.postMessage=()=>sentQueues++;
+    state.orders.forEach((order,index)=>{order.supplier=index?'백제약품':'청원양행';order.status='거래처 확인 필요';order.extensionMessage='장바구니 반영을 확인하지 못했습니다.';});
+    requestCartDiagnostic=async expected=>{checked.push(expected.id);return {receipt:{jobId:'verified-job',orderId:expected.id,supplier:expected.supplier,code:expected.code,pack:expected.pack,quantity:expected.quantity,status:'carted',cartConfirmed:true}};};`);
+  await run('recheckUnconfirmedCarts()');
+  assert.equal(run('state.orders.every(order=>!!order.cartedAt)'), true);
+  assert.deepEqual(json('checked'), ['order-0','order-1']);
+  assert.equal(run('sentQueues'), 0);
+  assert.deepEqual(json('state.orders.map(order=>[order.pack,order.quantity,orderPrice(order).price])'), [['30C',1,5370],['300C',1,53700]]);
+  assert.equal(run('state.cartRecheckInFlight'), false);
+});
+
+test('자동 재확인은 검색·토큰·로딩 오류나 진행 중 주문을 완료로 바꾸지 않음', async () => {
+  const { run } = app();
+  run(`globalThis.checked=0;requestCartDiagnostic=async()=>{checked++;return {};};
+    state.orders.forEach(order=>{order.supplier='청원양행';order.extensionMessage='토큰 만료 · 검색 로딩 시간초과';});`);
+  await run('recheckUnconfirmedCarts()');
+  assert.equal(run('checked'),0);
+  run(`state.orders[0].extensionMessage='장바구니 반영을 확인하지 못했습니다.';markCartRequests([state.orders[0]]);`);
+  await run('recheckUnconfirmedCarts()');
+  assert.equal(run('checked'),0);
+});

@@ -20,7 +20,7 @@ function wholesaleMatcher(overrides={}) {
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,getCapture:()=>activeDialogCapture};})();'), context);
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
   return {...context.testMatcher,context,windowHandlers,messages,listeners,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -500,7 +500,7 @@ test('현재 장바구니에 상품이 있어도 담기 전 기준이 없으면 
   await bg.evaluate(`(async()=>{const state=await readState(),job=state.jobs[0],g=job.groups[0];job.createdAt=new Date().toISOString();g.supplier='백제약품';g.orders=[{id:'item',name:'실로탄정',code:'111111111',pack:'100T',quantity:1,status:'manual_review'}];await writeState(state);})()`);
   bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.56'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://ibjp.co.kr/dist/comOrd'});injectWholesaleScripts=async()=>{};chrome.tabs.sendMessage=async(id,m)=>m.type==='PING'?{ok:true,version:'0.1.56'}:{ok:true,snapshot:{rows:[{code:'111111111',pack:'100T',quantity:99}]},documents:[]};`);
   const result=await bg.inspectOrderDiagnostic({order:{id:'item',name:'실로탄정',code:'111111111',pack:'100T',quantity:1,supplier:'백제약품',lastAddedAt:Date.now()-1000}},sender);
-  assert.equal(result.receipt,undefined);assert.match(result.reason,/담기 전 기록/);assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'manual_review');
+  assert.equal(result.receipt,undefined);assert.match(result.reason,/요청 수량/);assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'manual_review');
   assert.equal((await bg.inspectOrderDiagnostic({order:{}},{tab:{url:'https://example.test/'}})).ok,false);
 });
 
@@ -510,6 +510,65 @@ test('읽기 전용 재확인은 다른 규격의 이전 기준으로 완료 처
   bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.56'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://ibjp.co.kr/dist/comOrd'});injectWholesaleScripts=async()=>{};chrome.tabs.sendMessage=async(id,m)=>m.type==='PING'?{ok:true,version:'0.1.56'}:{ok:true,snapshot:{rows:[{code:'111111111',pack:'1000T',quantity:1}]},documents:[]};`);
   const result=await bg.inspectOrderDiagnostic({jobId:'job',order:{id:'item',code:'111111111',pack:'100T',quantity:1,supplier:'백제약품',lastAddedAt:Date.now()-1000}},sender);
   assert.equal(result.receipt,undefined);assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'manual_review');
+});
+
+test('청원 실제 주문내역: 코드 열 없이 상품명·함량·규격·수량을 정확히 확인',()=>{
+  for(const [name,display,pack,quantity] of [
+    ['로수젯정 10/10mg','로수젯정10/10MG 30T','30T',3],
+    ['네오마릴정 1mg','네오마릴정1MG 30T','30T',1],
+    ['한미탐스캡슐 0.4mg','한미탐스캡슐0.4MG 30C','30C',3],
+  ]){
+    const order={name,code:'643507490',pack,quantity,selectionVerified:true},row={name:display,code:'',pack,quantity};
+    assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},order),true);
+    assert.equal(matcher.cartSnapshotHasQuantity({rows:[row]},order),true);
+    assert.equal(matcher.confirmsCartSnapshotAdd({rows:[row]},{rows:[row]},order),false);
+    for(const changed of [{pack:'300T'},{name:display.replace('10/10','10/20').replace('0.4','4').replace('1MG','2MG')},{code:'999999999'},{quantity:quantity-1}])
+      assert.equal(matcher.cartSnapshotHasQuantity({rows:[{...row,...changed}]},order),false);
+    assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},{...order,selectionVerified:false}),false);
+  }
+});
+
+test('재주입은 수신기 API 지원 여부와 무관하게 1개 엔진이며 동일 작업도 한 번만 실행',async()=>{
+  const api=wholesaleMatcher();
+  api.evaluate(`chrome.runtime.onMessage.hasListener=undefined;globalThis.runs=0;testMatcher.setRunner(async()=>{runs++;await Promise.resolve();return [];});`);
+  const source=fs.readFileSync(path.join(__dirname,'..','wholesale-content.js'),'utf8');
+  api.evaluate(source);api.evaluate(source);
+  assert.equal(api.listeners.size,1);
+  const listener=[...api.listeners][0],message={type:'RUN_VENDOR_QUEUE',adapter:'generic',jobId:'job',groupId:'group',orders:[{id:'item',code:'643507490',pack:'30C',quantity:3}]};
+  const results=await Promise.all([new Promise(resolve=>listener(message,{},resolve)),new Promise(resolve=>listener(message,{},resolve))]);
+  assert.equal(api.evaluate('runs'),1);assert.equal(results.every(result=>result.ok),true);
+});
+
+test('실제 담기 확인 실패의 옛 대기는 코드 없는 정확 주문내역으로 재전송 없이 복구',async()=>{
+  for(const supplier of ['청원양행','백제약품']){
+    const bg=backgroundMatcher(),sender={tab:{id:1,url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+    await bg.evaluate(`(async()=>{const state=await readState(),job=state.jobs[0],g=job.groups[0];job.createdAt=new Date().toISOString();g.supplier=${JSON.stringify(supplier)};g.orders=[{id:'item',name:'실로탄정 100mg',code:'657805060',pack:'100T',quantity:1,status:'manual_review',message:'장바구니에 품목이 추가된 것을 확인하지 못했습니다.'}];await writeState(state);})()`);
+    bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.57'});chrome.tabs.get=async()=>({id:7,status:'complete',url:${JSON.stringify(supplier==='청원양행'?'https://p.chungone.co.kr/order/order_list.asp':'https://ibjp.co.kr/dist/comOrd')}});injectWholesaleScripts=async()=>{};chrome.tabs.reload=chrome.tabs.create=chrome.tabs.update=async()=>{throw new Error('read-only violation');};chrome.tabs.sendMessage=async(id,m)=>m.type==='PING'?{ok:true,version:'0.1.57'}:{ok:true,snapshot:{rows:[{name:'실로탄정100MG 100T',code:'',pack:'100T',quantity:1}]}};`);
+    const query={order:{id:'item',name:'실로탄정 100mg',code:'657805060',pack:'100T',quantity:1,orderQuantity:1,supplier,lastAddedAt:Date.now()-1000}};
+    const result=await bg.inspectOrderDiagnostic(query,sender);
+    assert.equal(result.receipt?.cartConfirmed,true);assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'carted');
+  }
+});
+
+test('옛 대기 재확인은 부분 재주문의 총수량 부족이나 검색실패를 완료로 오인하지 않음',async()=>{
+  for(const message of ['장바구니 반영을 확인하지 못했습니다.','상품 검색 결과 로딩 시간초과']){
+    const bg=backgroundMatcher(),sender={tab:{url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+    await bg.evaluate(`(async()=>{const s=await readState(),j=s.jobs[0],g=j.groups[0];j.createdAt=new Date().toISOString();g.supplier='청원양행';g.orders=[{id:'item',name:'한미탐스캡슐 0.4mg',code:'643507490',pack:'30C',quantity:1,status:'manual_review',message:${JSON.stringify(message)}}];await writeState(s);})()`);
+    bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.57'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://p.chungone.co.kr/order/order_list.asp'});injectWholesaleScripts=async()=>{};chrome.tabs.sendMessage=async(id,m)=>m.type==='PING'?{ok:true}:{ok:true,snapshot:{rows:[{name:'한미탐스캡슐0.4MG 30C',code:'',pack:'30C',quantity:1}]}};`);
+    const result=await bg.inspectOrderDiagnostic({order:{id:'item',code:'643507490',name:'한미탐스캡슐 0.4mg',pack:'30C',quantity:1,orderQuantity:message.startsWith('장바구니')?3:1,supplier:'청원양행',lastAddedAt:Date.now()-1000}},sender);
+    assert.equal(result.receipt,undefined);
+  }
+});
+
+test('티제이팜 로딩 복구는 새로고침 한 번 후 미실행 지점부터만 재시도',async()=>{
+  const bg=backgroundMatcher();
+  await bg.evaluate(`(async()=>{const state=await readState(),g=state.jobs[0].groups[0];g.orders=[{id:'done',status:'carted',cartConfirmed:true},{id:'pending',status:'waiting'}];await writeState(state);})()`);
+  bg.evaluate(`globalThis.reloads=0;globalThis.runs=[];const tab={id:7,status:'complete',url:'https://www.tjp.co.kr/Order/'};chrome.permissions={contains:async()=>true};getReusableTjpTab=async()=>tab;chrome.tabs.update=chrome.tabs.get=async()=>tab;chrome.tabs.reload=async()=>{reloads++;};waitForTab=async()=>tab;prepareWholesaleTabForRetry=async()=>({ok:true});injectWholesaleScripts=async()=>{};setMainWorldDialogInterception=async()=>{};sendWholesaleMessage=async(id,message)=>{runs.push({ids:message.orders.map(order=>order.id),retry:message.tjpOverlayRecoveryAttempt});return runs.length===1?{ok:false,tjpOverlayRecoveryFrom:1}:{ok:true,tjpOverlayFailedFrom:0};};`);
+  await bg.processGroup('job','group');
+  assert.equal(bg.evaluate('reloads'),1);
+  assert.deepEqual(JSON.parse(bg.evaluate('JSON.stringify(runs)')),[{ids:['done','pending'],retry:false},{ids:['pending'],retry:true}]);
+  assert.equal(bg.state().jobs[0].groups[0].orders[0].cartConfirmed,true);
+  assert.equal(bg.state().jobs[0].groups[0].status,'manual_review');
 });
 
 async function main(){

@@ -155,6 +155,9 @@ const state = {
   extensionBridgeVersion: '',
   extensionDiagnosticProtocol: 0,
   extensionLastSeen: 0,
+  cartRecheckInFlight: false,
+  cartRecheckLastAt: 0,
+  cartRecheckCursor: 0,
   extensionNonce: crypto.randomUUID(),
 };
 

@@ -100,17 +100,34 @@
     const picked = selectCandidates(candidates);
     return picked ? { item: picked, reason: 'name-pack-stocked' } : { error: candidates.length ? '재고0품절' : '일치행없음' };
   }
+  const cartNameKey=value=>String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g,'');
+  const cartPackKey=value=>packKey(String(value||'').replace(/\s+/g,''));
+  function cartNameMatches(row,order){
+    const strip=(name,pack)=>{const value=cartNameKey(name),suffix=cartNameKey(pack);return suffix&&value.endsWith(suffix)?value.slice(0,-suffix.length):value;};
+    const actual=strip(row?.name,row?.pack);
+    return actual.length>=3&&[order?.name,...(order?.aliases||[])].some(name=>strip(name,order?.pack)===actual);
+  }
+  function cartRowIdentity(row,order){
+    const code=normalizeCode(order?.code),actual=normalizeCode(row?.code);
+    if(actual)return code?actual===code:cartNameMatches(row,order);
+    return order?.selectionVerified===true&&cartNameMatches(row,order);
+  }
+  function cartSnapshotHasQuantity(snapshot,order){
+    const quantity=Number(order?.quantity),pack=cartPackKey(order?.pack);
+    if(!pack||!Number.isInteger(quantity)||quantity<1)return false;
+    const rows=(snapshot?.rows||[]).filter(row=>cartRowIdentity(row,order)&&cartPackKey(row.pack)===pack&&cartNameMatches(row,order));
+    return rows.reduce((total,row)=>total+Math.max(0,Number(row.quantity)||0),0)>=quantity;
+  }
   function confirmsCartSnapshotAdd(before,after,order){
     const snapshotPack=value=>packKey(String(value||'').replace(/\s+/g,''));
     const code=normalizeCode(order?.code),pack=snapshotPack(order?.pack),quantity=Number(order?.quantity);
     if(!pack||!Number.isInteger(quantity)||quantity<1)return false;
-    const names=[order?.name,...(order?.aliases||[])].map(normalizeText).filter(name=>name.length>=3);
-    const identity=row=>code?normalizeCode(row?.code)===code:names.some(name=>normalizeText(row?.name).includes(name));
+    const identity=row=>cartRowIdentity(row,order);
     const oldRows=(before?.rows||[]).filter(identity),newRows=(after?.rows||[]).filter(identity);
-    const allowUnknown=order.selectionVerified===true&&oldRows.length<=1&&newRows.length===1&&![...oldRows,...newRows].some(row=>row.pack&&snapshotPack(row.pack)!==pack);
+    const allowUnknown=order.selectionVerified===true&&!!code&&oldRows.length<=1&&newRows.length===1&&[...oldRows,...newRows].every(row=>normalizeCode(row.code)===code)&&![...oldRows,...newRows].some(row=>row.pack&&snapshotPack(row.pack)!==pack);
     const matches=row=>snapshotPack(row.pack)===pack||(!row.pack&&allowUnknown);
     const sum=rows=>rows.filter(row=>matches(row,rows)).reduce((total,row)=>total+Math.max(0,Number(row.quantity)||0),0);
     return sum(newRows)-sum(oldRows)>=quantity;
   }
-  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, confirmsCartSnapshotAdd };
+  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
 });

@@ -211,6 +211,7 @@ async function prepareWholesaleTabForRetry(tabId) {
       await injectWholesaleScripts(tabId);
       const ping=await chrome.tabs.sendMessage(tabId,{type:'PING'});
       if(!ping?.ok)throw new Error('거래처 content script PING 응답을 확인하지 못했습니다.');
+      if(ping.version&&chrome.runtime.getManifest?.().version&&ping.version!==chrome.runtime.getManifest().version)throw new Error('거래처 실행 모듈이 이전 버전입니다. 진행 중인 담기 확인 후 거래처 탭을 F5로 새로고침하세요.');
       return ping;
     }catch(error){
       if(attempt||!(/PING|frame.*(?:removed|not found)|no frame/i.test(String(error?.message||''))||isUnavailableWholesaleReceiver(error)))throw error;
@@ -240,7 +241,7 @@ function storeVendorCartCheckpoint(message,sender){return serializeVendorProgres
   const vendor=group&&vendorFor(state.vendors,group.supplier);
   const sourceMatches=message.adapter==='chungone'?isChungoneDomainTab(sender.tab):message.adapter==='baikje'&&isBaekjeDomainTab(sender.tab);
   if(!item||!sourceMatches||vendor?.adapter!==message.adapter||group.tabId!==sender.tab.id||!Array.isArray(message.snapshot?.rows))return {ok:false};
-  const rows=message.snapshot.rows.filter(row=>!Matcher.normalizeCode(item.code)||Matcher.normalizeCode(row.code)===Matcher.normalizeCode(item.code));
+  const rows=message.snapshot.rows.filter(row=>Matcher.cartRowIdentity(row,{...item,selectionVerified:true}));
   const checkpoint={tabId:sender.tab.id,order:{id:item.id,name:item.name,aliases:item.aliases||[],code:item.code,pack:item.pack,quantity:item.quantity,selectionVerified:true},snapshot:{rows},at:Date.now()};
   item.cartCheckpoint=checkpoint;await writeState(state);
   chungoneCartCheckpoints.set(chungoneCheckpointKey(message.jobId,message.groupId,message.itemId),checkpoint);
@@ -639,7 +640,7 @@ async function processGroup(jobId, groupId) {
       result=await sendVendorQueue(group.orders.slice(retryFrom),true);
     }
     if(vendor.adapter==='tjp-darami'&&Number.isInteger(result?.tjpOverlayFailedFrom)){
-      await mutateGroup(jobId,groupId,g=>{g.status='failed';g.message='티제이팜 #overlay_1 타임아웃 재시도 실패 · 미처리 품목을 다음 거래처로 넘깁니다.';});
+      await mutateGroup(jobId,groupId,g=>{g.status='manual_review';g.message='티제이팜 로딩 복구 1회 재시도 실패 · 미실행 품목은 대기로 유지합니다.';});
     }
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
     if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[]};
@@ -872,11 +873,17 @@ async function inspectOrderDiagnostic(message,sender){
   }else result.page={ok:false,reason:'저장된 거래처 탭 연결이 없습니다.'};
   const baselineMatches=checkpoint&&Matcher.normalizeCode(checkpoint.order?.code)===requestedCode&&String(checkpoint.order?.pack||'').normalize('NFKC').trim()===requestedPack&&Number(checkpoint.order?.quantity)===requestedQuantity;
   let confirmed=item.status==='carted'&&item.cartConfirmed===true;
-  if(!confirmed&&sameOrder&&fresh&&baselineMatches&&checkpoint?.tabId===group.tabId&&page?.ok&&Matcher.confirmsCartSnapshotAdd(checkpoint.snapshot,page.snapshot,checkpoint.order||item)){
+  const completedRequest={...item,selectionVerified:true,quantity:Math.max(requestedQuantity,Number(expected.orderQuantity)||requestedQuantity)};
+  const priorAddUnconfirmed=['manual_review','failed'].includes(item.status)&&Matcher.failureKind(item.message,item.status)==='cart_unconfirmed';
+  const quantityConfirmed=page?.ok&&(
+    baselineMatches&&checkpoint?.tabId===group.tabId&&Matcher.confirmsCartSnapshotAdd(checkpoint.snapshot,page.snapshot,checkpoint.order||item)
+    ||priorAddUnconfirmed&&Matcher.cartSnapshotHasQuantity(page.snapshot,completedRequest)
+  );
+  if(!confirmed&&sameOrder&&fresh&&quantityConfirmed){
     await updateItemStatus({jobId:job.id,groupId:group.id,itemId:item.id,status:'carted',cartConfirmed:true,retryable:false,message:'읽기 전용 재확인에서 동일 품목·규격의 요청 수량 반영을 확인했습니다. 재전송하지 않았습니다.'},{tab:{id:group.tabId}});
     confirmed=true;
   }
   if(sameOrder&&fresh&&confirmed){result.receipt={jobId:job.id,orderId:item.id,supplier:expected.supplier,status:'carted',cartConfirmed:true,code:item.code,pack:item.pack,quantity:item.quantity,message:'저장 결과 또는 실제 수량 증가를 재확인해 완료로 반영했습니다.'};result.reason='장바구니 반영 증거를 확인했습니다.';}
-  else if(sameOrder&&fresh)result.reason=!checkpoint?'담기 전 기록이 없어 현재 목록만으로 자동 완료로 바꾸지 않았습니다.':page?.ok?'현재 읽힌 목록에서 요청 수량 증가를 확인하지 못했습니다.':result.page?.reason||'거래처 목록 확인이 필요합니다.';
+  else if(sameOrder&&fresh)result.reason=page?.ok?'현재 주문내역에서 같은 상품명·규격의 요청 수량 또는 담기 전후 증가를 확인하지 못했습니다.':result.page?.reason||'거래처 목록 확인이 필요합니다.';
   return result;
 }
