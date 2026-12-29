@@ -1,0 +1,731 @@
+// Shared browser scope: extension. Built together as one classic script.
+
+function showVendorTabRefreshNotice(
+  message = '확장 업데이트 후 거래처 탭을 F5로 새로고침해 주세요.',
+) {
+  const el = $('toast');
+  if (!el) return;
+  el.classList.add('is-top-notice');
+  toast(message);
+  clearTimeout(showVendorTabRefreshNotice.timer);
+  showVendorTabRefreshNotice.timer = setTimeout(() => el.classList.remove('is-top-notice'), 3000);
+}
+
+function renderCartProgress(activeOrder = null, supplier = '', detail = '') {
+  const panel = $('cart-progress'),
+    label = $('cart-progress-label'),
+    bar = $('cart-progress-bar');
+  if (!panel || !label || !bar) return;
+  if (!cartProgressState) {
+    panel.hidden = true;
+    return;
+  }
+  const pending = cartProgressState.orderIds
+    .map((id) => ({
+      order: state.orders.find((item) => String(item.id) === String(id)),
+      request: pendingCartRequest(id),
+    }))
+    .filter((item) => item.request && item.order);
+  if (!pending.length) {
+    cartProgressState = null;
+    panel.hidden = true;
+    return;
+  }
+  const current =
+      (activeOrder &&
+        pending.find((item) => String(item.order.id) === String(activeOrder.id))?.order) ||
+      pending[0].order,
+    total = cartProgressState.orderIds.length,
+    done = total - pending.length,
+    number = Math.min(total, done + 1),
+    currentSupplier = normalizeOrderSupplier(supplier || current.supplier);
+  label.textContent = `${currentSupplier} · ${number}/${total} · ${current.name}${detail ? ` · ${detail}` : ''}`;
+  bar.style.width = `${Math.max(4, Math.round((done / total) * 100))}%`;
+  panel.hidden = false;
+}
+
+function beginCartProgress(orders) {
+  cartProgressState = { orderIds: orders.map((order) => String(order.id)), startedAt: Date.now() };
+  renderCartProgress(orders[0], orders[0]?.supplier);
+}
+
+function ensureExtensionConnection(timeoutMs = 10000) {
+  if (state.extensionConnected && Date.now() - state.extensionLastSeen < 25000)
+    return Promise.resolve(true);
+  if (extensionConnectionCheck) return extensionConnectionCheck;
+  extensionConnectionCheck = new Promise((resolve) => {
+    const deadline = Date.now() + timeoutMs;
+    let nextPingAt = 0;
+    const check = () => {
+      if (state.extensionConnected && Date.now() - state.extensionLastSeen < 25000) {
+        resolve(true);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        resolve(false);
+        return;
+      }
+      if (Date.now() >= nextPingAt) {
+        pingExtension();
+        nextPingAt = Date.now() + 1500;
+      }
+      setTimeout(check, 250);
+    };
+    check();
+  }).finally(() => {
+    extensionConnectionCheck = null;
+  });
+  return extensionConnectionCheck;
+}
+
+async function sendCartOrders(orders, supplier = '', { preserveStockOffers = false } = {}) {
+  applySupplierRulesToOrders(orders);
+  const ready = orders.filter((order) => orderCanEnterCart(order) && !order.cartedAt);
+  if (!ready.length)
+    return toast(
+      supplier ? `${supplier}에 담을 주문이 없습니다.` : '장바구니 대기 주문이 없습니다.',
+    );
+  if (!(await ensureExtensionConnection())) {
+    console.info('[CloverOrder Extension] ping-timeout', location.hostname);
+    return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
+  }
+  if (!preserveStockOffers) {
+    let changed = false;
+    for (const order of ready) {
+      if (order.stockOffers) {
+        delete order.stockOffers;
+        changed = true;
+      }
+      if (order.supplierFailures) {
+        delete order.supplierFailures;
+        changed = true;
+      }
+    }
+    if (changed) saveOrders(ready.map((order) => order.id));
+  }
+  const payload = {
+    source: 'cloverorder-web',
+    type: 'CLOVERORDER_APPROVED_MANUAL_ORDERS',
+    version: 1,
+    nonce: state.extensionNonce,
+    orders: ready.map((order) => {
+      const product = String(order.code || '').trim()
+          ? resolveProductMatch({ code: order.code, name: order.name }).product
+          : state.master.find((item) => item.id === order.productId) ||
+            resolveProductMatch({ name: order.name }).product,
+        code = String(order.code || product?.code || '').trim(),
+        pack = normalizeOrderPack(order.pack),
+        supplier = normalizeOrderSupplier(order.supplier),
+        hasInsuranceCode = /^\d{6,}$/.test(insuranceCodeDigits(code));
+      if (code && insuranceCodeDigits(order.code) !== insuranceCodeDigits(code)) order.code = code;
+      if (hasInsuranceCode) {
+        order.lowestPriceCompare = false;
+        if (order.orderType === 'lowest_price')
+          order.orderType =
+            product?.orderType && product.orderType !== 'lowest_price'
+              ? product.orderType
+              : 'manual';
+      }
+      if (supplier === EXCLUSIVE_SUPPLIER && order.lowestPriceCompare) {
+        order.lowestPriceCompare = false;
+        if (order.orderType === 'lowest_price') order.orderType = 'unclassified';
+      }
+      const lowestPriceCompare = order.supplierManuallySelected
+        ? !!order.lowestPriceCompare
+        : orderNeedsLowestPriceCompare({ ...order, code });
+      if (lowestPriceCompare && !order.lowestPriceCompare) {
+        order.lowestPriceCompare = true;
+        order.orderType = 'lowest_price';
+        order.updatedAt = new Date().toISOString();
+      }
+      const mapping =
+        state.supplierMatchMappings[supplierMatchKey(supplier, code, pack)] ||
+        orderManualMapping(order, supplier, code, pack);
+      return {
+        id: order.id,
+        productId: product?.id || order.productId || '',
+        code,
+        name: order.name,
+        aliases: product?.aliases || [],
+        pack,
+        packs: product?.packs || [],
+        quantity: Number(order.retryQuantity) || order.quantity,
+        lowestPriceCompare,
+        supplier,
+        fixedSupplier: !!order.fixedSupplier,
+        manualSupplierSelection: !!order.supplierManuallySelected,
+        manualSearchTerm: order.manualSearchTerm || '',
+        attemptedSuppliers: order.attemptedSuppliers || [],
+        supplierPriority: FALLBACK_SUPPLIERS,
+        manualMapping: mapping,
+      };
+    }),
+  };
+  saveOrders(ready.map((order) => order.id));
+  markCartRequests(ready);
+  beginCartProgress(ready);
+  updateBottomBar();
+  window.postMessage(payload, window.location.origin);
+}
+
+function supplierFallbackReason(detail) {
+  const message = String(detail || '');
+  if (/토큰|token|세션|타임아웃|timeout|시간(?:이)?\s*초과|로딩|조회중/i.test(message))
+    return false;
+  return (
+    /(?:재고\s*(?:(?:가\s*)?0|(?:가\s*)?없(?:습니다|어요|음)|부족)|품절|주문\s*(?:불가|불가능)|주문할\s*수\s*없|담을\s*수\s*없|판매\s*(?:불가|중지)|out\s+of\s+stock|sold\s+out)/i.test(
+      message,
+    ) ||
+    /신청\s*수량이\s*재고\s*수량보다\s*큽니다/i.test(message) ||
+    /티제이팜\s*#overlay_1.*(?:타임아웃|재시도\s*실패)/i.test(message) ||
+    /(?:검색(?:건수)?\s*[:：]?\s*0(?:\s*건)?|검색0건|검색(?:된)?\s*결과(?:가)?\s*(?:0\s*건|없(?:습니다|음)?)|결과\s*가\s*0\s*건|해당\s*상품이\s*없(?:습니다|음)?|no\s+results|no\s+data)/i.test(
+      message,
+    ) ||
+    /(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장).{0,100}(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다|후보가\s*여러|단일\s*후보가\s*없)|(?:불일치|일치하지|찾지\s*못|없습니다|없음|없어|없다).{0,100}(?:보험\s*코드|EDI|규격|함량|상품명|약어|포장)|No\s+tab\s+with\s+id|일치\s*행\s*없음|일치행없음|검색건수\s*:\s*0/i.test(
+      message,
+    )
+  );
+}
+
+function allSuppliersStockConfirmed(order, priority = FALLBACK_SUPPLIERS) {
+  return (
+    priority.length > 0 &&
+    priority.every((supplier) => order.supplierFailures?.[supplier]?.stockConfirmed === true)
+  );
+}
+
+function startAutomaticSplitOrder(order, priority) {
+  const tried = new Set(normalizeAttemptedSuppliers(order.attemptedSuppliers || []));
+  if (
+    order.fixedSupplier ||
+    !allSuppliersStockConfirmed(order, priority) ||
+    priority.some((supplier) => !tried.has(supplier))
+  )
+    return false;
+  const requested = Number(order.retryQuantity) || Number(order.quantity),
+    offers = order.stockOffers || {};
+  if (!Number.isInteger(requested) || requested < 1) return false;
+  let remaining = requested;
+  const allocations = [];
+  for (const supplier of priority) {
+    const available = Math.max(0, Math.floor(Number(offers[supplier]) || 0)),
+      quantity = Math.min(remaining, available);
+    if (quantity > 0) {
+      allocations.push({ supplier, quantity });
+      remaining -= quantity;
+    }
+    if (!remaining) break;
+  }
+  if (!allocations.length) return false;
+  const allocationSummary = allocations
+    .map((item) => `${item.supplier} ${item.quantity}개`)
+    .join(' + ');
+  appendCartHistory(
+    { ...order, quantity: requested },
+    allocationSummary,
+    '분할 담기',
+    `요청 ${requested}개 → ${allocationSummary} 담기${remaining ? ` · 전체 재고 부족 · 잔여 ${remaining}개` : ''}`,
+    requested,
+  );
+  const template = { ...order, quantity: requested };
+  order.quantity = allocations[0].quantity;
+  order.supplier = allocations[0].supplier;
+  order.historySplitBatch = true;
+  order.status = '확정';
+  order.extensionMessage = '';
+  order.cartedAt = '';
+  order.cartedSupplier = '';
+  order.pendingDuplicateMerge = false;
+  order.retryExhausted = false;
+  order.attemptedSuppliers = [];
+  delete order.retryQuantity;
+  delete order.stockOffers;
+  const send = [order],
+    created = [];
+  for (const allocation of allocations.slice(1)) {
+    const part = {
+      ...template,
+      id: crypto.randomUUID(),
+      quantity: allocation.quantity,
+      supplier: allocation.supplier,
+      historySplitBatch: true,
+      status: '확정',
+      extensionMessage: '',
+      cartedAt: '',
+      cartedSupplier: '',
+      attemptedSuppliers: [],
+      retryExhausted: false,
+      updatedAt: new Date().toISOString(),
+    };
+    delete part.retryQuantity;
+    delete part.stockOffers;
+    created.push(part);
+    send.push(part);
+  }
+  if (remaining > 0) {
+    const pending = {
+      ...template,
+      id: crypto.randomUUID(),
+      quantity: remaining,
+      supplier: priority[0] || '신덕',
+      status: '전 도매처 품절',
+      extensionMessage: `전체 재고 부족 · 잔여 ${remaining}개`,
+      cartedAt: '',
+      cartedSupplier: '',
+      attemptedSuppliers: [],
+      retryExhausted: true,
+      updatedAt: new Date().toISOString(),
+    };
+    delete pending.retryQuantity;
+    delete pending.stockOffers;
+    created.push(pending);
+  }
+  state.orders.push(...created);
+  saveOrders([order.id, ...created.map((item) => item.id)]);
+  refreshOrders();
+  toast(
+    `${order.name} · 재고에 맞춰 ${allocations.map((item) => `${item.supplier} ${item.quantity}개`).join(' + ')} 분할 담기를 시작합니다${remaining ? ` · 잔여 ${remaining}개` : ''}`,
+  );
+  sendCartOrders(send, '');
+  return true;
+}
+
+function supplierReviewCode(value) {
+  return String(value || '')
+    .normalize('NFKC')
+    .replace(/\D/g, '')
+    .replace(/^0+(?=\d)/, '');
+}
+
+function supplierCandidateCode(candidate) {
+  return (
+    [
+      candidate?.insuranceCode,
+      candidate?.ediCode,
+      candidate?.insCode,
+      candidate?.basisPriceCode,
+      candidate?.['기준가코드'],
+      candidate?.code,
+    ]
+      .map(supplierReviewCode)
+      .find((value) => value.length >= 6 && value.length <= 12) || ''
+  );
+}
+
+function renderSupplierMatchReviews(openOrderId = '') {
+  const dialog = $('supplier-match-dialog'),
+    list = $('supplier-match-review-list');
+  if (!dialog || !list) return;
+  if (openOrderId) activeSupplierMatchReviewId = String(openOrderId);
+  else if (!dialog.open) activeSupplierMatchReviewId = '';
+  const visibleReviews = activeSupplierMatchReviewId
+    ? pendingSupplierMatchReviews.filter(
+        (item) => String(item.order?.id) === activeSupplierMatchReviewId,
+      )
+    : [];
+  $('supplier-match-count').textContent = String(
+    activeSupplierMatchReviewId ? visibleReviews.length : pendingSupplierMatchReviews.length,
+  );
+  list.innerHTML = visibleReviews
+    .map((item, index) => {
+      const order = item.order || {},
+        supplier = normalizeOrderSupplier(item.supplier),
+        allCandidates = Array.isArray(item.candidates) ? item.candidates : [],
+        requestedCode = supplierReviewCode(order.code),
+        candidates = allCandidates.filter(
+          (candidate) => !requestedCode || supplierCandidateCode(candidate) === requestedCode,
+        ),
+        mismatches = allCandidates.filter(
+          (candidate) => requestedCode && supplierCandidateCode(candidate) !== requestedCode,
+        );
+      const renderCandidate = (candidate, candidateIndex, disabled = false) =>
+        `<div class="supplier-match-choice"><label class="supplier-match-candidate ${disabled ? 'is-code-mismatch' : ''}"><input type="radio" name="match-candidate-${index}" data-candidate-index="${candidateIndex}" ${disabled ? 'disabled' : ''} ${!disabled && candidateIndex === allCandidates.indexOf(candidates[0]) ? 'checked' : ''} /><strong>${escapeHtml(candidate.vendorName)}</strong><span class="candidate-meta">제약사 ${escapeHtml(candidate.vendorManufacturer || '확인 불가')}</span><span class="candidate-meta">규격 ${escapeHtml(candidate.vendorPack || '확인 불가')}</span><span class="candidate-meta">보험코드 ${escapeHtml(supplierCandidateCode(candidate) || '미등록')}${disabled ? ' · 보험코드 불일치(선택 불가)' : ''}</span><span class="candidate-meta">${candidate.stock === null || candidate.stock === undefined ? '재고 확인 불가' : Number(candidate.stock) > 0 ? `재고 ${Number(candidate.stock).toLocaleString('ko-KR')}` : '재고 없음'}</span><span class="candidate-meta">${candidate.price === null || candidate.price === undefined ? '단가 미확인' : `${Number(candidate.price).toLocaleString('ko-KR')}원`}</span>${candidate.vendorNote ? `<span class="candidate-meta">비고 ${escapeHtml(candidate.vendorNote)}</span>` : ''}</label>${disabled ? '' : `<button type="button" class="button secondary supplier-match-direct-save" data-match-candidate-save="${escapeHtml(order.id)}" data-candidate-index="${candidateIndex}">이 후보로 담기</button>`}</div>`;
+      const emptyText = requestedCode
+        ? '보험코드가 정확히 일치하는 후보가 없습니다. 코드를 확인하지 않은 이름 유사 후보는 선택할 수 없습니다.'
+        : '표시할 검색 후보가 없습니다. 직접 검색어를 입력하거나 다음 거래처로 넘길 수 있습니다.';
+      return `<article class="supplier-match-review" data-review-order="${escapeHtml(order.id)}"><div class="supplier-match-order"><strong>${escapeHtml(order.name)}</strong><span>보험코드 ${escapeHtml(order.code || '미등록')}</span><span>주문규격 ${escapeHtml(order.pack)}</span><span>수량 ${escapeHtml(order.quantity)}</span><span>${escapeHtml(supplier)}</span></div><p class="supplier-match-reason">${escapeHtml(item.reason || '검색 결과에서 상품을 확정하지 못했습니다.')}</p><div class="supplier-match-candidates">${candidates.map((candidate) => renderCandidate(candidate, allCandidates.indexOf(candidate))).join('') || `<p class="small">${emptyText}</p>`}${mismatches.length ? `<details class="supplier-match-mismatches"><summary>보험코드 불일치 후보 ${mismatches.length}건 (선택 불가)</summary>${mismatches.map((candidate) => renderCandidate(candidate, allCandidates.indexOf(candidate), true)).join('')}</details>` : ''}</div><div class="supplier-match-research"><label>직접 검색어 입력 후 재검색<input type="text" data-match-term="${escapeHtml(order.id)}" placeholder="예: 약품명 일부 또는 거래처 별칭" /></label><button type="button" class="button secondary" data-match-research="${escapeHtml(order.id)}">재검색</button><button type="button" class="button secondary" data-match-add-product="${escapeHtml(order.id)}">약품 설정에 새 매칭/품목 추가</button></div><div class="supplier-match-actions"><button type="button" class="button secondary" data-match-next="${escapeHtml(order.id)}">없음 / 다음 거래처로 넘기기</button><button type="button" class="button primary" data-match-save="${escapeHtml(order.id)}" ${candidates.length ? '' : 'disabled'}>매칭 저장 후 담기</button></div></article>`;
+    })
+    .join('');
+  if (openOrderId && visibleReviews.length && !dialog.open) dialog.showModal();
+  if (activeSupplierMatchReviewId && !visibleReviews.length) {
+    activeSupplierMatchReviewId = '';
+    if (dialog.open) dialog.close();
+  }
+  if (!pendingSupplierMatchReviews.length && dialog.open) dialog.close();
+  list
+    .querySelectorAll('[data-match-save]')
+    .forEach(
+      (button) =>
+        (button.onclick = () => resolveSupplierMatch(button.dataset.matchSave, 'save', list)),
+    );
+  list
+    .querySelectorAll('[data-match-candidate-save]')
+    .forEach(
+      (button) =>
+        (button.onclick = () =>
+          resolveSupplierMatch(
+            button.dataset.matchCandidateSave,
+            'save',
+            list,
+            Number(button.dataset.candidateIndex),
+          )),
+    );
+  list
+    .querySelectorAll('[data-match-next]')
+    .forEach(
+      (button) =>
+        (button.onclick = () => resolveSupplierMatch(button.dataset.matchNext, 'next', list)),
+    );
+  list.querySelectorAll('[data-match-research]').forEach(
+    (button) =>
+      (button.onclick = () => {
+        const id = button.dataset.matchResearch,
+          review = pendingSupplierMatchReviews.find(
+            (item) => String(item.order?.id) === String(id),
+          ),
+          order = state.orders.find((item) => String(item.id) === String(id)),
+          card = button.closest('.supplier-match-review'),
+          term = String(card?.querySelector('[data-match-term]')?.value || '').trim();
+        if (!review || !order) return;
+        if (!term) {
+          toast('도매몰에서 다시 검색할 약품명이나 별칭을 입력해주세요.');
+          return;
+        }
+        if (!state.extensionConnected) {
+          toast('확장프로그램이 연결된 뒤 다시 검색해주세요.');
+          return;
+        }
+        order.manualSearchTerm = term;
+        order.supplier = normalizeOrderSupplier(review.supplier);
+        order.matchNeedsReview = false;
+        order.matchSuggestions = [];
+        order.status = '확정';
+        order.retryExhausted = false;
+        pendingSupplierMatchReviews.splice(pendingSupplierMatchReviews.indexOf(review), 1);
+        saveOrders([order.id]);
+        refreshOrders();
+        renderSupplierMatchReviews();
+        sendCartOrders([order], order.supplier);
+      }),
+  );
+  list.querySelectorAll('[data-match-add-product]').forEach(
+    (button) =>
+      (button.onclick = () => {
+        const review = pendingSupplierMatchReviews.find(
+          (item) => String(item.order?.id) === String(button.dataset.matchAddProduct),
+        );
+        if (!review) return;
+        const order = review.order || {};
+        $('supplier-match-dialog').close();
+        openProduct(order.productId || '');
+        if (!$('product-id').value) {
+          $('product-name').value = order.name || '';
+          $('product-code').value = order.code || '';
+          $('product-packs').value = order.pack || '';
+          $('product-supplier').value = normalizeOrderSupplier(review.supplier);
+        }
+        $('product-name').focus();
+      }),
+  );
+}
+
+async function resolveSupplierMatch(orderId, action, list, candidateIndexOverride = null) {
+  const reviewIndex = pendingSupplierMatchReviews.findIndex(
+    (item) => String(item.order?.id) === String(orderId),
+  );
+  if (reviewIndex < 0) return;
+  const review = pendingSupplierMatchReviews[reviewIndex],
+    order = state.orders.find((item) => String(item.id) === String(orderId));
+  if (!order) {
+    pendingSupplierMatchReviews.splice(reviewIndex, 1);
+    renderSupplierMatchReviews();
+    return;
+  }
+  if (!state.extensionConnected) {
+    toast('확장프로그램이 연결된 뒤 다시 선택해주세요.');
+    return;
+  }
+  const supplier = normalizeOrderSupplier(review.supplier),
+    priority = enabledSupplierPriority();
+  let nextSupplier = '';
+  if (action === 'save') {
+    const card = [...list.querySelectorAll('.supplier-match-review')].find(
+      (element) => element.dataset.reviewOrder === String(orderId),
+    );
+    const selected = card?.querySelector('input[type="radio"]:checked'),
+      candidateIndex = Number.isInteger(candidateIndexOverride)
+        ? candidateIndexOverride
+        : Number(selected?.dataset.candidateIndex),
+      candidate = review.candidates?.[candidateIndex];
+    if (!candidate) {
+      toast('도매상 후보를 선택해주세요.');
+      return;
+    }
+    if (
+      supplierReviewCode(order.code) &&
+      supplierCandidateCode(candidate) !== supplierReviewCode(order.code)
+    ) {
+      toast('보험코드가 일치하는 후보만 저장할 수 있습니다.');
+      return;
+    }
+    const mapping = {
+      supplier,
+      code: order.code,
+      pack: order.pack,
+      vendorCode: candidate.vendorCode || '',
+      vendorName: candidate.vendorName,
+      vendorPack: candidate.vendorPack,
+      vendorRowSignature: candidate.vendorRowSignature || '',
+    };
+    if (!saveSupplierMatchMapping(mapping)) {
+      toast('매칭 정보를 저장하지 못했습니다.');
+      return;
+    }
+    if (state.syncClient && !(await syncSupplierSettingsToSupabase()))
+      toast('매칭은 이 기기에 저장했습니다. 다른 기기와 동기화는 확인이 필요합니다.');
+  } else {
+    const attempted = new Set(
+      normalizeAttemptedSuppliers([...(order.attemptedSuppliers || []), supplier]),
+    );
+    nextSupplier = priority.find((name) => !attempted.has(name)) || '';
+    if (!nextSupplier) {
+      toast(`${order.name} · 다음 거래처가 없습니다.`);
+      return;
+    }
+  }
+  pendingSupplierMatchReviews.splice(reviewIndex, 1);
+  if (action === 'save') {
+    order.matchNeedsReview = false;
+    order.matchSuggestions = [];
+  }
+  if (
+    action === 'save' &&
+    supplier === '지오팜' &&
+    /규격\s*(?:불일치|다름)/i.test(order.extensionMessage || '')
+  )
+    order.extensionMessage = '';
+  order.supplier = action === 'save' ? supplier : nextSupplier;
+  order.status = '확정';
+  order.retryExhausted = false;
+  order.attemptedSuppliers = normalizeAttemptedSuppliers([
+    ...(order.attemptedSuppliers || []),
+    supplier,
+  ]);
+  saveOrders([order.id]);
+  refreshOrders();
+  renderSupplierMatchReviews();
+  sendCartOrders([order], order.supplier);
+}
+
+function extensionMessage(event) {
+  if (event.source !== window || event.origin !== window.location.origin) return;
+  const data = event.data;
+  if (!data || data.source !== 'cloverorder-extension') return;
+  if (data.type === 'CLOVERORDER_EXTENSION_PONG' && data.nonce === state.extensionNonce) {
+    const wasConnected = state.extensionConnected;
+    state.extensionConnected = true;
+    state.extensionVersion = String(data.extensionVersion || '');
+    state.extensionLastSeen = Date.now();
+    if (!wasConnected) updateBottomBar();
+    updateExtensionVersionStatus();
+    return;
+  }
+  if (data.type === 'CLOVERORDER_QUEUE_RECEIVED') {
+    updateBottomBar();
+    if (data.ok) toast(`${data.count || 0}개 승인 항목을 도매처별 대기열로 전달했습니다.`);
+    else {
+      for (const id of data.orderIds || []) clearCartRequest(id);
+      renderCartProgress();
+      toast(data.error || 'Extension에 전달하지 못했습니다.');
+    }
+    return;
+  }
+  if (data.type === 'CLOVERORDER_MATCH_REVIEW_READY') {
+    const incoming = Array.isArray(data.items) ? data.items : [];
+    for (const item of incoming) {
+      if (!item?.order?.id || !Array.isArray(item.candidates)) continue;
+      const index = pendingSupplierMatchReviews.findIndex(
+        (current) => String(current.order?.id) === String(item.order.id),
+      );
+      if (index >= 0) pendingSupplierMatchReviews[index] = item;
+      else pendingSupplierMatchReviews.push(item);
+    }
+    return;
+  }
+  if (data.type === 'CLOVERORDER_VENDOR_TAB_DISCONNECTED') {
+    const ids = [...new Set((Array.isArray(data.orderIds) ? data.orderIds : []).map(String))],
+      changed = [];
+    for (const id of ids) {
+      const order = state.orders.find((item) => String(item.id) === id);
+      clearCartRequest(id);
+      if (!order || order.cartedAt) continue;
+      order.extensionMessage = '';
+      order.matchCandidates = [];
+      changed.push(id);
+    }
+    if (changed.length) {
+      saveOrders(changed);
+      refreshOrders();
+    }
+    renderCartProgress();
+    showVendorTabRefreshNotice(
+      data.message || '확장 업데이트 후 거래처 탭을 F5로 새로고침해 주세요.',
+    );
+    return;
+  }
+  if (data.type === 'CLOVERORDER_ITEM_STATUS') {
+    const order = state.orders.find((item) => item.id === data.orderId);
+    if (!order) return;
+    const request = pendingCartRequest(order.id);
+    if (!request) return;
+    const current = normalizeOrderSupplier(data.supplier || request.supplier || order.supplier);
+    if (!request.lowestPriceCompare && request.supplier && current !== request.supplier) return;
+    order.extensionMessage = String(data.message || '');
+    if (Array.isArray(data.candidates)) order.matchCandidates = data.candidates;
+    order.attemptedSuppliers = normalizeAttemptedSuppliers([
+      ...(order.attemptedSuppliers || []),
+      ...(Array.isArray(data.attemptedSuppliers) ? data.attemptedSuppliers : []),
+    ]);
+    renderCartProgress(order, current, order.extensionMessage);
+    if (Number.isFinite(data.stockAvailable) && data.stockAvailable >= 0) {
+      order.stockOffers = {
+        ...(order.stockOffers || {}),
+        [current]: Math.floor(data.stockAvailable),
+      };
+    }
+    if (data.status === 'carted' && data.cartConfirmed !== true) {
+      appendCartHistory(
+        order,
+        current,
+        '담기 확인 실패',
+        '도매몰 장바구니 반영 완료 신호를 받지 못했습니다. 대기 주문을 유지했습니다.',
+        order.quantity,
+      );
+      clearCartRequest(order.id);
+      order.status = '거래처 확인 필요';
+      order.cartedAt = '';
+      order.cartedSupplier = '';
+      order.extensionMessage =
+        '장바구니 반영 완료 신호를 확인하지 못했습니다. 대기 목록에 유지했습니다.';
+      saveOrders([order.id]);
+      refreshOrders();
+      renderCartProgress();
+      toast(`${order.name} · 장바구니 담기 확인이 없어 대기 상태로 유지했습니다.`);
+      return;
+    }
+    if (data.status === 'carted') {
+      appendCartHistory(
+        order,
+        current,
+        cartHistoryStatus(order.extensionMessage, 'carted', false, !!order.historySplitBatch),
+        order.extensionMessage || '장바구니 담기 완료',
+        order.quantity,
+      );
+      clearCartRequest(order.id);
+      if (data.priceComparison) order.priceComparison = data.priceComparison;
+      order.supplier = current;
+      order.status = '장바구니 담기 완료';
+      order.cartedAt = todayLocal();
+      order.cartedSupplier = current;
+      order.pendingDuplicateMerge = false;
+      delete order.retryQuantity;
+      delete order.stockOffers;
+      order.attemptedSuppliers = normalizeAttemptedSuppliers([
+        ...(order.attemptedSuppliers || []),
+        current,
+      ]);
+      saveOrders([order.id]);
+      void flushPendingOrderSync();
+      refreshOrders();
+      renderCartProgress();
+      toast(`${order.name} · ${current} 장바구니 담기 완료`);
+      return;
+    }
+    if (['failed', 'manual_review', 'login_required'].includes(data.status)) {
+      const kind = String(data.failureKind || 'unknown'),
+        stockConfirmed =
+          data.stockConfirmed === true && ['out_of_stock', 'stock_shortage'].includes(kind);
+      order.supplierFailures = {
+        ...(order.supplierFailures || {}),
+        [current]: { kind, stockConfirmed },
+      };
+      order.attemptedSuppliers = normalizeAttemptedSuppliers([
+        ...(order.attemptedSuppliers || []),
+        current,
+      ]);
+      const priority = FALLBACK_SUPPLIERS,
+        tried = new Set(order.attemptedSuppliers),
+        currentIndex = priority.indexOf(current),
+        fallbackSequence =
+          currentIndex >= 0
+            ? [...priority.slice(currentIndex + 1), ...priority.slice(0, currentIndex)]
+            : priority,
+        next = fallbackSequence.find((name) => !tried.has(name));
+      const retryable =
+          ['failed', 'manual_review'].includes(data.status) &&
+          data.retryable === true &&
+          supplierFallbackReason(order.extensionMessage),
+        canAutoFallback =
+          retryable &&
+          !order.fixedSupplier &&
+          !order.supplierManuallySelected &&
+          current !== EXCLUSIVE_SUPPLIER;
+      const failureStatus = cartHistoryStatus(
+        order.extensionMessage,
+        data.status,
+        !!(canAutoFallback && next),
+        !!order.historySplitBatch,
+      );
+      appendCartHistory(
+        order,
+        current,
+        failureStatus,
+        `${order.extensionMessage || '도매상 장바구니 처리 실패'}${canAutoFallback && next ? ` → ${next}로 전환` : ''}`,
+        order.quantity,
+      );
+      if (canAutoFallback && next) {
+        order.supplier = next;
+        order.status = '확정';
+        order.retryExhausted = false;
+        saveOrders([order.id]);
+        refreshOrders();
+        toast(`${order.name} · ${current} 실패, ${next}로 다시 시도합니다.`);
+        sendCartOrders([order], next, { preserveStockOffers: true });
+        return;
+      }
+      clearCartRequest(order.id);
+      renderCartProgress();
+      if (canAutoFallback && startAutomaticSplitOrder(order, priority)) return;
+      if (canAutoFallback && allSuppliersStockConfirmed(order, priority)) {
+        order.supplier = '';
+        order.status = '전 도매처 품절';
+        order.retryExhausted = true;
+      } else order.status = '거래처 확인 필요';
+      saveOrders([order.id]);
+      refreshOrders();
+      toast(
+        order.status === '전 도매처 품절'
+          ? `${order.name} · 전 도매처 품절`
+          : `${order.name} · ${order.fixedSupplier ? '고정 거래처에서 처리되지 않았습니다.' : order.extensionMessage || '거래처 확인 필요'}`,
+      );
+    }
+  }
+}
+
+function updateExtensionVersionStatus() {
+  const node = $('extension-version-status');
+  if (node)
+    node.textContent = `확장 버전: ${state.extensionConnected && state.extensionVersion ? `v${state.extensionVersion}` : '미연결'}`;
+}
+
+function pingExtension() {
+  window.postMessage(
+    {
+      source: 'cloverorder-web',
+      type: 'CLOVERORDER_EXTENSION_PING',
+      version: 1,
+      nonce: state.extensionNonce,
+    },
+    window.location.origin,
+  );
+}

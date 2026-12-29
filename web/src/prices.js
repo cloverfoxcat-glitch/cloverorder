@@ -1,0 +1,172 @@
+// Shared browser scope: prices. Built together as one classic script.
+
+function normalizeUnitPriceKey(code, pack) {
+  const insuranceCode = productCodeKey(code);
+  const unit = String(pack || '')
+    .normalize('NFKC')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+  return insuranceCode && unit ? `${insuranceCode}|${unit}` : '';
+}
+
+function normalizeUnitPrices(value) {
+  let entries = value;
+  if (typeof entries === 'string') {
+    try {
+      entries = JSON.parse(entries);
+    } catch {
+      return {};
+    }
+  }
+  const result = {};
+  for (const [raw, entry] of Object.entries(
+    entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : {},
+  )) {
+    const [code, ...packParts] = String(raw || '').split('|'),
+      key = normalizeUnitPriceKey(code, packParts.join('|'));
+    const price = Number(entry?.price),
+      date = String(entry?.date || '').trim(),
+      rawSource = String(entry?.source || '').trim();
+    const source = rawSource === '수동' ? '수동' : normalizeOrderSupplier(rawSource);
+    if (
+      !key ||
+      !Number.isFinite(price) ||
+      price < 0 ||
+      !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date) ||
+      !(source === '수동' || ORDER_SUPPLIERS.includes(source))
+    )
+      continue;
+    const previous = result[key];
+    if (
+      previous &&
+      (previous.date > date ||
+        (previous.date === date && previous.source === '수동' && source !== '수동'))
+    )
+      continue;
+    result[key] = { price, date, source };
+  }
+  return result;
+}
+
+function mergeUnitPrices(existing, incoming) {
+  const merged = normalizeUnitPrices(existing);
+  for (const [key, entry] of Object.entries(normalizeUnitPrices(incoming))) {
+    const previous = merged[key];
+    if (
+      !previous ||
+      entry.date > previous.date ||
+      (entry.date === previous.date && entry.source === '수동') ||
+      (entry.date === previous.date && previous.source !== '수동')
+    )
+      merged[key] = entry;
+  }
+  return merged;
+}
+
+function loadUnitPrices() {
+  try {
+    return normalizeUnitPrices(JSON.parse(localStorage.getItem(UNIT_PRICES_KEY) || '{}'));
+  } catch {
+    return {};
+  }
+}
+
+function unitPriceFor(code, pack) {
+  const key = normalizeUnitPriceKey(code, pack);
+  return (key && state.unitPrices[key]) || null;
+}
+
+function orderPrice(order) {
+  return unitPriceFor(order.code, order.pack);
+}
+
+function summarizeOrderPrices(orders) {
+  let total = 0,
+    unknown = 0;
+  for (const order of orders) {
+    const price = orderPrice(order);
+    if (price) total += price.price * (Number(order.quantity) || 0);
+    else unknown++;
+  }
+  return { total, unknown };
+}
+
+function persistUnitPrices() {
+  state.unitPrices = normalizeUnitPrices(state.unitPrices);
+  localStorage.setItem(UNIT_PRICES_KEY, JSON.stringify(state.unitPrices));
+  persistSupplierSettingsLocally(new Date().toISOString());
+  void syncSupplierSettingsToSupabase();
+}
+
+function saveOrderUnitPrice(orderId, value) {
+  const order = state.orders.find((item) => item.id === orderId);
+  if (!order) return;
+  const priceText = String(value ?? '').trim(),
+    key = normalizeUnitPriceKey(order.code, order.pack);
+  if (!key) {
+    toast('단가를 저장하려면 보험코드와 규격이 필요합니다.');
+    refreshOrders(true);
+    return;
+  }
+  if (!priceText) {
+    toast('단가를 입력해주세요.');
+    return;
+  }
+  const price = Number(priceText);
+  if (!Number.isFinite(price) || price < 0) {
+    toast('0 이상의 단가를 입력해주세요.');
+    return;
+  }
+  state.unitPrices = { ...state.unitPrices, [key]: { price, date: todayLocal(), source: '수동' } };
+  persistUnitPrices();
+  renderVendorCartGroups(readyCartOrders());
+  toast(`${order.name} · 단가 저장`);
+}
+
+function openMissingUnitPricesDialog() {
+  const orders = readyCartOrders(visibleOrders()).filter((order) => !orderPrice(order)),
+    dialog = $('missing-unit-prices-dialog');
+  if (!orders.length) return toast('단가 미확인 품목이 없습니다.');
+  $('missing-unit-prices-count').textContent = orders.length;
+  $('missing-unit-prices-list').innerHTML = orders
+    .map((order) => {
+      const key = normalizeUnitPriceKey(order.code, order.pack);
+      return `<label class="missing-unit-price-row"><span class="missing-unit-price-product"><strong>${escapeHtml(order.name)}</strong><small>${escapeHtml(order.pack || '규격 없음')} · ${escapeHtml(order.supplier || '도매처 없음')} · 수량 ${Number(order.quantity) || 1}${order.code ? ` · Code ${escapeHtml(order.code)}` : ' · 보험 Code 없음'}</small>${key ? '' : '<small class="missing-unit-price-warning">보험 Code와 규격이 있어야 보험 약가를 저장할 수 있습니다.</small>'}</span><span class="missing-unit-price-entry"><span>₩</span><input class="missing-unit-price-value" data-price-code="${escapeHtml(order.code)}" data-price-pack="${escapeHtml(order.pack)}" type="number" min="0" step="1" inputmode="numeric" aria-label="${escapeHtml(order.name)} 보험 약가" placeholder="보험 약가" ${key ? '' : 'disabled'} /></span></label>`;
+    })
+    .join('');
+  dialog.showModal();
+  requestAnimationFrame(() =>
+    $('missing-unit-prices-list')
+      .querySelector('.missing-unit-price-value:not(:disabled)')
+      ?.focus(),
+  );
+}
+
+function saveMissingUnitPricesDialog() {
+  const inputs = [...$('missing-unit-prices-list').querySelectorAll('.missing-unit-price-value')],
+    updates = {};
+  for (const input of inputs) {
+    const raw = input.value.trim();
+    if (!raw) continue;
+    const key = normalizeUnitPriceKey(input.dataset.priceCode, input.dataset.pricePack),
+      price = Number(raw);
+    if (!key) {
+      toast('보험 Code와 규격이 없는 품목은 단가를 저장할 수 없습니다.');
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      toast('단가는 0 이상의 숫자로 입력해주세요.');
+      input.focus();
+      return;
+    }
+    updates[key] = { price, date: todayLocal(), source: '수동' };
+  }
+  const count = Object.keys(updates).length;
+  if (!count) return toast('저장할 단가를 입력해주세요.');
+  state.unitPrices = { ...state.unitPrices, ...updates };
+  persistUnitPrices();
+  $('missing-unit-prices-dialog').close();
+  refreshOrders();
+  toast(`${count}개 품목 단가를 저장했습니다.`);
+}

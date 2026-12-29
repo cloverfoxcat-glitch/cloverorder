@@ -1,6 +1,4 @@
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { resolve } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const vm = require('node:vm');
 const { test } = require('node:test');
@@ -21,7 +19,7 @@ function app() {
     document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null },
     setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   });
-  const source = readFileSync(resolve(__dirname, '../app.js'), 'utf8');
+  const source = require('../scripts/app-source.cjs').readAppSource();
   vm.runInContext(source.replace(/^void initializeApp\(\);$/m, ''), context);
   const run = code => vm.runInContext(code, context);
   const json = code => JSON.parse(run(`JSON.stringify(${code})`));

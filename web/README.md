@@ -1,33 +1,51 @@
-# 예외약품 주문장 (정적 웹 앱)
+# CloverOrder 정적 웹 앱
 
-서버 없이 브라우저에서 실행되는 예외 약품 주문 보조 도구입니다. 품목 마스터와 API 키는 현재 브라우저의 `localStorage`에 저장됩니다.
+약품 목록, 거래처 배정 규칙과 주문 대기를 관리하고 Edge 확장프로그램으로 거래처 장바구니에 전달합니다. 브라우저의 로컬 저장소와 Supabase 동기화를 사용하며, 별도 웹 서버 로직은 없습니다.
 
-## 로컬 실행 및 빌드
+## 확인과 빌드
 
-Node.js 22 이상에서:
+Node.js 22 이상에서 `web/` 디렉터리 기준으로 실행합니다. 빌드와 테스트에 추가 패키지 설치는 필요 없습니다.
 
 ```sh
 npm run check
 npm test
+node ../extension/tests/matcher.test.js
 npm run build
 ```
 
-빌드 산출물은 `dist/`입니다. 로컬에서 화면을 확인하려면 `npm run build` 후 `npx serve dist` 같은 정적 파일 서버를 사용하세요. API 키나 마스터 데이터를 저장하려면 같은 브라우저의 동일한 origin으로 접속해야 합니다.
+배포·미리보기 대상은 `dist/`입니다. `app.js`는 시작 코드이고, `src/`와 합쳐진 완성 스크립트는 빌드할 때 `dist/app.js`로 생성됩니다. 소스 디렉터리의 `index.html`을 직접 실행하지 않습니다.
 
-## GitHub Pages 게시
+`main` 브랜치의 `web/` 변경은 [Pages 워크플로](../.github/workflows/pages.yml)에서 같은 검사와 빌드를 거쳐 GitHub Pages에 게시됩니다.
 
-저장소의 **Settings → Pages → Build and deployment → Source**를 **GitHub Actions**로 설정한 뒤 `main` 브랜치에 `web/` 변경을 올리면 `.github/workflows/pages.yml`이 `web/dist`를 빌드하고 게시합니다.
+## 코드 구성
 
-## 약칭·바코드 동기화
+| 파일 | 역할 |
+| --- | --- |
+| `app.js` | 이벤트 연결과 앱 시작 |
+| `src/state.js`, `src/helpers.js` | 설정 키·공유 상태와 공통 도구 |
+| `src/catalog.js`, `src/prices.js` | 약품 매칭·규격과 규격별 약가 |
+| `src/supplier-settings.js` | 거래처 우선순위·지정 규칙·설정 |
+| `src/storage.js`, `src/sync.js` | 로컬 저장·미전송 주문·삭제 기록과 Supabase 동기화 |
+| `src/order-entry.js`, `src/orders.js` | 직접 추가·중복 주문 처리와 주문 변경·삭제 |
+| `src/orders-view.js`, `src/catalog-view.js` | 주문·약품 목록 화면 |
+| `src/barcode.js` | 바코드·시리얼 스캐너 |
+| `src/extension.js`, `src/history.js` | 확장 통신·결과 처리와 처리 내역 |
+| `scripts/app-source.cjs` | 위 파일을 하나의 브라우저 스크립트로 조립 |
+| `style.css` | 공통 스타일과 화면 폭별 스타일 |
 
-약칭, 바코드, 제약사명과 거래처 규칙 메타데이터를 여러 기기에서 공유하려면 Supabase SQL 편집기에서 [`supabase-master-metadata.sql`](./supabase-master-metadata.sql)을 한 번 실행하세요. 이 보조 테이블이 없어도 기존 마스터/주문 동기화와 이 브라우저의 로컬 기능은 계속 동작합니다.
+파일을 나누되 기존 공유 스코프와 상태 초기화 순서를 유지합니다. 함수가 초기 상태 로딩보다 먼저 정의되는 기존 동작도 보존합니다. 새 소스 파일을 추가하면 `scripts/app-source.cjs` 목록에도 등록해야 하며, `npm run check`가 누락을 검사합니다.
 
-## 사용 순서
+## 정리 내역과 유지 기준
 
-1. 예외 품목 마스터에서 보험코드, 약품명, 약어, 허용 규격, 주거래 도매처를 등록합니다. JSON 백업 및 JSON/CSV 가져오기를 지원합니다.
-2. 설정에서 OpenAI API 키를 입력합니다. 키는 이 브라우저에 저장되며 JSON 백업에는 들어가지 않습니다. 공유 기기라면 사용 후 키 삭제를 누르세요.
-3. 주문장 사진을 올리고 품목 영역에 맞게 아래쪽을 잘라낸 뒤, 전송 안내를 확인하고 판독을 실행합니다.
-4. 판독 결과를 수정하고 마스터 품목·허용 규격·수량을 확인합니다. 마스터와 맞지 않는 결과는 검토 필요 상태로 남습니다.
-5. 확인 결과를 CSV로 내보냅니다. 이 단계의 앱은 도매몰 장바구니나 결제를 자동 조작하지 않습니다.
+- 동일 선택자·같은 조건에서 뒤 선언에 덮이던 CSS 선언 279개와 빈 규칙 44개를 제거했습니다. 서로 다른 화면 폭 조건과 선택자 우선순위는 유지했습니다.
+- 직접 추가와 바코드 추가의 공통 규칙 적용·확정 처리는 `prepareIncomingOrder`로 모았습니다.
+- 참조가 없는 `formatWon`과 제거한 배경 이미지 파일을 삭제했습니다. 동적 이벤트나 확장에서 사용하는 함수는 유지했습니다.
+- 보험코드 정규화, 규격별 약가 조회와 거래처 배정은 기존 공통 함수를 계속 사용합니다. 규격이 다르면 대체하거나 주문을 합치지 않습니다.
+- 대기·완료 삭제 대상, 하단 숫자와 지정 거래처 규칙은 `tests/aselion.test.cjs`에서 함께 검증합니다. 거래처 오류·재고 구분과 규격 일치 가드는 확장 테스트에서 검증합니다.
+- 최종 주문 확정·결제 버튼은 자동으로 누르지 않습니다.
 
-이미지 판독은 브라우저에서 OpenAI API로 직접 요청합니다. 이미지와 API 키가 사용자 브라우저 밖으로 전달되는 대상은 해당 API이며, API 사용 비용은 키 소유자 계정에 청구됩니다. 서버 프록시나 백엔드는 포함하지 않습니다.
+## 동기화
+
+같은 Supabase URL과 동기화 코드(`room_key`)를 사용하는 브라우저끼리 약품·주문·설정을 공유합니다. 접속 설정은 앱의 설정 화면에서 입력하며, 인증 정보는 저장소에 커밋하지 않습니다.
+
+약칭·바코드·제약사 메타데이터에는 [supabase-master-metadata.sql](./supabase-master-metadata.sql), 거래처 설정 동기화에는 [supabase-settings.sql](./supabase-settings.sql)을 참고하세요. 기존 데이터베이스를 코드 정리 때문에 변경할 필요는 없습니다.

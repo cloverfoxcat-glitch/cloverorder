@@ -167,12 +167,13 @@ test('보험코드 검색이 거래처 공통 검색어의 첫 단계이고 이�
 test('전체 품절은 네 거래처 순환 폴백 완료 후에만 확정', () => {
   const root = path.join(__dirname, '..');
   const background = fs.readFileSync(path.join(root, 'background.js'), 'utf8');
-  const web = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+  const web = require('../../web/scripts/app-source.cjs').readAppSource();
+  const compactWeb = web.replace(/\s+/g, '');
   assert.match(background, /allFallbackSuppliersAttempted=eligibleComplete&&normalizedPriority\.every/);
   assert.match(background, /finalOrder\.retryable=allFallbackSuppliersAttempted&&allStockConfirmed/);
-  assert.match(web, /fallbackSequence=currentIndex>=0\?\[\.\.\.priority\.slice\(currentIndex\+1\),\.\.\.priority\.slice\(0,currentIndex\)\]/);
-  assert.match(web, /order\.status='전 도매처 품절'/);
-  assert.match(web, /canAutoFallback&&allSuppliersStockConfirmed\(order,priority\)/);
+  assert.match(compactWeb, /fallbackSequence=currentIndex>=0\?\[\.\.\.priority\.slice\(currentIndex\+1\),\.\.\.priority\.slice\(0,currentIndex\),?\]/);
+  assert.match(web, /order\.status\s*=\s*'전 도매처 품절'/);
+  assert.match(compactWeb, /canAutoFallback&&allSuppliersStockConfirmed\(order,priority\)/);
 });
 
 test('60g 규격은 허용하고 60ml·다른 g 수량·다른 보험코드 행은 거부',()=>{
@@ -291,7 +292,7 @@ test('매칭 팝업은 카드 클릭으로만 열고 탭 연결 복구 실패는
   const root = path.join(__dirname, '..');
   const background = fs.readFileSync(path.join(root, 'background.js'), 'utf8');
   const bridge = fs.readFileSync(path.join(root, 'app-bridge.js'), 'utf8');
-  const web = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+  const web = require('../../web/scripts/app-source.cjs').readAppSource().replace(/\s+/g, '');
   const disconnected = background.match(/async function notifyVendorTabDisconnected\([\s\S]*?\n\}/)?.[0] || '';
   assert.match(background, /재주입 후에도 수신기가 없습니다/);
   assert.match(disconnected, /APP_VENDOR_TAB_DISCONNECTED/);

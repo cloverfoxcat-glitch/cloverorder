@@ -1,12 +1,15 @@
-import { cp, mkdir, rm, readFile, access } from 'node:fs/promises';
+import { cp, mkdir, rm, readFile, access, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
+const { readAppSource } = createRequire(import.meta.url)('./scripts/app-source.cjs');
 
 const root = dirname(fileURLToPath(import.meta.url));
 const out = join(root, 'dist');
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
-for (const file of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'sw.js']) await cp(join(root, file), join(out, file));
+for (const file of ['index.html', 'style.css', 'manifest.webmanifest', 'sw.js']) await cp(join(root, file), join(out, file));
+await writeFile(join(out, 'app.js'), readAppSource());
 await cp(join(root, 'icons'), join(out, 'icons'), { recursive: true });
 const html = await readFile(join(out, 'index.html'), 'utf8');
 for (const asset of ['app.js', 'style.css', 'manifest.webmanifest', 'sw.js', 'icons/icon-192.png']) {
