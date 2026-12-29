@@ -20,7 +20,7 @@ function wholesaleMatcher(overrides={}) {
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
   return {...context.testMatcher,context,windowHandlers,messages,listeners,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -635,7 +635,7 @@ test('티제이팜 실제 요청 상태는 MAIN 세계의 AJAX·DataTables 상�
   const done=await bg.readTjpSearchState(sender);assert.equal(done.completed,1);assert.equal(done.processing,false);
   assert.equal((await bg.readTjpSearchState({tab:{id:8,url:'https://example.test/'}})).ok,false);assert.equal(bg.evaluate('probeCalls'),3);
   assert.equal(Object.keys(done).some(key=>/url|token|cookie|body/i.test(key)),false);
-  assert.deepEqual(Object.keys(done.response).sort(),['kind','rows','status','xhrId']);
+  assert.deepEqual(Object.keys(done.response).sort(),['complete','kind','rows','status','xhrId']);
   bg.evaluate(`settings.jqXHR.status=200;settings.jqXHR.responseJSON={data:[{password:'PRIVATE_RESPONSE',url:'PRIVATE_URL'}]};settings.jqXHR.responseText='PRIVATE_BODY';`);
   const sanitized=await bg.readTjpSearchState(sender);
   assert.equal(sanitized.response.kind,'array');assert.equal(sanitized.response.rows,1);
@@ -707,7 +707,7 @@ test('최저가 비교의 확인된 성공은 원본 주문에도 완료 증거�
 });
 
 
-test('TJP null·잘못된 JSON·DataTables 오류는 미확인 로딩 오류이며 품절·검색 0건 폴백 근거가 아님',()=>{
+test('빈 렌더링 증거 없는 TJP null·잘못된 JSON·DataTables 오류는 미확인 로딩 오류이며 품절·검색 0건 폴백 근거가 아님',()=>{
   const api=wholesaleMatcher(),before={responseSequence:0,tableErrors:0,response:{xhrId:1}};
   for(const response of [{xhrId:2,status:200,kind:'null'},{xhrId:2,status:200,kind:'invalid_json'},{xhrId:2,status:503,kind:'object'}]){
     let failure;try{api.assertTjpSearchResponse({responseSequence:1,tableErrors:0,response},before);}catch(error){failure=error;}
@@ -737,6 +737,17 @@ test('후시메드 코드·규격을 유지한 명시 일반약 요청은 네 �
   assert.deepEqual(calls.map(call=>[call.supplier,call.quote]),[['신덕',true],['지오팜',true],['티제이팜',true],['백제약품',true],['티제이팜',false]]);
   assert.equal(calls.every(call=>call.code==='643600832'&&call.pack==='10g'),true);
   const completed=bg.state().jobs.find(job=>job.id===queued.jobId).compareOrders[0];assert.equal(completed.supplier,'티제이팜');assert.equal(completed.status,'carted');assert.equal(completed.priceComparison.offers.length,4);
+});
+
+
+test('HTTP 2xx·요청 완료·새 빈 렌더링이 확인되면 JSON null도 0건 허용',()=>{
+  const api=wholesaleMatcher(),before={responseSequence:1,response:{xhrId:1}},probe={ok:true,documentReady:true,jqueryPresent:true,tableKnown:true,jqueryActive:0,processing:false,responseSequence:2,response:{xhrId:2,status:200,complete:true,kind:'null'}};
+  assert.equal(api.tjpCanUseRenderedEmpty(probe,before,{emptyRendered:true,freshRender:true}),true);
+  for(const changed of [{response:{...probe.response,status:500}},{responseSequence:1,response:{...probe.response,xhrId:1}},{documentReady:false},{searchPending:true},{tableRequestPending:true},{response:{...probe.response,complete:false}},{response:{...probe.response,kind:'invalid_json'}}])assert.equal(api.tjpCanUseRenderedEmpty({...probe,...changed},before,{emptyRendered:true,freshRender:true}),false);
+  for(const evidence of [{emptyRendered:false,freshRender:true},{emptyRendered:true,freshRender:false}])assert.equal(api.tjpCanUseRenderedEmpty(probe,before,evidence),false);
+  assert.equal(api.tjpCanUseRenderedEmpty({...probe,jqueryActive:1,processing:true},before,{emptyRendered:true,freshRender:true}),true);
+  assert.doesNotThrow(()=>api.assertTjpSearchResponse(probe,before,{allowRenderedEmpty:true}));
+  assert.throws(()=>api.assertTjpSearchResponse(probe,before),/JSON null/);
 });
 
 async function main(){

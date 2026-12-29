@@ -197,6 +197,7 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
     let probe=window[key];
     if(!probe){probe={started:0,completed:0};Object.defineProperty(window,key,{value:probe});}
     if(!probe.xhrIds){probe.xhrIds=new WeakMap();probe.nextXhr=0;probe.responses=0;probe.tableErrors=0;}
+    if(!Number.isFinite(probe.draws))probe.draws=0;
     const queryKey=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').toLocaleLowerCase('ko');
     if(arm.beginSearch){probe.searchTerm=queryKey(arm.searchTerm);probe.targetXhr=null;}
     const matchesSearch=settings=>{
@@ -221,7 +222,7 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
         else if(json&&typeof json==='object'){
           if(depth<2&&Object.prototype.hasOwnProperty.call(json,'d')){
             let nested=json.d;
-            if(typeof nested==='string'&&nested.length<=2000000){try{nested=JSON.parse(nested);}catch{return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,kind:'invalid_json',rows:null};}}
+            if(typeof nested==='string'&&nested.length<=2000000){try{nested=JSON.parse(nested);}catch{return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,complete:xhr?.readyState===4,kind:'invalid_json',rows:null};}}
             return describe(xhr,nested,true,depth+1);
           }
           const data=Array.isArray(json.data)?json.data:Array.isArray(json.aaData)?json.aaData:null;
@@ -231,9 +232,9 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
         if(xhr.responseText.length>2000000)kind='unobserved';
         else {try{return describe(xhr,JSON.parse(xhr.responseText),true);}catch{kind='invalid_json';}}
       }
-      return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,kind,rows};
+      return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,complete:xhr?.readyState===4,kind,rows};
     };
-    if(jq?.fn?.on&&probe.jquery!==jq){
+    if(jq?.fn?.on&&(probe.jquery!==jq||probe.listenerProtocol!==2)){
       if(probe.jquery)probe.jquery(document).off('.cloverOrderSearchProbe');
       jq(document).on('ajaxSend.cloverOrderSearchProbe',(event,xhr,settings)=>{probe.started++;if(matchesSearch(settings))probe.targetXhr=xhr;});
       jq(document).on('ajaxComplete.cloverOrderSearchProbe',(event,xhr)=>{probe.completed++;if(xhr&&xhr===probe.targetXhr){probe.responses++;probe.lastResponse=describe(xhr,xhr.responseJSON,xhr.responseJSON!==undefined);}});
@@ -241,8 +242,9 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
         if(settings?.nTable!==table)return;
         probe.responses++;probe.lastResponse=describe(xhr,json,json!==undefined);
       });
+      jq(document).on('draw.dt.cloverOrderSearchProbe',(event,settings)=>{if(settings?.nTable===table)probe.draws++;});
       jq(document).on('error.dt.cloverOrderSearchProbe',(event,settings)=>{if(settings?.nTable===table)probe.tableErrors++;});
-      probe.jquery=jq;
+      probe.jquery=jq;probe.listenerProtocol=2;
     }
     const settings=Array.from(jq?.fn?.dataTable?.settings||jq?.fn?.dataTableSettings||[]).find(item=>item.nTable===table);
     const xhrState=Number(settings?.jqXHR?.readyState),xhrPending=xhrState>0&&xhrState<4;
@@ -250,7 +252,7 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
     const xhr=settings?.jqXHR,complete=xhr?.readyState===4;
     const observed=complete?describe(xhr,xhr?.responseJSON,xhr?.responseJSON!==undefined):null;
     const response=probe.lastResponse&&(!observed||probe.lastResponse.xhrId>=observed.xhrId)?probe.lastResponse:observed;
-    return {ok:true,documentReady:document.readyState==='complete',jqueryPresent:typeof jq==='function',jqueryActive:Number.isFinite(jq?.active)?Number(jq.active):null,tableKnown:!!settings,processing,started:probe.started,completed:probe.completed,responseSequence:probe.responses,tableErrors:probe.tableErrors,response:response||null};
+    return {ok:true,documentReady:document.readyState==='complete',jqueryPresent:typeof jq==='function',jqueryActive:Number.isFinite(jq?.active)?Number(jq.active):null,tableKnown:!!settings,processing,searchPending:!!probe.targetXhr&&probe.targetXhr.readyState!==4,tableRequestPending:xhrPending,started:probe.started,completed:probe.completed,responseSequence:probe.responses,drawSequence:probe.draws,tableErrors:probe.tableErrors,response:response||null};
   }});
   return results?.[0]?.result||{ok:false,reason:'검색 요청 상태를 읽지 못했습니다.'};
 }
