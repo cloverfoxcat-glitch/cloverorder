@@ -78,6 +78,13 @@ function unitPriceFor(code, pack) {
 }
 
 function orderPrice(order) {
+  const comparison = order.priceComparison;
+  if (
+    comparison && comparison.winner === normalizeOrderSupplier(order.supplier) &&
+    Number.isFinite(comparison.price) && comparison.price > 0 &&
+    insuranceCodeDigits(comparison.code) === insuranceCodeDigits(order.code) &&
+    normalizeOrderPack(comparison.pack) === normalizeOrderPack(order.pack)
+  ) return { price: comparison.price, date: comparison.date || todayLocal(), source: comparison.winner };
   return unitPriceFor(order.code, order.pack);
 }
 

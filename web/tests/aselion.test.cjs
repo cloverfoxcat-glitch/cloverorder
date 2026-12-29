@@ -751,3 +751,63 @@ test('최저가 설정을 사용자가 수동으로 바꾸면 오래된 비교 �
   assert.equal(run('state.orders[0].lowestPriceCompare'),false);
   assert.equal(run('state.master[0].lowestPriceCompare'),false);
 });
+
+function otcApp() {
+  const fixture=app();
+  fixture.run(`
+    state.orders=[{...state.orders[0],productId:'husimed',code:'',name:'후시메드연고 10g',pack:'10g',customPack:'10g',quantity:2,supplier:'신덕',lowestPriceCompare:true}];
+    markCartRequests(state.orders);
+    globalThis.comparison={winner:'백제약품',price:3200,code:'',pack:'10g',date:todayLocal(),offers:[{supplier:'백제약품',price:3200}]};
+    globalThis.statusMessage={source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:'order-0',supplier:'백제약품',comparisonComplete:true,priceComparison:comparison,executionVersion:'0.1.63',cartProof:{kind:'quantity_delta',code:'',pack:'10g',quantity:2},message:'최저가 거래처 확인'};
+    globalThis.sendStatus=extra=>extensionMessage({source:window,origin:window.location.origin,data:{...statusMessage,...extra}});
+  `);
+  return fixture;
+}
+
+test('일반약 비교 완료 즉시 대기 거래처·단가·합계를 바꾸고 담기 완료까지 유지',()=>{
+  const {run,json,element}=otcApp();
+  run('updateBottomBar();');const count=element('cart-order-count').textContent;
+  run(`sendStatus({status:'searching'});updateBottomBar();`);
+  assert.equal(run('state.orders[0].supplier'),'백제약품');
+  assert.equal(run('orderPrice(state.orders[0]).price'),3200);
+  assert.deepEqual(json('summarizeOrderPrices(state.orders)'),{total:6400,unknown:0});
+  assert.equal(run('loadPendingCartRequests()["order-0"].supplier'),'백제약품');
+  assert.equal(element('cart-order-count').textContent,count);
+  run(`sendStatus({status:'carted',cartConfirmed:true});updateBottomBar();`);
+  assert.equal(run('state.orders[0].cartedSupplier'),'백제약품');
+  assert.equal(run('orderPrice(state.orders[0]).price'),3200);
+  assert.equal(element('cart-order-count').textContent,count);
+});
+
+test('일반약 비교 최종 확인 필요는 신덕 우선순위 재시도를 시작하지 않음',()=>{
+  const {run}=otcApp();
+  run(`globalThis.resends=0;sendCartOrders=()=>resends++;sendStatus({status:'manual_review',priceComparison:null,retryable:true,attemptedSuppliers:['신덕','지오팜','티제이팜','백제약품'],message:'최저가 자동 비교 확인 필요 · 신덕 검색0건'});`);
+  assert.equal(run('resends'),0);assert.equal(run('state.orders[0].status'),'거래처 확인 필요');
+  assert.equal(run('state.orders[0].cartedAt||""'),'');
+});
+
+test('최저가 배정 후 담기 미확인은 선택 거래처·단가를 유지하고 완료로 표시하지 않음',()=>{
+  const {run}=otcApp();
+  run(`sendStatus({status:'searching'});sendStatus({status:'manual_review',message:'장바구니 반영을 확인하지 못했습니다.',retryable:false});`);
+  assert.equal(run('state.orders[0].supplier'),'백제약품');
+  assert.equal(run('orderPrice(state.orders[0]).price'),3200);
+  assert.equal(run('state.orders[0].status'),'거래처 확인 필요');
+  assert.equal(run('state.orders[0].cartedAt||""'),'');
+});
+
+test('최저가 단가는 동일 코드·규격·거래처에만 적용되고 규격 변경 시 재사용하지 않음',()=>{
+  const {run}=otcApp();
+  run(`sendStatus({status:'searching',priceComparison:{...comparison,pack:'100g'}});`);
+  assert.equal(run('state.orders[0].priceComparison'),null);
+  assert.equal(run('state.orders[0].supplier'),'신덕');
+  run(`sendStatus({status:'searching'});state.orders[0].pack='100g';`);
+  assert.equal(run('orderPrice(state.orders[0])'),null);
+  run(`state.orders[0].pack='10g';state.orders[0].supplier='지오팜';`);
+  assert.equal(run('orderPrice(state.orders[0])'),null);
+});
+
+test('TJP 검색 전 미확인 차단만 다음 거래처 폴백 허용하고 일반 타임아웃은 유지',()=>{
+  const {run}=app();
+  assert.equal(run(`supplierFallbackReason('티제이팜 검색 미확인 · 동일 탭 재검색 차단 · 6초 타임아웃')`),true);
+  assert.equal(run(`supplierFallbackReason('장바구니 반영 로딩 시간초과')`),false);
+});

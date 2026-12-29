@@ -4,13 +4,13 @@ const root=require('node:path').resolve(__dirname,'..');
 const core=fs.readFileSync(root+'/matcher-core.js','utf8'),background=fs.readFileSync(root+'/background.js','utf8');
 const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)\(\);\s*$/,'globalThis.api={searchTjpProducts,matchTjpProduct,runTjpQueueNow,searchOrderRows};})();');
 (async()=>{const browser=await chromium.launch({headless:true,channel:'chromium',args:['--no-sandbox']});try{
- for(const scenario of ['stale-overlay','busy-request','hidden-overlay-busy','empty-completed','unknown-state','no-new-response','wrong-pack','null-response','null-text','null-processing','invalid-json','dt-error','code-two-packs','queue-null','otc-code-empty-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','otc-null-empty-name','null-empty-inflight']){
+ for(const scenario of ['stale-overlay','busy-request','hidden-overlay-busy','empty-completed','unknown-state','no-new-response','wrong-pack','null-response','null-text','null-processing','invalid-json','dt-error','code-two-packs','queue-null','otc-code-empty-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','otc-null-empty-name','null-empty-inflight','loading-loop','processing-loop']){
   const page=await browser.newPage();
-  const html=`<!doctype html><meta charset="utf-8"><input name="radio_view" value="1" type="radio" checked><div id="search_div_1"><input id="search_name_1" placeholder="상품명/보험코드 입력"><input id="search_name_2" placeholder="제약사명 입력"><button type="button">검색</button></div><div id="overlay_1">조회중</div><table id="table_id_1"><thead><tr><th>제약사</th><th>상품명</th><th>규격</th><th>특성</th><th>보험코드</th><th>단가</th><th>분당재고</th><th>평택재고</th></tr></thead><tbody><tr><td colspan="8" class="dataTables_empty">검색 결과 없음</td></tr></tbody></table><button id="final">최종 주문</button>`;
+  const html=`<!doctype html><meta charset="utf-8"><input name="radio_view" value="1" type="radio" checked><div id="search_div_1"><input id="search_name_1" placeholder="상품명/보험코드 입력"><input id="search_name_2" placeholder="제약사명 입력"><button type="button">검색</button></div><div id="overlay_1">조회중</div><table id="table_id_1"><thead><tr><th>제약사</th><th>상품명</th><th>규격</th><th>특성</th><th>보험코드</th><th>단가</th><th>분당재고</th><th>평택재고</th></tr></thead><tbody><tr><td colspan="8" class="dataTables_empty">검색 결과 없음</td></tr></tbody></table><input id="ItemName" value="직전약품"><input id="ItemUnit" value="100T"><input id="ItemPrice" value="99999"><button id="final">최종 주문</button>`;
   await page.route('**/*',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:html}));
   await page.goto('https://www.tjp.co.kr/Order/');
   await page.evaluate(scenario=>{
-    const realNow=Date.now.bind(Date),start=realNow(),later=setTimeout.bind(window);Date.now=()=>start+(realNow()-start)*20;window.setTimeout=(fn,delay,...args)=>later(fn,Math.max(1,delay/20),...args);
+    const realNow=Date.now.bind(Date),start=realNow(),later=setTimeout.bind(window);Date.now=()=>start+(realNow()-start)*5;window.setTimeout=(fn,delay,...args)=>later(fn,Math.max(1,delay/5),...args);
     window.startedAt=Date.now();window.searchClicks=0;window.finalClicks=0;window.events=[];window.ajaxHandlers={};
     function jq(){return {on:(name,handler)=>{ajaxHandlers[name]=handler;},off:()=>{}};}
     jq.active=0;window.tableState={nTable:document.querySelector('#table_id_1'),bDrawing:false,bInitialised:true,_bInitComplete:true,jqXHR:{readyState:4}};
@@ -18,12 +18,17 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
     if(scenario==='busy-request'||scenario==='hidden-overlay-busy'){
       jq.active=1;tableState.jqXHR.readyState=2;
       if(scenario==='hidden-overlay-busy')document.querySelector('#overlay_1').style.display='none';
-      setTimeout(()=>{jq.active=0;tableState.jqXHR.readyState=4;},4000);
+      setTimeout(()=>{jq.active=0;tableState.jqXHR.readyState=4;},2000);
     }
     if(scenario==='null-draw-empty')document.querySelector('tbody').innerHTML='<tr><td class="dataTables_empty" colspan="8">No data available in table</td></tr>';
     document.querySelector('#search_div_1 button').onclick=()=>{
       searchClicks++;window.clickedAt=Date.now()-startedAt;window.sentQuery=search_name_1.value;window.sentCompany=search_name_2.value;
       if(scenario==='no-new-response')return;
+      if(['loading-loop','processing-loop'].includes(scenario)){
+        document.querySelector('tbody').innerHTML='<tr><td colspan="8">Loading...</td></tr>';
+        if(scenario==='processing-loop')document.querySelector('#table_id_1').insertAdjacentHTML('beforebegin','<div class="dataTables_processing">Loading...</div>');
+        tableState.jqXHR={readyState:2};jq.active=1;return;
+      }
       jq.active++;tableState.jqXHR={readyState:2};ajaxHandlers['ajaxSend.cloverOrderSearchProbe']?.({},tableState.jqXHR,{data:scenario==='client-wrapped-empty'?JSON.stringify({keyword:search_name_1.value}):{keyword:scenario==='unrelated-ajax-empty'?'DIFFERENT_QUERY':search_name_1.value}});
       setTimeout(()=>{
         if(!['empty-completed','null-response','null-text','null-processing','invalid-json','dt-error','queue-null','code-two-packs','otc-code-empty-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','otc-null-empty-name','null-empty-inflight'].includes(scenario))document.querySelector('tbody').innerHTML='<tr><td>제약사</td><td>란투스주 솔로스타</td><td>'+(scenario==='wrong-pack'?'10PEN':'5PEN')+'</td><td></td><td>123456789</td><td>10000</td><td>8</td><td>4</td></tr>';
@@ -94,9 +99,14 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
     }
     if(scenario==='queue-null'){
       const message={adapter:'tjp-darami',supplier:'티제이팜',jobId:'j',groupId:'g',orders:[{...order,supplier:'티제이팜'}]};
-      const first=await api.runTjpQueueNow(message),second=await api.runTjpQueueNow({...message,tjpOverlayRecoveryAttempt:true});
+      const first=await api.runTjpQueueNow(message);
       const failed=events.filter(event=>event.type==='ITEM_STATUS').at(-1);
-      return {retry:first.tjpOverlayRecoveryFrom,failed:second.tjpOverlayFailedFrom,searchClicks,finalClicks,status:failed.status,error:failed.message,kind:failed.failureKind,stockConfirmed:failed.stockConfirmed};
+      return {quotes:first.length,searchClicks,finalClicks,status:failed.status,error:failed.message,kind:failed.failureKind,stockConfirmed:failed.stockConfirmed};
+    }
+    if(['loading-loop','processing-loop'].includes(scenario)){
+      const message={adapter:'tjp-darami',supplier:'티제이팜',jobId:'j',groupId:'g',orders:[{...order,supplier:'티제이팜'}],quoteOnly:true};
+      const first=await api.runTjpQueueNow(message),second=await api.runTjpQueueNow({...message,quoteDiagnostics:[]});
+      return {quotes:first.length+second.length,searchClicks,finalClicks,diagnostic:message.quoteDiagnostics[0],panelPrice:document.querySelector('#ItemPrice').value};
     }
     if(scenario==='unknown-state'){
       const recovery=await api.runTjpQueueNow({adapter:'tjp-darami',supplier:'티제이팜',jobId:'j',groupId:'g',orders:[order],tjpOverlayRecoveryAttempt:true});
@@ -109,17 +119,18 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
   },scenario);
   assert.equal(result.finalClicks,0);
   if(['otc-code-empty-name','otc-null-empty-name'].includes(scenario)){assert.equal(result.matched,'10g');assert.equal(result.term,'후시메드연고');assert.equal(result.quotes[0].price,950);assert.equal(result.searchClicks,4);assert.equal(result.wrongCode,false);assert.equal(result.wrongPack,false);}
-  else if(scenario==='code-two-packs'){assert.match(result.fullNameError,/JSON null/);assert.equal(result.rows,2);assert.deepEqual(result.packs,['30C','300C',null]);assert.equal(result.searchClicks,2);}
-  else if(scenario==='queue-null'){assert.equal(result.retry,0);assert.equal(result.failed,0);assert.equal(result.searchClicks,2);assert.equal(result.status,'manual_review');assert.equal(result.kind,'loading_error');assert.equal(result.stockConfirmed,false);assert.match(result.error,/검색건수: 미확인/);assert.equal(/PRIVATE_/.test(result.error),false);}
-  else if(scenario==='unknown-state'){assert.equal(result.failedFrom,0);assert.equal(result.searchClicks,0);assert.match(result.error,/검색건수: 미확인/);assert.match(result.error,/검색 전 요청 안정화/);}
-  else if(['null-response','null-text','null-processing','invalid-json','dt-error','client-ajax-null','http-error-empty'].includes(scenario)){assert.match(result.error,/검색 응답 오류/);assert.equal(result.rows,-1);assert.equal(result.item,null);}
-  else if(['no-new-response','unrelated-ajax-empty','null-empty-inflight'].includes(scenario)){assert.match(result.error,/검색 로딩/);assert.equal(result.searchClicks,1);}
+  else if(scenario==='code-two-packs'){assert.equal(result.fullNameError,'');assert.equal(result.rows,2);assert.deepEqual(result.packs,['30C','300C',null]);assert.equal(result.searchClicks,2);}
+  else if(scenario==='queue-null'){assert.equal(result.quotes,0);assert.ok(result.searchClicks>0&&result.searchClicks<20);assert.equal(result.status,'failed');assert.equal(result.kind,'search_empty');assert.equal(result.stockConfirmed,false);assert.equal(/PRIVATE_/.test(result.error),false);}
+  else if(['loading-loop','processing-loop'].includes(scenario)){assert.equal(result.quotes,0);assert.equal(result.searchClicks,1);assert.equal(result.diagnostic.status,'manual_review');assert.equal(result.diagnostic.failureKind,'timeout');assert.match(result.diagnostic.message,/동일 탭 재검색 차단/);assert.equal(result.panelPrice,'99999');}
+  else if(scenario==='unknown-state'){assert.equal(result.failedFrom,undefined);assert.equal(result.searchClicks,0);assert.match(result.error,/검색건수: 미확인/);assert.match(result.error,/재검색 차단/);}
+  else if(['invalid-json','dt-error','http-error-empty'].includes(scenario)){assert.match(result.error,/검색 응답 오류/);assert.equal(result.rows,-1);assert.equal(result.item,null);}
+  else if(['no-new-response','unrelated-ajax-empty','null-empty-inflight'].includes(scenario)){assert.match(result.error,/타임아웃/);assert.equal(result.searchClicks,1);}
   else {
     assert.equal(result.error,'');assert.equal(result.searchClicks,1);assert.equal(result.sentQuery,'123456789');assert.equal(result.sentCompany,'');
-    if(['empty-completed','client-ajax-empty','client-wrapped-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','null-rendered-error-event','null-empty-processing-residue'].includes(scenario)){assert.equal(result.rows,0);assert.equal(result.item,null);}
+    if(['null-response','null-text','null-processing','client-ajax-null','empty-completed','client-ajax-empty','client-wrapped-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','null-rendered-error-event','null-empty-processing-residue'].includes(scenario)){assert.equal(result.rows,0);assert.equal(result.item,null);}
     else if(scenario==='wrong-pack'){assert.equal(result.rows,1);assert.equal(result.item,null);}
     else {assert.deepEqual(result.item,{code:'123456789',pack:'5PEN'});if(scenario!=='hidden-overlay-busy')assert.equal(result.overlayVisible,true);}
-    if(scenario==='busy-request'||scenario==='hidden-overlay-busy')assert.ok(result.clickedAt>=4000,'must not search while a real request is active');
+    if(scenario==='busy-request'||scenario==='hidden-overlay-busy')assert.ok(result.clickedAt>=2000,'must not search while a real request is active');
   }
   console.log('PASS '+scenario+': '+JSON.stringify(result));await page.close();
  }

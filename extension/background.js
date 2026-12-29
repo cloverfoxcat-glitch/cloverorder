@@ -166,17 +166,6 @@ async function waitForUpharmGroup(jobId,groupId,tabId,timeoutMs=180000) {
 
 function isClosedTabMessageChannel(error) { return /message channel closed|asynchronous response by returning true|receiving end does not exist|could not establish connection|거래처 탭 F5 새로고침 필요|frame with id .* removed|tab.*closed/i.test(String(error?.message||error||'')); }
 function supplierFallbackReason(detail) { return Matcher.canTryNextSupplier(detail); }
-function compactQuoteFailure(detail) {
-  const text=String(detail||'').replace(/\s+/g,' ').trim();
-  const pack=text.match(/규격 불일치:\s*화면\s*(.*?)\s*\/\s*요청\s*(.*?)(?: ·|$)/i);
-  if(pack)return `규격불일치(${pack[1]}≠${pack[2]})`.slice(0,30);
-  if(/품절|재고\s*(?:0|없|부족)/i.test(text))return '품절/재고부족';
-  if(/검색.*(?:0\s*건|결과가 없|찾지 못)/i.test(text))return '검색0건';
-  if(/재고.*(?:확인하지 못|확인 불가)/i.test(text))return '재고미확인';
-  if(/규격.*(?:일치하지|찾지 못|맞지)/i.test(text))return '규격불일치';
-  if(/상품명|약품명|상품과 규격|일치 행 없음/i.test(text))return '상품명/규격 불일치';
-  return (text||'검색 후보 없음').slice(0,30);
-}
 async function setMainWorldDialogInterception(tabId,active) {
   await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[active],func:(enabled)=>{
     const key='__cloverOrderDialogInterceptionV1';let bridge=window[key];
@@ -226,7 +215,7 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
             return describe(xhr,nested,true,depth+1);
           }
           const data=Array.isArray(json.data)?json.data:Array.isArray(json.aaData)?json.aaData:null;
-          kind=data?'array':'object';rows=data?.length??null;
+          kind=data?'array':('data' in json&&json.data===null||'aaData' in json&&json.aaData===null)?'null':'object';rows=data?.length??null;
         }else kind='invalid_json';
       }else if(typeof xhr?.responseText==='string'&&xhr.responseText.length){
         if(xhr.responseText.length>2000000)kind='unobserved';
@@ -258,7 +247,7 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
 }
 async function reportItemToApp(job,order,supplier) {
   if(!job?.sourceTabId)return;
-  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:supplier||order.supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,failureKind:order.failureKind||Matcher.failureKind(order.message,order.status),stockConfirmed:order.stockConfirmed===true,cartConfirmed:order.cartConfirmed===true,attemptedSuppliers:order.attemptedSuppliers||[],stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null,executionVersion:order.executionVersion||job.executionVersion||'unknown',cartProof:order.cartProof||null,code:order.code,pack:order.pack,quantity:order.quantity,candidates:Array.isArray(order.matchCandidates)?order.matchCandidates:[]}});}catch{}
+  try{await chrome.tabs.sendMessage(job.sourceTabId,{type:'APP_ITEM_STATUS',payload:{jobId:job.id,orderId:order.id,supplier:supplier||order.supplier,status:order.status,message:order.message||'',retryable:!!order.retryable,failureKind:order.failureKind||Matcher.failureKind(order.message,order.status),stockConfirmed:order.stockConfirmed===true,cartConfirmed:order.cartConfirmed===true,attemptedSuppliers:order.attemptedSuppliers||[],stockAvailable:Number.isFinite(order.stockAvailable)?order.stockAvailable:null,priceComparison:order.priceComparison||null,comparisonComplete:order.comparisonComplete===true,executionVersion:order.executionVersion||job.executionVersion||'unknown',cartProof:order.cartProof||null,code:order.code,pack:order.pack,quantity:order.quantity,candidates:Array.isArray(order.matchCandidates)?order.matchCandidates:[]}});}catch{}
 }
 function setGroupLoginRequired(jobId,groupId,message){return serializeVendorProgress(()=>setGroupLoginRequiredUnlocked(jobId,groupId,message));}
 async function setGroupLoginRequiredUnlocked(jobId, groupId, message) {
@@ -722,16 +711,10 @@ async function processGroup(jobId, groupId) {
       if(!result?.ok)throw new Error(result?.error||'신덕 미실행 품목 연결 복구에 실패했습니다.');
       return;
     }
-    if(vendor.adapter==='tjp-darami'&&Number.isInteger(result?.tjpOverlayRecoveryFrom)){
-      const retryFrom=Math.max(0,Math.min(sentOrders.length,result.tjpOverlayRecoveryFrom));
-      const retryOrders=sentOrders.slice(retryFrom);
-      await mutateGroup(jobId,groupId,g=>{g.message='티제이팜 검색 오버레이 복구 중 · 새로고침 후 1회 재시도';});
-      await chrome.tabs.reload(tab.id);await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
-      await injectWholesaleScripts(tab.id);
-      result=await sendVendorQueue(retryOrders,true);
-    }
-    if(vendor.adapter==='tjp-darami'&&Number.isInteger(result?.tjpOverlayFailedFrom)){
-      await mutateGroup(jobId,groupId,g=>{g.status='manual_review';g.message='티제이팜 로딩 복구 1회 재시도 실패 · 미실행 품목은 대기로 유지합니다.';});
+    if(vendor.adapter==='tjp-darami'&&(Number.isInteger(result?.tjpOverlayRecoveryFrom)||Number.isInteger(result?.tjpOverlayFailedFrom))){
+      const from=result.tjpOverlayRecoveryFrom??result.tjpOverlayFailedFrom;
+      for(const order of sentOrders.slice(from))await updateItemStatus({jobId,groupId,itemId:order.id,status:'manual_review',retryable:true,message:'티제이팜 검색 미확인 · 동일 탭 재검색 차단 · 로딩 타임아웃'},{tab:{id:tab.id}});
+      result={ok:true,quotes:[],diagnostics:[{supplier:group.supplier,status:'manual_review',message:'티제이팜 검색 미확인 · 동일 탭 재검색 차단 · 로딩 타임아웃'}]};
     }
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
     if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[]};
@@ -743,16 +726,6 @@ async function processGroup(jobId, groupId) {
     else await setGroupFailure(jobId, groupId, message);
     if(group.quoteOnly)return {quotes:[],diagnostics:[{supplier:group.supplier,status:/로그인/.test(message)?'login_required':'failed',message}]};
   }
-}
-async function attemptDirectSupplier(jobId,order,supplier,attemptNumber) {
-  const state=await readState(),job=state.jobs.find(item=>item.id===jobId);if(!job)return null;
-  const attempted=[...new Set([...(order.attemptedSuppliers||[]),supplier])];
-  order.attemptedSuppliers=attempted;
-  const attemptOrder={...order,supplier,attemptedSuppliers:attempted,status:'waiting',message:'',retryable:false};
-  const group={id:crypto.randomUUID(),supplier,vendorKey:supplier,orders:[attemptOrder],status:'waiting',message:`대체 도매처 안전 매칭 시도 ${attemptNumber}`,comparisonAttempt:true,supplierFallbackAttempt:true};
-  await appendJobGroup(jobId,group);await processGroup(jobId,group.id);
-  const latest=await readState(),latestJob=latest.jobs.find(item=>item.id===jobId),savedGroup=latestJob?.groups.find(item=>item.id===group.id);
-  return {job:latestJob,result:savedGroup?.orders.find(item=>item.id===order.id),attempted};
 }
 async function processJob(jobId) {
   const state = await readState(); const job = state.jobs.find(x => x.id === jobId);
@@ -796,42 +769,63 @@ async function processJob(jobId) {
       }
     }
   }
-  const persistCompareOrder=order=>serializeVendorProgress(async()=>{const latest=await readState(),latestJob=latest.jobs.find(item=>item.id===jobId),stored=latestJob?.compareOrders?.find(item=>item.id===order.id);if(stored)Object.assign(stored,{status:order.status,cartConfirmed:order.cartConfirmed===true,cartProof:order.cartProof||null,executionVersion:order.executionVersion||'',supplier:order.supplier,message:order.message,retryable:!!order.retryable,attemptedSuppliers:order.attemptedSuppliers||[],priceComparison:order.priceComparison||null});await writeState(latest);return {job:latestJob||job,order:stored||order};});
-  for (const order of job.compareOrders||[]) {
-    const priority=[...new Set([...(order.supplierPriority||[]).filter(name=>AUTOMATIC_FALLBACK_ORDER.includes(name)),...AUTOMATIC_FALLBACK_ORDER])];
-    const suppliers=AUTOMATIC_FALLBACK_ORDER.slice().sort((a,b)=>priority.indexOf(a)-priority.indexOf(b));
-    const offers=[],quoteFailures=new Map();
-    for(const [supplierIndex,supplier] of suppliers.entries()){
-      order.status='searching';order.message=`${supplier} 가격·재고 확인 중 (${supplierIndex+1}/${suppliers.length})`;await reportItemToApp(job,order,supplier);
-      const group={id:crypto.randomUUID(),supplier,vendorKey:supplier,orders:[order],status:'waiting',message:'가격·재고 조회 중',quoteOnly:true};
-      await appendJobGroup(job.id,group);
-      const result=await processGroup(job.id,group.id);offers.push(...(result?.quotes||[]).filter(quote=>quote&&quote.supplier).map(quote=>({...quote,supplier,price:Number(quote.price)>0?Number(quote.price):null})));const failure=(result?.diagnostics||[]).find(item=>item.status!=='searching');if(failure)quoteFailures.set(supplier,compactQuoteFailure(failure.message));
-    }
-    const rank=new Map(suppliers.map((name,index)=>[name,index])),bySupplier=new Map();
-    for(const offer of offers){const previous=bySupplier.get(offer.supplier);if(!previous||(offer.price&&(!previous.price||offer.price<previous.price)))bySupplier.set(offer.supplier,offer);}
-    const supplierRank=supplier=>rank.get(supplier)??Number.MAX_SAFE_INTEGER,availableOffers=[...bySupplier.values()],pricedOffers=availableOffers.filter(offer=>offer.price).sort((a,b)=>a.price-b.price||supplierRank(a.supplier)-supplierRank(b.supplier)),unpricedOffers=availableOffers.filter(offer=>!offer.price).sort((a,b)=>supplierRank(a.supplier)-supplierRank(b.supplier)),addCandidates=[...pricedOffers,...unpricedOffers];
-    const attemptDetails=[];let carted=false;
-    const allSuppliersFailed=()=>priority.every(supplier=>{const detail=attemptDetails.find(value=>value.startsWith(`${supplier}: `))?.slice(supplier.length+2);return !!detail&&supplierFallbackReason(detail);});
-    if(!addCandidates.length){const labels={'신덕':'신덕','지오팜':'지오팜','티제이팜':'티제이','백제약품':'백제'};for(const supplier of priority){order.attemptedSuppliers=[...new Set([...(order.attemptedSuppliers||[]),supplier])];const result=await attemptDirectSupplier(jobId,order,supplier,attemptDetails.length+1);if(result?.result?.status==='carted'&&result.result.cartConfirmed===true&&result.result.cartProof?.kind==='quantity_delta'){order.cartConfirmed=true;order.cartProof=result.result?.cartProof||result.cartProof;order.executionVersion=result.result?.executionVersion||result.executionVersion;order.status='carted';order.supplier=supplier;order.message=`${supplier} 자동 대체 도매처에서 담기 완료. ${result.result.message||''}`.trim();const saved=await persistCompareOrder(order);await reportItemToApp(saved.job,saved.order,supplier);carted=true;break;}const failure=result?.result?.message||quoteFailures.get(supplier)||'안전 매칭/담기 실패';attemptDetails.push(`${supplier}: ${failure}`);if(result?.result?.status!=='login_required'&&!supplierFallbackReason(failure))break;}if(!carted){order.supplier=priority[0]||'신덕';order.retryable=allSuppliersFailed();order.status=order.retryable?'failed':'manual_review';order.message=`최저가 자동 비교 실패 · ${attemptDetails.length?attemptDetails.join(' · '):suppliers.map(supplier=>`${labels[supplier]||supplier}:${quoteFailures.get(supplier)||'일치 후보 없음'}`).join(' · ')}`.slice(0,240);const saved=await persistCompareOrder(order);await reportItemToApp(saved.job,saved.order,order.supplier);}continue;}
-    order.supplier=addCandidates[0].supplier;
-    if(pricedOffers.length)order.priceComparison={winner:pricedOffers[0].supplier,price:pricedOffers[0].price,offers:pricedOffers.map(quote=>({supplier:quote.supplier,price:quote.price})),summary:pricedOffers.slice(1).map(quote=>`${quote.supplier} ${Number(quote.price).toLocaleString('ko-KR')}원`).join(' · ')};else delete order.priceComparison;
-    for(const [candidateIndex,quote] of addCandidates.entries()){
-      order.status='searching';order.message=`${quote.supplier} 최저가 후보 장바구니 담기 시도 중 (${candidateIndex+1}/${addCandidates.length})`;await reportItemToApp(job,order,quote.supplier);
-      order.attemptedSuppliers=[...new Set([...(order.attemptedSuppliers||[]),quote.supplier])];
-      const attemptOrder={...order,supplier:quote.supplier,status:'waiting',message:'',retryable:false};
-      const group={id:crypto.randomUUID(),supplier:quote.supplier,vendorKey:quote.supplier,orders:[attemptOrder],status:'waiting',message:`최저가 순위 ${attemptDetails.length+1}위 장바구니 담는 중`,comparisonAttempt:true};
-      await appendJobGroup(job.id,group);await processGroup(job.id,group.id);
-      const latest=await readState(),latestJob=latest.jobs.find(item=>item.id===jobId),storedGroup=latestJob?.groups.find(item=>item.id===group.id),result=storedGroup?.orders.find(item=>item.id===order.id);
-      if(latestJob)job.groups=latestJob.groups;
-      if(result?.status==='carted'&&result.cartConfirmed===true&&result.cartProof?.kind==='quantity_delta'){
-        order.cartConfirmed=true;order.cartProof=result.result?.cartProof||result.cartProof;order.executionVersion=result.result?.executionVersion||result.executionVersion;order.status='carted';order.message=quote.price?result.message||'장바구니 담기 완료':`실시간 단가 확인 불가 · 재고 확인 후 우선 거래처에 담았습니다. ${result.message||''}`.trim();order.stockAvailable=result.stockAvailable;order.supplier=quote.supplier;carted=true;
-        const saved=await persistCompareOrder(order);await reportItemToApp(saved.job,saved.order,quote.supplier);break;
-      }
-      attemptDetails.push(`${quote.supplier}: ${result?.message||'장바구니 반영을 확인하지 못했습니다.'}`);
-    }
-    if(!carted){const attemptedCandidates=new Set(addCandidates.map(quote=>quote.supplier));for(const supplier of priority){if(attemptedCandidates.has(supplier))continue;order.attemptedSuppliers=[...new Set([...(order.attemptedSuppliers||[]),supplier])];const result=await attemptDirectSupplier(jobId,order,supplier,attemptDetails.length+1);if(result?.result?.status==='carted'&&result.result.cartConfirmed===true&&result.result.cartProof?.kind==='quantity_delta'){order.cartConfirmed=true;order.cartProof=result.result?.cartProof||result.cartProof;order.executionVersion=result.result?.executionVersion||result.executionVersion;order.status='carted';order.supplier=supplier;order.message=`${supplier} 자동 대체 도매처에서 담기 완료. ${result.result.message||''}`.trim();const saved=await persistCompareOrder(order);await reportItemToApp(saved.job,saved.order,supplier);carted=true;break;}attemptDetails.push(`${supplier}: ${result?.result?.message||quoteFailures.get(supplier)||'안전 매칭/담기 실패'}`);if(result?.result?.status!=='login_required'&&!supplierFallbackReason(result?.result?.message||''))break;}}
-    if(!carted){order.retryable=allSuppliersFailed();order.status=order.retryable?'failed':'manual_review';order.message=`최저가 후보 거래처에 순서대로 담기를 시도했지만 완료를 확인하지 못했습니다. ${attemptDetails.join(' · ')}`;const saved=await persistCompareOrder(order);await reportItemToApp(saved.job,saved.order,order.supplier);}
+  for(const order of job.compareOrders||[])await compareSupplierPrices(jobId,order);
+}
+
+async function compareSupplierPrices(jobId,order) {
+  const suppliers=AUTOMATIC_FALLBACK_ORDER;
+  const persist=()=>serializeVendorProgress(async()=>{
+    const state=await readState(),job=state.jobs.find(item=>item.id===jobId);
+    if(!job)return null;
+    const stored=job.compareOrders?.find(item=>item.id===order.id);
+    if(stored)Object.assign(stored,order);
+    await writeState(state);return job;
+  });
+  const publish=async()=>{const job=await persist();if(job)await reportItemToApp(job,order,order.supplier);};
+  const offers=[],failures=[];
+  order.priceComparison=null;order.comparisonComplete=false;order.retryable=false;
+  for(const [index,supplier] of suppliers.entries()){
+    order.status='searching';order.message=`${supplier} 가격·재고 확인 중 (${index+1}/${suppliers.length})`;
+    await publish();
+    const group={id:crypto.randomUUID(),supplier,vendorKey:supplier,orders:[{...order,supplier}],status:'waiting',message:'가격·재고 조회 중',quoteOnly:true};
+    await appendJobGroup(jobId,group);
+    let result;
+    try{result=await processGroup(jobId,group.id);}
+    catch{result={quotes:[],diagnostics:[{status:'manual_review',message:'가격·재고 조회 응답 미확인'}]};}
+    order.attemptedSuppliers=[...new Set([...(order.attemptedSuppliers||[]),supplier])];
+    const valid=(result?.quotes||[]).filter(quote=>Number.isFinite(quote?.price)&&quote.price>0&&Number.isFinite(quote.stockAvailable)&&quote.stockAvailable>0);
+    if(valid.length)offers.push({...valid.reduce((best,quote)=>quote.price<best.price?quote:best),supplier});
+    else failures.push(`${supplier}: ${(result?.diagnostics||[]).find(item=>item.status!=='searching')?.message||'재고·유효 단가 미확인'}`);
   }
+  offers.sort((a,b)=>a.price-b.price||suppliers.indexOf(a.supplier)-suppliers.indexOf(b.supplier));
+  order.comparisonComplete=true;
+  if(!offers.length){
+    order.status='manual_review';order.message=`최저가 자동 비교 확인 필요 · ${failures.join(' · ')}`;
+    await publish();return;
+  }
+  for(const quote of offers){
+    order.supplier=quote.supplier;order.stockAvailable=quote.stockAvailable;
+    order.priceComparison={winner:quote.supplier,price:quote.price,code:order.code||'',pack:order.pack,date:new Date().toISOString().slice(0,10),offers:offers.map(({supplier,price})=>({supplier,price})),summary:offers.filter(item=>item.supplier!==quote.supplier).map(item=>`${item.supplier} ${item.price.toLocaleString('ko-KR')}원`).join(' · ')};
+    order.status='searching';order.message=`${quote.supplier} 최저가 ${quote.price.toLocaleString('ko-KR')}원 확인 · 장바구니 담기 시도 중`;
+    // Assignment and price are persisted before any cart attempt, including a later failure.
+    await publish();
+    const group={id:crypto.randomUUID(),supplier:quote.supplier,vendorKey:quote.supplier,orders:[{...order,status:'waiting',message:''}],status:'waiting',message:'확인된 최저가 거래처 장바구니 담기',comparisonAttempt:true};
+    await appendJobGroup(jobId,group);
+    try{await processGroup(jobId,group.id);}
+    catch{failures.push(`${quote.supplier}: 장바구니 응답 미확인`);break;}
+    const latest=await readState(),result=latest.jobs.find(item=>item.id===jobId)?.groups.find(item=>item.id===group.id)?.orders.find(item=>item.id===order.id);
+    if(result?.status==='carted'&&result.cartConfirmed===true&&result.cartProof?.kind==='quantity_delta'){
+      order.cartProof=result.cartProof;order.executionVersion=result.executionVersion;
+      order.cartConfirmed=true;order.status='carted';order.message=result.message||'장바구니 담기 완료';
+      await publish();return;
+    }
+    failures.push(`${quote.supplier}: ${result?.message||'장바구니 반영 미확인'}`);
+    // Unknown cart outcomes must be checked by a person before adding elsewhere.
+    if(!supplierFallbackReason(result?.message||'')||Matcher.failureKind(result?.message)==='cart_unconfirmed')break;
+  }
+  order.status='manual_review';order.cartConfirmed=false;
+  order.message=`최저가 거래처 배정 완료 · 장바구니 확인 필요 · ${failures.join(' · ')}`;
+  await publish();
 }
 
 function queueOrders(orders,sourceTabId){return serializeVendorProgress(()=>queueOrdersUnlocked(orders,sourceTabId));}

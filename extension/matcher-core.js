@@ -47,6 +47,7 @@
     return 'unknown';
   }
   function canTryNextSupplier(detail) {
+    if (/티제이팜 검색 미확인.*동일 탭 재검색 차단/.test(String(detail?.message || detail || ''))) return true;
     return ['out_of_stock','stock_shortage','search_empty','code_mismatch','pack_mismatch','match_not_found'].includes(failureKind(detail));
   }
   function transientSearchFailure(error) {

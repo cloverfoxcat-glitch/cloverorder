@@ -170,6 +170,7 @@ async function sendCartOrders(orders, supplier = '', { preserveStockOffers = fal
 
 function supplierFallbackReason(detail) {
   const message = String(detail || '');
+  if (/티제이팜 검색 미확인.*동일 탭 재검색 차단/.test(message)) return true;
   if (/토큰|token|세션|타임아웃|timeout|시간(?:이)?\s*초과|로딩|조회중/i.test(message))
     return false;
   return (
@@ -703,6 +704,27 @@ function extensionMessage(event) {
     order.extensionAttemptJobId = String(data.jobId || request.jobId || '');
     order.extensionAttemptAt = Number(request.createdAt) || 0;
     order.extensionMessage = String(data.message || '');
+    if (request.lowestPriceCompare && data.comparisonComplete === true) {
+      const comparison = data.priceComparison;
+      const valid =
+        comparison &&
+        FALLBACK_SUPPLIERS.includes(current) &&
+        comparison.winner === current &&
+        Number.isFinite(comparison.price) && comparison.price > 0 &&
+        insuranceCodeDigits(comparison.code) === insuranceCodeDigits(order.code) &&
+        normalizeOrderPack(comparison.pack) === normalizeOrderPack(order.pack);
+      order.priceComparison = valid ? comparison : null;
+      if (valid) {
+        order.supplier = current;
+        const requests = loadPendingCartRequests();
+        if (requests[order.id]) {
+          requests[order.id].supplier = current;
+          savePendingCartRequests(requests);
+        }
+      }
+      saveOrders([order.id]);
+      refreshOrders();
+    }
     if (Array.isArray(data.candidates)) order.matchCandidates = data.candidates;
     order.attemptedSuppliers = normalizeAttemptedSuppliers([
       ...(order.attemptedSuppliers || []),
@@ -748,7 +770,6 @@ function extensionMessage(event) {
         order.quantity,
       );
       clearCartRequest(order.id);
-      if (data.priceComparison) order.priceComparison = data.priceComparison;
       order.supplier = current;
       order.status = '장바구니 담기 완료';
       order.cartedAt = todayLocal();
@@ -801,6 +822,7 @@ function extensionMessage(event) {
           supplierFallbackReason(order.extensionMessage),
         canAutoFallback =
           retryable &&
+          !(request.lowestPriceCompare && data.comparisonComplete === true) &&
           !order.fixedSupplier &&
           !order.supplierManuallySelected &&
           current !== EXCLUSIVE_SUPPLIER;
