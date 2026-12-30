@@ -124,6 +124,11 @@
     const actual=strip(row?.name,row?.pack);
     return actual.length>=3&&[order?.name,...(order?.aliases||[])].some(name=>strip(name,order?.pack)===actual);
   }
+  function withCartSelection(order,selection){
+    const code=normalizeCode(order?.code),pack=cartPackKey(order?.pack);
+    if(!code||!pack||normalizeCode(selection?.code)!==code||cartPackKey(selection?.pack)!==pack||!String(selection?.name||'').trim())return order;
+    return {...order,aliases:[...new Set([...(order.aliases||[]),String(selection.name).trim()])]};
+  }
   function cartRowIdentity(row,order){
     const code=normalizeCode(order?.code),actual=normalizeCode(row?.code);
     if(actual)return code?actual===code:cartNameMatches(row,order);
@@ -146,5 +151,5 @@
     const sum=rows=>rows.filter(row=>matches(row,rows)).reduce((total,row)=>total+Math.max(0,Number(row.quantity)||0),0);
     return sum(newRows)-sum(oldRows)>=quantity;
   }
-  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
+  return { FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, withCartSelection, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
 });

@@ -358,6 +358,8 @@ function storeVendorCartCheckpoint(message,sender){return serializeVendorProgres
   const sourceMatches=!!checker&&checker(sender.tab);
   if(!item||!sourceMatches||vendor?.adapter!==message.adapter||group.tabId!==sender.tab.id||!Array.isArray(message.snapshot?.rows))return {ok:false};
   if(group.upharmSearchProtocol===1&&(group.executionId!==message.executionId||group.activeItemId!==item.id||!item.cartStarted||!item.searchToken||message.searchToken!==item.searchToken||message.searchToken!==group.searchToken))return {ok:false};
+  const selected=Matcher.withCartSelection(item,message.selection);
+  if(selected!==item)item.aliases=selected.aliases;
   const rows=message.snapshot.rows.filter(row=>Matcher.cartRowIdentity(row,{...item,selectionVerified:true}));
   const checkpoint={tabId:sender.tab.id,order:{id:item.id,name:item.name,aliases:item.aliases||[],code:item.code,pack:item.pack,quantity:item.quantity,selectionVerified:true},snapshot:{rows},at:Date.now()};
   item.cartCheckpoint=checkpoint;await writeState(state);

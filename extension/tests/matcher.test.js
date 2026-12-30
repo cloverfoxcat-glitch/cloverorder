@@ -1055,6 +1055,33 @@ test('신덕 재연결 탭은 중단된 동일 요청의 실제 규격·수량�
   }
 });
 
+test('청원 짧은 앱 이름은 코드·규격으로 확인한 도매상 이름만 연결',()=>{
+  const order={name:'스파부틴정',code:'643501350',pack:'300T',quantity:1,selectionVerified:true};
+  const selection={name:'스파부틴정100MG 300T',code:'643501350',pack:'300T'};
+  const row={name:'스파부틴정100MG',code:'',pack:'300T',quantity:1};
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},order),false);
+  const verified=matcher.withCartSelection(order,selection);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},verified),true);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[row]},{rows:[row]},verified),false);
+  for(const changed of [{code:'643501600'},{pack:'30T'},{name:'스파부틴정50MG 300T'}]){
+    const selected=matcher.withCartSelection(order,{...selection,...changed});
+    assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},selected),false);
+  }
+  assert.equal(matcher.withCartSelection({...order,pack:''},selection).aliases,undefined);
+  assert.equal(matcher.cartSnapshotHasQuantity({rows:[{...row,pack:'30T'}]},verified),false);
+});
+
+test('백제 광역 배송 안내는 담기 실패가 아니며 실제 오류·다른 거래처 알림은 유지',()=>{
+  const api=wholesaleMatcher({location:{origin:'https://ibjp.co.kr',pathname:'/dist/comOrd'}});
+  const notice='광역 주문 상품의 경우 배송에 2일 이내 소요될 수 있습니다.';
+  const event=message=>({source:api.context.window,origin:api.context.location.origin,data:{source:'cloverorder-dialog-bridge',type:'dialog',message}});
+  api.rearmDialogCapture({id:'regional'});
+  api.windowHandlers.message(event(notice));assert.deepEqual(Array.from(api.getCapture().messages),[]);
+  api.windowHandlers.message(event(notice+' 주문 실패'));assert.equal(api.getCapture().messages.length,1);
+  api.context.location.origin='https://other.invalid';api.rearmDialogCapture({id:'other'});
+  api.windowHandlers.message(event(notice));assert.equal(api.getCapture().messages.length,1);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

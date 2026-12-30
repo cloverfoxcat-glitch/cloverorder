@@ -31,6 +31,8 @@
     const message=String(data.message||'').trim();if(!message)return;
     // A late success notice is never completion proof and must not interrupt the next query.
     if(/장바구니.*(?:담았습니다|담겼습니다|추가되었습니다|추가됐습니다|담기.*완료|추가.*완료)/i.test(message)&&!/실패|불가|오류|못|않|없/.test(message))return;
+    // Delivery information is not a failed add; quantity evidence still decides completion.
+    if(/^https?:\/\/(?:www\.)?ibjp\.co\.kr$/i.test(location.origin)&&/^광역\s*주문\s*상품의\s*경우\s*배송에\s*2일\s*이내\s*소요될\s*수\s*있습니다[.!]?$/u.test(message))return;
     activeDialogCapture.messages.push(message);activeDialogCapture.resolve(message);
   };
   window.addEventListener('message',dialogListener);
@@ -967,12 +969,20 @@
     return {error:'상품명·함량·규격 불일치: 보험코드 없는 일반약의 정확한 일치 행이 없습니다.'};
   }
 
+  function baekjeCartRoots() {
+    return [...new Set(baekjeDocuments().flatMap(doc=>{
+      const rows=[...doc.querySelectorAll('.td-prd_cart')].map(cell=>cell.closest('tr')).filter(Boolean);
+      if(rows.length)return rows;
+      return [...doc.querySelectorAll('table')].filter(table=>{
+        const headers=directCartHeaders(table).map(textOf).join(' ');
+        return /상품명|품목|품명/.test(headers)&&/규격/.test(headers)&&/수량/.test(headers)&&/단\s*가/.test(headers)&&!/보험|재고|주문일자|매출일자/.test(headers);
+      });
+    }))];
+  }
   function baekjeCartState(order) {
-    const docs=baekjeDocuments(),searchTables=new Set(baekjeRows().map(row=>row.closest('table')).filter(Boolean));
-    for(const doc of docs){const table=baekjeSearchTable(doc)?.table;if(table)searchTables.add(table);}
-    const roots=docs.flatMap(doc=>[...doc.querySelectorAll('table,[id*="cart" i],.cart-list,.cart-items')])
-      .filter(root=>visible(root)&&!searchTables.has(root));
-    return cartRowsSnapshot(roots,searchTables);
+    const roots=baekjeCartRoots();
+    // Quasar's cart has unnamed quantity inputs and a combined product/pack column.
+    return bindCartCatalogIdentity(cartRowsSnapshot(roots,new Set(),'',{splitCombinedPack:true,headersFor:(_table,count)=>count===7?cartHeaderCells(['','품목 및 규격','제약회사','단가','수량','관심','삭제']):[]}),order,'baikje');
   }
   async function waitForBaekjeCart(order,beforeSnapshot,timeoutMs=30000) {
     const deadline=Date.now()+timeoutMs;
@@ -1004,8 +1014,10 @@
         const add=addCandidates.find(el=>visible(el)&&!el.disabled&&/담기|장바구니|basket|add/i.test(`${textOf(el)} ${el.getAttribute('aria-label')||''} ${el.title||''} ${el.value||''}`))
           ||addCandidates.find(el=>visible(el)&&!el.disabled)||((addCell&&visible(addCell))?addCell:null);
         if(!quantity||!add||quantity.disabled||add.disabled){await report(message,order,'manual_review','백제약품 장바구니 입력을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
+        const selectedOrder=selectedCartOrder(order,matched.item);
+        Object.assign(order,{aliases:selectedOrder.aliases});
         const cartBefore=baekjeCartState(order);
-        const checkpoint=await chrome.runtime.sendMessage({type:'VENDOR_CART_CHECKPOINT',adapter:'baikje',jobId:message.jobId,groupId:message.groupId,itemId:order.id,snapshot:cartBefore});
+        const checkpoint=await chrome.runtime.sendMessage({type:'VENDOR_CART_CHECKPOINT',adapter:'baikje',jobId:message.jobId,groupId:message.groupId,itemId:order.id,selection:matched.item&&{name:matched.item.name,code:matched.item.code,pack:matched.item.pack},snapshot:cartBefore});
         if(checkpoint?.ok!==true)throw new Error('백제약품 반영 확인 정보를 저장하지 못해 담기를 중지했습니다.');
         setField(quantity,order.quantity);assertBasketOnlyControl(add);add.click();
         const cartAfter=await waitForBaekjeCart(order,cartBefore);
@@ -1102,13 +1114,20 @@
   function rightSectionSignature() {
     const section=query('#right-section');return section?`${section.innerText||section.textContent}|${valueOf(query('#order_cnt'))}`:'';
   }
+  const cartHeaderCells=labels=>labels.map(text=>({innerText:text,textContent:text}));
+  function directCartHeaders(table) {
+    return [...(table?.querySelectorAll('thead tr:last-child th,thead tr:last-child td,tr:first-child th,[role="columnheader"]')||[])].filter(cell=>cell.closest('table,[role="grid"]')===table);
+  }
+  function selectedCartOrder(order,selected) {
+    return Matcher.withCartSelection(order,selected);
+  }
   function cartRowsSnapshot(roots,excludedTables=new Set(),excludeSelector='',options={}) {
     const rowSelector='tr,[role="row"],li,article,[data-order-row],.order-item,.cart-item';
     const elements=[...new Set(roots.flatMap(root=>[...(root.matches(rowSelector)?[root]:[]),...root.querySelectorAll(rowSelector)]))]
-      .filter(row=>visible(row)&&(!excludeSelector||!row.querySelector(excludeSelector))&&!excludedTables.has(row.closest('table'))&&![...row.querySelectorAll('table')].some(table=>excludedTables.has(table)));
+      .filter(row=>(!options.rowFilter||options.rowFilter(row))&&visible(row)&&(!excludeSelector||!row.querySelector(excludeSelector))&&!excludedTables.has(row.closest('table'))&&![...row.querySelectorAll('table')].some(table=>excludedTables.has(table)));
     const entries=elements.map(row=>{
       const cells=[...row.querySelectorAll(':scope > th,:scope > td,:scope > [role="gridcell"]')],inputs=[...row.querySelectorAll('input,select')];
-      const table=row.closest('table,[role="grid"]'),ownHeaders=[...(table?.querySelectorAll('thead tr:last-child th,thead tr:last-child td,tr:first-child th,[role="columnheader"]')||[])],headers=ownHeaders.length?ownHeaders:(options.headersFor?.(table,cells.length,cells)||[]);
+      const table=row.closest('table,[role="grid"]'),ownHeaders=directCartHeaders(table),headers=ownHeaders.length?ownHeaders:(options.headersFor?.(table,cells.length,cells)||[]);
       const cellElement=pattern=>{const index=headers.findIndex(header=>pattern.test(textOf(header)));return index>=0?cells[index]:null;};
       const cellFor=pattern=>textOf(cellElement(pattern));
       const rowText=String(row.innerText||row.textContent||'').replace(/\s+/g,' ').trim();
@@ -1121,16 +1140,16 @@
       const quantityInput=inputs.find(input=>input.type!=='hidden'&&visible(input)&&/qty|quantity|수량|order.*cnt/i.test((input.name||'')+' '+(input.id||'')+' '+(input.className||'')))
         ;
       const fallbackInputs=inputs.filter(input=>!['hidden','checkbox','radio','button','submit'].includes(input.type)&&!/code|edi|price|amount/i.test((input.name||'')+' '+(input.id||''))&&/^\d+$/.test(String(valueOf(input)).trim()));
-      const quantityCell=cellElement(/수량|주문량|qty/i);
+      const quantityCell=cellElement(/수량|주문량|qty/i)||row.querySelector('.td-qty');
       const rawQuantity=valueOf(quantityCell?.querySelector('input:not([type="hidden"]),select'))||valueOf(quantityInput)||textOf(quantityCell)||row.getAttribute('data-quantity')||(fallbackInputs.length===1?valueOf(fallbackInputs[0]):'')||(rowText.match(/(?:수량\s*[:：]?\s*|[×x]\s*)(\d+)/i)||[])[1]||'';
       const quantityMatch=String(rawQuantity).match(/^\s*(\d[\d,]*)\s*(?:개|EA|BOX|박스)?\s*$/i);
       const quantity=quantityMatch?Number(quantityMatch[1].replace(/,/g,'')):0;
-      const nameNode=row.querySelector('[data-product-name],.td-prd_name,.product-name,.item-name,.cart-item-name,[class*=prd_name]');
+      const nameNode=row.querySelector('[data-product-name],.td-prd_cart,.td-prd_name,.product-name,.item-name,.cart-item-name,[class*=prd_name]');
       const cellName=cellFor(/품명|품목|약품|제품명|상품명/i)||nameNode?.getAttribute('data-product-name')||textOf(nameNode)||row.getAttribute('data-product-name')||rowText;
       const rawPack=row.getAttribute('data-pack')||cellFor(/규격|포장|단위/i)||textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]'));
       const pack=preferredPackSpecification(rawPack,cellName);
       let name=chkName||cellName;
-      if(!chkName&&options.splitCombinedPack&&pack&&cellElement(/상품명/i)===cellElement(/규격/i)&&cellElement(/상품명/i)){
+      if(!chkName&&options.splitCombinedPack&&pack&&cellElement(/상품명|품목|품명/i)===cellElement(/규격/i)&&cellElement(/상품명|품목|품명/i)){
         name=String(name).split(/\r?\n/)[0].trim();
         const literal=String(pack).replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/^(\d+(?:\.\d+)?)/,'$1\\s*');
         name=name.replace(new RegExp('(?:\\s*[/·|:]\\s*)?(?:\\s*[([]\\s*)?'+literal+'(?:\\s*[)\\]])?\\s*$','i'),'').trim();
@@ -1140,13 +1159,40 @@
     const rows=entries.filter(entry=>!entries.some(other=>other!==entry&&entry.element.contains(other.element))).map(entry=>entry.value);
     return {rows,signature:JSON.stringify(rows)};
   }
-  function chungoneOrderSnapshot() {
-    const roots=[...document.querySelectorAll('#right-section,#order-list,#order_list,#orderList,#cartList,#old_list_form,form[name="old_list_form"]')];
+  function bindCartCatalogIdentity(snapshot,order,adapter) {
+    if(!order?.code||!order?.pack)return snapshot;
+    const matched=adapter==='baikje'?matchBaekjeRows(baekjeRows(),order):matchChungoneRows(chungoneRows(),order);
+    const selected=matched?.item,verified=selectedCartOrder(order,selected);
+    if(verified===order)return snapshot;
+    // A code-less cart row may inherit the code only from an exact name+pack
+    // match to the currently loaded, independently code-verified catalogue row.
+    const rows=snapshot.rows.map(row=>!row.code&&Matcher.cartSnapshotHasQuantity({rows:[row]},{...verified,quantity:1,selectionVerified:true})?{...row,code:normalizeInsuranceCode(selected.code),identitySource:'catalog-code-pack'}:row);
+    return {...snapshot,rows,signature:JSON.stringify(rows)};
+  }
+  function chungoneCartRoots() {
+    const roots=[...document.querySelectorAll('input[name^="qty_modify"]')].map(input=>{
+      let row=input.closest('tr');
+      while(row&&row.querySelectorAll(':scope > td').length!==5)row=row.parentElement?.closest('tr');
+      return row;
+    }).filter(Boolean);
     for(const table of document.querySelectorAll('table')){
-      const headers=[...table.querySelectorAll('th')].map(textOf).join(' ');
+      const headers=directCartHeaders(table).map(textOf).join(' ');
       if(/상품명|품명/.test(headers)&&/수량/.test(headers)&&/단\s*가/.test(headers)&&/삭제/.test(headers)&&!/기준가|보험|EDI/i.test(headers))roots.push(table);
     }
-    return cartRowsSnapshot(roots,new Set(),'#order_cnt',{splitCombinedPack:true});
+    return [...new Set(roots)];
+  }
+  function chungoneOrderSnapshot(order) {
+    const snapshot=cartRowsSnapshot(chungoneCartRoots(),new Set(),'#order_cnt',{
+      splitCombinedPack:true,
+      // ASP renders the order heading separately on some accounts. qty_modify is
+      // the existing-cart control, never the #order_cnt product-entry control.
+      headersFor:(_table,count,cells)=>count===5&&cells[2]?.querySelector('input[name^="qty_modify"]')?cartHeaderCells(['삭제','상품명/규격','수량','단 가','금 액']):[],
+      rowFilter:row=>{
+        const count=row.querySelectorAll(':scope > td').length,headers=directCartHeaders(row.closest('table'));
+        return count===5&&!!row.querySelector('input[name^="qty_modify"]')||count>=4&&count===headers.length&&headers.some(cell=>/삭제/.test(textOf(cell)));
+      }
+    });
+    return bindCartCatalogIdentity(snapshot,order,'chungone');
   }
   function chungoneOrderSnapshotHasAdded(before,after,order) {
     return Matcher.confirmsCartSnapshotAdd(before,after,order);
@@ -1182,8 +1228,10 @@
         try{matched.item.row.click();quantity=await waitForChungoneOrderCount(before,()=>rightUpdated);}
         finally{observer.disconnect();}
         setField(quantity,order.quantity);
-        const beforeAdd=chungoneOrderSnapshot();
-        const checkpointReply=await chrome.runtime.sendMessage({type:'CHUNGONE_CART_CHECKPOINT',jobId:message.jobId,groupId:message.groupId,itemId:order.id,order:{id:String(order.id||''),name:String(order.name||''),aliases:Array.isArray(order.aliases)?order.aliases:[],code:String(order.code||''),pack:String(order.pack||''),selectionVerified:true,quantity:Number(order.quantity)||0},snapshot:beforeAdd});
+        const selectedOrder=selectedCartOrder(order,matched.item);
+        Object.assign(order,{aliases:selectedOrder.aliases});
+        const beforeAdd=chungoneOrderSnapshot(order);
+        const checkpointReply=await chrome.runtime.sendMessage({type:'CHUNGONE_CART_CHECKPOINT',jobId:message.jobId,groupId:message.groupId,itemId:order.id,selection:{name:matched.item.name,code:matched.item.code,pack:matched.item.pack},order:{id:String(order.id||''),name:String(order.name||''),aliases:Array.isArray(order.aliases)?order.aliases:[],code:String(order.code||''),pack:String(order.pack||''),selectionVerified:true,quantity:Number(order.quantity)||0},snapshot:beforeAdd});
         if(checkpointReply?.ok!==true)throw new Error('청원양행 반영 확인 정보를 저장하지 못해 중복 담기 방지를 위해 중지했습니다.');
         for(const type of ['keydown','keypress','keyup'])quantity.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
         const afterAdd=await waitForChungoneCartAdded({...order,selectionVerified:true},beforeAdd);
@@ -1196,7 +1244,7 @@
   async function waitForChungoneCartAdded(order,beforeSnapshot,timeoutMs=30000) {
     const deadline=Date.now()+timeoutMs;
     while(Date.now()<deadline){
-      const after=chungoneOrderSnapshot();
+      const after=chungoneOrderSnapshot(order);
       if(chungoneOrderSnapshotHasAdded(beforeSnapshot,after,order))return after;
       // A success alert can precede the order-list update. Keep reading evidence; never press Enter again.
       await new Promise(resolve=>setTimeout(resolve,150));
@@ -1943,12 +1991,19 @@
       return read;
     }catch(error){console.warn('[CloverOrder #cartList] diagnostic log failed: '+String(error?.message||error));}
   }
+  function logVendorCartRead(adapter,snapshot,order) {
+    const roots=adapter==='baikje'?baekjeCartRoots():chungoneCartRoots();
+    const safeInputs=root=>[...root.querySelectorAll('input,select')].filter(input=>!['password','checkbox','radio','button','submit'].includes(input.type)&&!/password|token|secret|auth|cookie/i.test((input.name||'')+' '+(input.id||''))).slice(0,40).map(input=>({name:String(input.name||''),id:String(input.id||''),type:input.type||'',value:String(valueOf(input)).slice(0,160)}));
+    const read={version:listenerVersion,adapter,rootFound:roots.length>0,parsedRowCount:snapshot.rows.length,requested:{name:order.name||'',code:order.code||'',pack:order.pack||'',quantity:order.quantity},roots:roots.slice(0,30).map(root=>({tag:root.tagName,id:root.id||'',rawText:String(root.innerText||root.textContent||'').slice(0,4000),inputs:safeInputs(root)})),parsedRows:snapshot.rows};
+    console.log('[CloverOrder cart] '+JSON.stringify(read));
+    return read;
+  }
   function collectCartDiagnostic(adapter,order){
     if(!['chungone','baikje','upharm-wos'].includes(adapter))return {ok:false,reason:'지원하지 않는 거래처'};
     const code=normalizeInsuranceCode(order.code),names=orderNameTerms(order),matches=text=>!!code&&normalizeInsuranceCode(text).includes(code)||names.some(name=>name.length>=3&&normalize(text).includes(name));
-    const docs=adapter==='baikje'?baekjeDocuments():adapter==='upharm-wos'?[...new Set([document,...upharmCartRoots().map(root=>root.ownerDocument)])]:[document],snapshot=adapter==='baikje'?baekjeCartState(order):adapter==='upharm-wos'?upharmCartSnapshot():chungoneOrderSnapshot();
+    const docs=adapter==='baikje'?baekjeDocuments():adapter==='upharm-wos'?[...new Set([document,...upharmCartRoots().map(root=>root.ownerDocument)])]:[document],snapshot=adapter==='baikje'?baekjeCartState(order):adapter==='upharm-wos'?upharmCartSnapshot():chungoneOrderSnapshot(order);
     const rows=snapshot.rows.filter(row=>Matcher.cartRowIdentity(row,{...order,selectionVerified:true}));
-    const cartRead=adapter==='upharm-wos'?logUpharmCartRead(snapshot,rows,order):null;
+    const cartRead=adapter==='upharm-wos'?logUpharmCartRead(snapshot,rows,order):logVendorCartRead(adapter,snapshot,order);
     const documents=docs.slice(0,8).map(doc=>{
       let path='';try{const url=new URL(doc.URL);path=url.origin+url.pathname;}catch{}
       const headers=[...doc.querySelectorAll('table')].slice(0,10).map(table=>({id:String(table.id||'').slice(0,80),headers:[...table.querySelectorAll('thead th,tr:first-child th')].slice(0,14).map(cell=>textOf(cell).slice(0,60))}));
