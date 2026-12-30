@@ -3,7 +3,7 @@ const Matcher=globalThis.CloverOrderMatcher;
 const STORAGE_KEY = 'cloverorder.extension.state.v1';
 const TRUSTED_APP_ORIGINS = new Set(['https://cloverfoxcat-glitch.github.io', 'http://localhost', 'http://127.0.0.1']);
 const UPHARM_URL = 'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder';
-const UPHARM_NAMES = new Set(['신덕', '신덕약품', '유팜몰']);
+const UPHARM_NAMES = new Set(['신덕', '신덕약품', '유팜몰', '신덕(유팜몰 통합 wos)']);
 const TJP_URL = 'https://www.tjp.co.kr/Order/';
 const BAIKJE_URL = 'https://ibjp.co.kr/dist/comOrd';
 const CHUNGONE_URL = 'https://p.chungone.co.kr/order/order_list.asp';
@@ -308,7 +308,7 @@ async function sendWholesaleMessage(tabId,message) {
 function storeChungoneCheckpoint(message,sender){return storeVendorCartCheckpoint({...message,adapter:'chungone'},sender);}
 function storeVendorCartCheckpoint(message,sender){return serializeVendorProgress(async()=>{
   const state=await readState(),job=state.jobs.find(item=>item.id===message.jobId),group=job?.groups.find(item=>item.id===message.groupId),item=group?.orders.find(item=>item.id===message.itemId);
-  const vendor=group&&vendorFor(state.vendors,group.supplier);
+  const vendor=group&&vendorFor(state.vendors,group.vendorKey||group.supplier);
   const checker={'chungone':isChungoneDomainTab,'baikje':isBaekjeDomainTab,'tjp-darami':isTjpDomainTab,'upharm-wos':isUpharmDomainTab,'geopharm':isGeopharmDomainTab}[message.adapter];
   const sourceMatches=!!checker&&checker(sender.tab);
   if(!item||!sourceMatches||vendor?.adapter!==message.adapter||group.tabId!==sender.tab.id||!Array.isArray(message.snapshot?.rows))return {ok:false};

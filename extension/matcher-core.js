@@ -33,6 +33,7 @@
   }
   function failureKind(detail, status = '') {
     const text = String(detail?.message || detail || '');
+    if (/담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다/.test(text)) return 'cart_preflight';
     if (/토큰|token|세션.*만료|session.*expir/i.test(text)) return 'token_error';
     if (status === 'login_required' || /로그인(?:이)?\s*필요|로그인\s*화면|login\s*required/i.test(text)) return 'login_required';
     if (/타임아웃|timeout|시간(?:이)?\s*초과|초\s*안에.*사라지지|로딩이\s*끝나지/i.test(text)) return 'timeout';

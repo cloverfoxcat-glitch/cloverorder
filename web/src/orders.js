@@ -230,7 +230,34 @@ function handleOrderAction(action, id) {
   }
 }
 
+function isPreCartCheckpointFailure(order) {
+  return !order?.cartedAt &&
+    order?.supplierFailures?.[normalizeOrderSupplier(order.supplier)]?.kind !== 'cart_unconfirmed' &&
+    /담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다/.test(String(order?.extensionMessage || ''));
+}
+
+function recoverPreCartCheckpointFailures(orders) {
+  const changed = [];
+  for (const order of orders) {
+    if (!isPendingOrder(order) || !isPreCartCheckpointFailure(order)) continue;
+    const request = pendingCartRequest(order.id);
+    // An old error must never unlock a newer, possibly running cart attempt.
+    if (request && Number(request.createdAt) !== Number(order.extensionAttemptAt)) continue;
+    order.status = '확정';
+    order.extensionMessage = '';
+    order.retryExhausted = false;
+    const supplier = normalizeOrderSupplier(order.supplier);
+    if (['unknown', 'cart_preflight'].includes(order.supplierFailures?.[supplier]?.kind))
+      delete order.supplierFailures[supplier];
+    clearCartRequest(order.id);
+    changed.push(order.id);
+  }
+  if (changed.length) saveOrders(changed);
+  return changed;
+}
+
 function errorResolutionKind(order) {
+  if (isPreCartCheckpointFailure(order)) return 'search';
   const message = String(order?.extensionMessage || '');
   if (
     order?.supplierFailures?.[normalizeOrderSupplier(order.supplier)]?.kind ===

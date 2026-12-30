@@ -811,3 +811,57 @@ test('TJP 검색 전 미확인 차단만 다음 거래처 폴백 허용하고 �
   assert.equal(run(`supplierFallbackReason('티제이팜 검색 미확인 · 동일 탭 재검색 차단 · 6초 타임아웃')`),true);
   assert.equal(run(`supplierFallbackReason('장바구니 반영 로딩 시간초과')`),false);
 });
+
+
+test('신덕 클릭 전 기준 저장 오류 36건은 미실행 대기로 복구하고 완료·실제 담김 미확인은 보존',()=>{
+  const {run,json,element}=app();
+  run(`
+    globalThis.preflightError='[신덕] 실제검색어: 693900080 / 검색건수: 3 / 실패사유: 담기확인실패 · 담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다. · 수동 확인 필요';
+    state.orders=Array.from({length:36},(_,i)=>({...state.orders[0],id:'blocked-'+i,pack:i%2?'300C':'30C',quantity:i+1,status:'거래처 확인 필요',extensionMessage:preflightError,supplierFailures:{신덕:{kind:'unknown'}},retryExhausted:true}));
+    state.orders.push({...state.orders[0],id:'completed',status:'장바구니 담기 완료',cartedAt:todayLocal()});
+    state.orders.push({...state.orders[0],id:'uncertain',supplierFailures:{신덕:{kind:'cart_unconfirmed'}},extensionMessage:'행별 장바구니 버튼을 눌렀지만 요청 수량 증가를 확인하지 못했습니다.'});
+    globalThis.before=state.orders.map(o=>[o.id,o.code,o.pack,o.quantity]);
+    globalThis.posts=0;window.postMessage=()=>posts++;
+    updateBottomBar();globalThis.toolbarCount=$('cart-order-count').textContent;
+    globalThis.recovered=recoverPreCartCheckpointFailures(state.orders);
+    updateBottomBar();
+  `);
+  assert.equal(run('recovered.length'),36);
+  assert.deepEqual(json('state.orders.map(o=>[o.id,o.code,o.pack,o.quantity])'),json('before'));
+  assert.equal(run('state.orders[36].cartedAt'),run('todayLocal()'));
+  assert.equal(run('errorResolutionKind(state.orders[37])'),'cart-confirmation');
+  assert.equal(element('cart-order-count').textContent,run('toolbarCount'));
+  assert.equal(run('posts'),0);
+});
+
+test('신덕 저장 실패 36건은 사용자가 담기를 누르면 한 번만 전송하고 새 진행 중 요청은 잠금 유지',async()=>{
+  const {run,json}=app();
+  run(`
+    state.orders=Array.from({length:36},(_,i)=>({...state.orders[0],id:'blocked-'+i,productId:'product-'+i,name:i===0?'트라젠타DUO':'올메텍',code:String(693900080+i),pack:'30T',quantity:1,supplier:'신덕',lowestPriceCompare:false,status:'거래처 확인 필요',extensionMessage:'담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다.',supplierFailures:{신덕:{kind:'unknown'}}}));
+    ensureExtensionConnection=async()=>true;globalThis.payloads=[];window.postMessage=m=>payloads.push(m);
+  `);
+  await run(`sendCartOrders(state.orders,'신덕')`);
+  assert.equal(run('payloads.length'),1);
+  assert.equal(run('payloads[0].orders.length'),36);
+  assert.equal(run('payloads[0].orders.every(o=>!o.lowestPriceCompare)'),true);
+  assert.equal(run('Object.keys(loadPendingCartRequests()).length'),36);
+  await run(`sendCartOrders(state.orders,'신덕')`);
+  assert.equal(run('payloads.length'),1);
+  assert.equal(json('state.orders.map(o=>o.extensionMessage)').some(Boolean),false);
+});
+
+test('준비 실패 문구가 남아도 새로 시작된 요청이나 실제 담김 미확인을 자동 해제하지 않음',()=>{
+  const {run}=app();
+  run(`
+    state.orders=[state.orders[0]];const o=state.orders[0];
+    o.extensionMessage='담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다.';
+    o.status='거래처 확인 필요';o.extensionAttemptAt=Date.now()-10000;
+    markCartRequests(state.orders);
+    globalThis.currentRequest=loadPendingCartRequests()[o.id];
+    globalThis.recovered=recoverPreCartCheckpointFailures(state.orders);
+  `);
+  assert.equal(run('recovered.length'),0);
+  assert.ok(run('pendingCartRequest(state.orders[0].id)'));
+  assert.equal(run(`shortOrderFailureSummary(state.orders[0].extensionMessage)`),'거래처 담기 준비 오류');
+  assert.equal(run(`errorResolutionKind({supplier:'신덕',supplierFailures:{신덕:{kind:'cart_unconfirmed'}},extensionMessage:state.orders[0].extensionMessage})`),'cart-confirmation');
+});

@@ -936,6 +936,29 @@ test('TJP 견적 실행 자체가 예외로 끝나도 백제 확인을 마치고
   assert.equal(order.priceComparison.price,3200);
 });
 
+test('신덕 실제 대기열의 표시 이름으로 생성된 36건 모두 담기 전 기준 저장 허용',async()=>{
+  const bg=backgroundMatcher();bg.evaluate('processJob=async()=>{}');
+  const orders=Array.from({length:36},(_,index)=>({id:'shindeok-'+index,name:index===0?'트라젠타DUO':'올메텍',code:String(693900080+index),pack:'30T',quantity:1,supplier:'신덕'}));
+  const queued=await bg.queueOrders(orders,1),job=bg.state().jobs.find(item=>item.id===queued.jobId),group=job.groups[0];
+  assert.equal(group.supplier,'신덕(유팜몰 통합 WOS)');assert.equal(group.vendorKey,'신덕');
+  await bg.evaluate(`mutateGroup('${queued.jobId}','${group.id}',g=>{g.tabId=7;})`);
+  for(const order of orders){
+    const result=await bg.storeVendorCartCheckpoint({adapter:'upharm-wos',jobId:queued.jobId,groupId:group.id,itemId:order.id,snapshot:{rows:[]}},{tab:{id:7,url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'}});
+    assert.equal(result.ok,true,order.id+' must reach its basket click');
+  }
+  assert.equal(bg.state().jobs.find(item=>item.id===queued.jobId).groups[0].orders.filter(item=>item.cartCheckpoint).length,36);
+});
+
+test('신덕 표시 이름 복원도 허용하되 잘못된 거래처·탭의 기준 저장은 계속 거부',async()=>{
+  const bg=backgroundMatcher();
+  await bg.evaluate(`(async()=>{const s=await readState(),g=s.jobs[0].groups[0];g.supplier='신덕(유팜몰 통합 WOS)';g.orders=[{id:'item',name:'트라젠타DUO',code:'693900080',pack:'30T',quantity:1}];await writeState(s);})()`);
+  const message={adapter:'upharm-wos',jobId:'job',groupId:'group',itemId:'item',snapshot:{rows:[]}};
+  assert.equal((await bg.storeVendorCartCheckpoint(message,{tab:{id:7,url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'}})).ok,true);
+  assert.equal((await bg.storeVendorCartCheckpoint(message,{tab:{id:8,url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'}})).ok,false);
+  assert.equal((await bg.storeVendorCartCheckpoint(message,{tab:{id:7,url:'https://ibjp.co.kr/dist/comOrd'}})).ok,false);
+  assert.equal(matcher.failureKind('담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다.'),'cart_preflight');
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

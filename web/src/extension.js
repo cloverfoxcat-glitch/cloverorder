@@ -79,6 +79,7 @@ function ensureExtensionConnection(timeoutMs = 10000) {
 }
 
 async function sendCartOrders(orders, supplier = '', { preserveStockOffers = false } = {}) {
+  recoverPreCartCheckpointFailures(orders);
   preserveExpiredCartRequests();
   applySupplierRulesToOrders(orders);
   let ready = orders.filter((order) => orderCanEnterCart(order) && !order.cartedAt &&

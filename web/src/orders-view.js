@@ -29,7 +29,8 @@ function shortOrderFailureSummary(detail) {
       text.match(/(신덕|지오팜|티제이팜|백제약품|청원양행)/)?.[1] ||
       '거래처';
   let reason = '담기 확인 필요';
-  if (/검색 응답 오류|검색건수\s*:\s*미확인|DataTables/i.test(text)) reason = '검색 응답 오류';
+  if (/담기 전 기준 수량을 저장하지 못해/.test(text)) reason = '담기 준비 오류';
+  else if (/검색 응답 오류|검색건수\s*:\s*미확인|DataTables/i.test(text)) reason = '검색 응답 오류';
   else if (/#overlay_1|오버레이|로딩.*(?:지연|타임아웃)|타임아웃/i.test(text)) reason = '로딩 지연';
   else if (/No data available|No matching records|검색0건|검색\s*0\s*건|검색건수\s*[:：]\s*0|검색.*결과.*없|결과가 없습니다/i.test(text))
     reason = '검색 0건';
