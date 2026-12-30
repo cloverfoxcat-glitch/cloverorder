@@ -117,7 +117,7 @@ async function recoverStoppedCartOrders(orders) {
       const supplier = normalizeOrderSupplier(order.supplier);
       order.supplierFailures = { ...order.supplierFailures, [supplier]: { ...order.supplierFailures?.[supplier], kind: 'cart_unconfirmed' } };
       order.status = '거래처 확인 필요';
-      order.extensionMessage = '장바구니 반영을 확인하지 못했습니다. 해결에서 담김 재확인 또는 미반영 확인 후 재시도를 눌러주세요.';
+      if (!order.extensionMessage) order.extensionMessage = '장바구니 반영을 확인하지 못했습니다. 해결에서 담김 재확인 또는 미반영 확인 후 재시도를 눌러주세요.';
       changed.push(order.id);
     }
   }
@@ -1041,7 +1041,10 @@ async function reconcileSelectedUnconfirmedCarts(orders) {
       if (applyVerifiedCartDiagnostic(order, expected, result)) summary.recovered++;
       else {
         const supplier = normalizeOrderSupplier(order.supplier);
-        order.extensionMessage = `[${supplier}] 담기 확인 필요 · ${result?.reason || '요청 규격·수량의 실제 반영 근거를 확인하지 못했습니다.'}`;
+        let detail = order.extensionMessage || `[${supplier}] 담기 확인 필요`;
+        for (const reason of [result?.job?.error, result?.reason || '요청 규격·수량의 실제 반영 근거를 확인하지 못했습니다.'])
+          if (reason && !detail.includes(reason)) detail += ` · ${reason}`;
+        order.extensionMessage = detail;
         order.status = '거래처 확인 필요';
         changed.push(order.id);
       }
@@ -1217,7 +1220,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'cart-reconcile-resume-0.1.68',
+    webBuild: 'cart-reconcile-resume-0.1.68-detail',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',

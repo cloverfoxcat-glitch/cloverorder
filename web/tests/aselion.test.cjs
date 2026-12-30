@@ -972,3 +972,14 @@ test('일괄 재확인을 기다리는 중 새 요청이 시작되면 옛 영수
   assert.equal(run(`state.orders[0].cartedAt`),undefined);
   assert.equal(run(`pendingCartRequest('order-0').jobId`),'new');
 });
+
+
+test('중단 작업 조회가 unknown이어도 원래 실패 원문을 공통 안내로 덮어쓰지 않고 실제 재확인 원인을 덧붙임',async()=>{
+  const {run}=app();
+  run(`state.orders=[state.orders[0]];state.orders[0].extensionMessage='[신덕] 실제검색어: 693902650 / 실패사유: 담기확인실패 · 실제 원래 상세 오류';markCartRequests(state.orders);state.extensionQueueProtocol=1;state.extensionDiagnosticProtocol=1;ensureExtensionConnection=async()=>true;requestCartDiagnostic=async()=>({ok:true,reason:'저장된 기준 수량과 실제 수량 증가 불일치',job:{error:'거래처에서 읽은 상세 실패 원문'}});window.postMessage=m=>{if(m.type==='CLOVERORDER_CART_REQUEST_STATES')extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:m.type,requestId:m.requestId,result:{ok:true,items:[{id:'order-0',state:'unknown'}]}}});};`);
+  await run(`sendCartOrders(state.orders,'신덕')`);
+  assert.match(run(`state.orders[0].extensionMessage`),/실제 원래 상세 오류/);
+  assert.match(run(`state.orders[0].extensionMessage`),/거래처에서 읽은 상세 실패 원문/);
+  assert.match(run(`state.orders[0].extensionMessage`),/저장된 기준 수량과 실제 수량 증가 불일치/);
+  assert.equal(run(`state.orders[0].cartedAt`),undefined);
+});
