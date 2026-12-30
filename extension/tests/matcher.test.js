@@ -36,7 +36,7 @@ function backgroundMatcher(overrides={}){
     chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){},removeListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
     ...overrides,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={inspectCartRequestStates,readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
   return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -1007,6 +1007,23 @@ test('다음 검색 중 늦게 온 정상 담기 알림은 검색 중단·완료
   assert.equal(api.getCapture().messages.length,0);
   api.windowHandlers.message({source:api.context.window,origin:'https://test.invalid',data:{source:'cloverorder-dialog-bridge',type:'dialog',at:1001,message:'장바구니 추가에 실패했습니다.'}});
   assert.equal(api.getCapture().messages.length,1);
+});
+
+
+test('중단된 신덕 46건은 미실행 증거로만 복구하고 담기 시작·기준 기록·다른 규격·실행 중은 해제하지 않음',async()=>{
+  const bg=backgroundMatcher();
+  await bg.evaluate(`(async()=>{const state=await readState(),g=state.jobs[0].groups[0];g.supplier='신덕';g.upharmClaimProtocol=1;g.executionId='old-run';g.status='manual_review';g.orders=Array.from({length:46},(_,i)=>({id:'p'+i,code:'111111111',name:'검증정',pack:'30T',quantity:1,status:'waiting'}));g.orders.push({id:'started',code:'111111111',pack:'30T',quantity:1,status:'manual_review',cartStarted:true},{id:'baseline',code:'111111111',pack:'30T',quantity:1,status:'manual_review',cartStarted:false,cartCheckpoint:{}});await writeState(state);})()`);
+  const sender={tab:{url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+  const orders=Array.from({length:46},(_,i)=>({id:'p'+i,jobId:'job',supplier:'신덕',code:'111111111',pack:'30T',quantity:1}));
+  orders.push(...['started','baseline'].map(id=>({...orders[0],id})),{...orders[0],pack:'300T'},{...orders[0],jobId:'other'});
+  const result=await bg.inspectCartRequestStates({orders},sender);
+  assert.equal(result.items.filter(o=>o.state==='unexecuted').length,46);
+  assert.deepEqual(Array.from(result.items.slice(46),o=>o.state),['needs_confirmation','needs_confirmation','unknown','unknown']);
+  assert.equal(bg.state().jobs[0].groups[0].executionId,'');
+  assert.equal(bg.messages.length,0,'read-only recovery must not search or add');
+  await bg.evaluate(`scheduledJobs.add('job');(async()=>{const state=await readState();state.jobs[0].groups[0].executionId='live';await writeState(state);})()`);
+  assert.equal((await bg.inspectCartRequestStates({orders:[orders[0]]},sender)).items[0].state,'active');
+  assert.equal((await bg.inspectCartRequestStates({orders}, {tab:{url:'https://evil.invalid/'}})).ok,false);
 });
 
 async function main(){

@@ -155,7 +155,7 @@ function markCartRequests(orders) {
 function pendingCartRequest(orderId) {
   const requests = loadPendingCartRequests(),
     request = requests[orderId];
-  if (!request) return null;
+  if (!request || request.retired === true) return null;
   if (!Number.isFinite(Number(request.expiresAt)) || Number(request.expiresAt) <= Date.now()) {
     return null;
   }

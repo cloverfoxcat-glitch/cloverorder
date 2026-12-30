@@ -353,9 +353,9 @@ test('신덕 장시간 진행 신호는 해당 대기 요청만 연장하고 주
   const { run, json } = app();
   run(`
     state.orders.push({...state.orders[0],id:'completed',cartedAt:todayLocal()});
-    savePendingCartRequests({'order-0':{supplier:'신덕',expiresAt:1},'order-1':{supplier:'지오팜',expiresAt:1},completed:{supplier:'신덕',expiresAt:1}});
+    savePendingCartRequests({'order-0':{jobId:'job',supplier:'신덕',expiresAt:1},'order-1':{supplier:'지오팜',expiresAt:1},completed:{supplier:'신덕',expiresAt:1}});
     globalThis.previousOrders=JSON.stringify(state.orders);
-    extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_QUEUE_PROGRESS',supplier:'신덕',orderIds:['order-0','order-1','completed','unknown']}});
+    extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_QUEUE_PROGRESS',jobId:'job',supplier:'신덕',orderIds:['order-0','order-1','completed','unknown']}});
   `);
   assert.equal(run('JSON.stringify(state.orders)===previousOrders'),true);
   const requests=json('loadPendingCartRequests()');
@@ -629,7 +629,7 @@ test('응답 만료·확장 재연결 뒤에도 미확정 요청을 자동 재�
 
 test('거래처 연결 끊김 통지는 요청 서명을 보존하고 전체 담기 재전송을 막음',async()=>{
   const {run}=app();
-  run(`state.orders=[state.orders[0]];ensureExtensionConnection=async()=>true;globalThis.sent=0;window.postMessage=()=>sent++;markCartRequests(state.orders);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_VENDOR_TAB_DISCONNECTED',orderIds:['order-0']}});`);
+  run(`state.orders=[state.orders[0]];ensureExtensionConnection=async()=>true;globalThis.sent=0;window.postMessage=()=>sent++;markCartRequests(state.orders);const r=loadPendingCartRequests();r['order-0'].jobId='job';savePendingCartRequests(r);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_VENDOR_TAB_DISCONNECTED',jobId:'job',orderIds:['order-0']}});`);
   await run('sendCartOrders(state.orders)');
   assert.equal(run('sent'),0);
   assert.equal(run('state.orders[0].cartedAt||""'),'');
@@ -881,4 +881,56 @@ test('같은 신덕 작업의 늦은 이전 품목 검색 상태가 진행 표�
   run(`markCartRequests(state.orders);const r=loadPendingCartRequests();for(const v of Object.values(r))v.jobId='job';savePendingCartRequests(r);globalThis.send=m=>extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',supplier:'신덕',jobId:'job',status:'searching',...m}});send({orderId:'order-1',searchSequence:2,searchToken:'b:2',message:'B 현재 검색'});send({orderId:'order-0',searchSequence:1,searchToken:'a:1',message:'A 이전 응답'});`);
   assert.equal(run('state.orders[1].extensionMessage'),'B 현재 검색');
   assert.notEqual(run('state.orders[0].extensionMessage'),'A 이전 응답');
+});
+
+
+test('대기 46건이 처리 잠금·담김 확인에 걸려도 대기 없음으로 안내하지 않음',async()=>{
+  const {run}=app();
+  run(`state.orders=Array.from({length:46},(_,i)=>({...state.orders[0],id:'pending-'+i,extensionMessage:'행별 장바구니 버튼을 눌렀지만 요청 수량 증가를 확인하지 못했습니다.',supplierFailures:{신덕:{kind:'cart_unconfirmed'}}}));globalThis.notices=[];toast=m=>notices.push(m);ensureExtensionConnection=async()=>true;`);
+  await run(`sendCartOrders(state.orders)`);
+  assert.equal(run(`notices.some(m=>/대기 주문이 없습니다|담을 주문이 없습니다/.test(m))`),false);
+  assert.equal(run(`notices.some(m=>m.includes('46'))`),true);
+});
+
+test('사용자가 미반영을 확인한 재시도는 이전 cart_unconfirmed 판정을 해제하고 실제 전송',async()=>{
+  const {run}=app();
+  run(`state.orders=[state.orders[0]];state.orders[0].extensionMessage='장바구니 반영을 확인하지 못했습니다.';state.orders[0].supplierFailures={신덕:{kind:'cart_unconfirmed'}};window.confirm=()=>true;ensureExtensionConnection=async()=>true;globalThis.sent=[];window.postMessage=m=>sent.push(m);`);
+  await run(`retryOrderFromError('order-0')`);
+  assert.equal(run(`sent.filter(m=>m.type==='CLOVERORDER_APPROVED_MANUAL_ORDERS').length`),1);
+});
+
+
+test('확장이 미실행으로 확인한 46건만 잠금을 해제하고 연속 클릭은 한 번만 전송',async()=>{
+  const {run,json}=app();
+  run(`state.orders=Array.from({length:46},(_,i)=>({...state.orders[0],id:'pending-'+i,extensionMessage:'장바구니 반영을 확인하지 못했습니다.',supplierFailures:{신덕:{kind:'cart_unconfirmed'}}}));markCartRequests(state.orders);const r=loadPendingCartRequests();for(const v of Object.values(r))v.jobId='stopped';savePendingCartRequests(r);state.extensionQueueProtocol=1;ensureExtensionConnection=async()=>true;globalThis.sent=[];window.postMessage=m=>{if(m.type==='CLOVERORDER_CART_REQUEST_STATES')extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:m.type,requestId:m.requestId,result:{ok:true,items:m.orders.map(o=>({id:o.id,jobId:'stopped',state:'unexecuted'}))}}});else sent.push(m);};`);
+  await run(`Promise.all([sendCartOrders(state.orders),sendCartOrders(state.orders)])`);
+  assert.equal(run(`sent.filter(m=>m.type==='CLOVERORDER_APPROVED_MANUAL_ORDERS').length`),1);
+  assert.equal(run(`sent[0].orders.length`),46);
+  assert.equal(run(`state.orders.every(o=>!o.cartedAt&&errorResolutionKind(o)!=='cart-confirmation')`),true);
+});
+
+test('중단된 대기와 담기 시작 품목을 구분하고 오래된 중단·진행 통지는 새 잠금을 해제·연장하지 않음',()=>{
+  const {run}=app();
+  run(`markCartRequests(state.orders);const r=loadPendingCartRequests();for(const v of Object.values(r))v.jobId='new';savePendingCartRequests(r);globalThis.before=JSON.stringify(r);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_VENDOR_TAB_DISCONNECTED',jobId:'old',orderIds:['order-0'],unexecutedOrderIds:['order-0']}});extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_QUEUE_PROGRESS',jobId:'old',supplier:'신덕',orderIds:['order-0']}});`);
+  assert.equal(run(`JSON.stringify(loadPendingCartRequests())===before`),true);
+  run(`extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_VENDOR_TAB_DISCONNECTED',jobId:'new',orderIds:['order-0','order-1'],unexecutedOrderIds:['order-0']}});`);
+  assert.equal(run(`pendingCartRequest('order-0')`),null);
+  assert.notEqual(run(`errorResolutionKind(state.orders[0])`),'cart-confirmation');
+  assert.equal(run(`errorResolutionKind(state.orders[1])`),'cart-confirmation');
+});
+
+test('퇴역된 요청은 만료일이 미래여도 활성 전송 잠금으로 취급하지 않음',()=>{
+  const {run}=app();run(`markCartRequests(state.orders);const r=loadPendingCartRequests();r['order-0'].retired=true;savePendingCartRequests(r);`);
+  assert.equal(run(`pendingCartRequest('order-0')`),null);
+});
+
+
+test('작업 기록이 없어진 활성 잠금은 담김 확인으로 남기며 빈 메시지·실패 정보 없이도 자동 재전송하지 않음',async()=>{
+  const {run}=app();
+  run(`state.orders=[state.orders[0]];markCartRequests(state.orders);state.extensionQueueProtocol=1;ensureExtensionConnection=async()=>true;globalThis.sent=[];window.postMessage=m=>{if(m.type==='CLOVERORDER_CART_REQUEST_STATES')extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:m.type,requestId:m.requestId,result:{ok:true,items:[{id:'order-0',state:'unknown'}]}}});else sent.push(m);};`);
+  await run(`sendCartOrders(state.orders)`);
+  assert.equal(run(`sent.length`),0);
+  assert.equal(run(`errorResolutionKind(state.orders[0])`),'cart-confirmation');
+  assert.ok(run(`state.orders[0].extensionMessage.length`)>0);
+  assert.equal(run(`loadPendingCartRequests()['order-0'].retired`),true);
 });

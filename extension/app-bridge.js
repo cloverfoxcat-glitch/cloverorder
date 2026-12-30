@@ -7,7 +7,7 @@
   if (!trustedPage()) return;
 
   const source = 'cloverorder-extension';
-  const bridgeVersion='0.1.65';
+  const bridgeVersion='0.1.66';
   const nonces = new Set();
   const sendPageMessage = (payload, targetOrigin) => window.postMessage({ source, ...payload }, targetOrigin);
 
@@ -38,7 +38,7 @@
         if (!response?.ok) return;
         nonces.add(message.nonce);
         if (nonces.size > 8) nonces.delete(nonces.values().next().value);
-        sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1, extensionVersion: String(response.version||''),bridgeVersion,cartDiagnosticProtocol:1,cartEvidenceProtocol:Number(response.cartEvidenceProtocol)||0 }, event.origin);
+        sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1, extensionVersion: String(response.version||''),bridgeVersion,cartDiagnosticProtocol:1,cartEvidenceProtocol:Number(response.cartEvidenceProtocol)||0,queueStateProtocol:Number(response.queueStateProtocol)||0 }, event.origin);
         if(Array.isArray(message.resultsFor)&&message.resultsFor.length){const stored=await chrome.runtime.sendMessage({type:'GET_CONFIRMED_CART_RESULTS',queries:message.resultsFor});if(stored?.ok)sendPageMessage({type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:stored.results||[]},event.origin);}
       } catch {
         // Extension runtime may be shutting down; the page will retry its ping.
@@ -46,6 +46,10 @@
       return;
     }
 
+    if(message.type==='CLOVERORDER_CART_REQUEST_STATES'&&nonces.has(message.nonce)){
+      let result;try{result=await chrome.runtime.sendMessage({type:'GET_CART_REQUEST_STATES',orders:message.orders});}catch{result={ok:false};}
+      sendPageMessage({type:'CLOVERORDER_CART_REQUEST_STATES',requestId:message.requestId,result},event.origin);return;
+    }
     if(message.type==='CLOVERORDER_ORDER_DIAGNOSTIC'&&nonces.has(message.nonce)){
       let result;try{result=await chrome.runtime.sendMessage({type:'GET_ORDER_DIAGNOSTIC',order:message.order,jobId:message.jobId||''});}catch(error){result={ok:false,reason:error?.message||'확장 진단 연결 실패'};}
       sendPageMessage({type:'CLOVERORDER_ORDER_DIAGNOSTIC',requestId:message.requestId,result:result||{ok:false,reason:'실행 중인 확장에 진단 기능이 없습니다.'}},event.origin);return;
