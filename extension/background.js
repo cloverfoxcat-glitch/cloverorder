@@ -1008,30 +1008,29 @@ async function inspectOrderDiagnostic(message,sender){
   const score=({job,group,item})=>(matches(item)&&isFresh(job)?1000:0)+(item.status==='carted'&&item.cartConfirmed===true&&item.cartProof?.kind==='quantity_delta'?100:0)+(Matcher.failureKind(item.message,item.status)==='cart_unconfirmed'?50:0)+(item.cartCheckpoint?20:0)+(group.tabId?5:0)+(message.jobId===job.id?1:0);
   candidates.sort((left,right)=>score(right)-score(left));
   const {job,group,item}=candidates[0]||{};
-  if(!item)return result;
-  const checkpoint=item.cartCheckpoint||chungoneCartCheckpoints.get(chungoneCheckpointKey(job.id,group.id,item.id));
-  result.job={id:job.id,createdAt:job.createdAt||'',status:item.status,error:diagnosticText(item.message),hasBaseline:!!checkpoint,cartConfirmed:item.cartConfirmed===true};
-  const sameOrder=matches(item),fresh=isFresh(job);
-  result.job.matchesCurrentOrder=sameOrder;result.job.afterLastAddition=fresh;
+  const checkpoint=item&&(item.cartCheckpoint||chungoneCartCheckpoints.get(chungoneCheckpointKey(job.id,group.id,item.id)));
+  const sameOrder=!!item&&matches(item),fresh=!!job&&isFresh(job);
+  if(item)result.job={id:job.id,createdAt:job.createdAt||'',status:item.status,error:diagnosticText(item.message),hasBaseline:!!checkpoint,cartConfirmed:item.cartConfirmed===true,matchesCurrentOrder:sameOrder,afterLastAddition:fresh};
   result.relatedJobs=candidates.slice(0,6).map(({job,group,item})=>({id:job.id,status:item.status,hasTab:!!group.tabId,matchesCurrentOrder:matches(item),afterLastAddition:isFresh(job)}));
   if(checkpoint)result.baseline={order:{code:checkpoint.order?.code||'',pack:checkpoint.order?.pack||'',quantity:checkpoint.order?.quantity||0,selectionVerified:checkpoint.order?.selectionVerified===true},rows:(checkpoint.snapshot?.rows||[]).slice(0,8).map(row=>({name:String(row.name||'').slice(0,160),code:row.code||'',pack:row.pack||'',quantity:Number(row.quantity)||0}))};
   if(!sameOrder||!fresh)result.reason='저장된 작업과 현재 품목·규격·수량 또는 추가 시점이 달라 자동 완료로 바꾸지 않았습니다.';
   let page=null,readTab=null;
     try{
       const correctPage=adapter==='chungone'?isChungoneDomainTab:adapter==='upharm-wos'?isUpharmDomainTab:isBaekjeDomainTab;
-      if(group.tabId)try{const tab=await chrome.tabs.get(group.tabId);if(correctPage(tab)&&!isLoginUrl(tab.url))readTab=tab;}catch{}
+      if(group?.tabId)try{const tab=await chrome.tabs.get(group.tabId);if(correctPage(tab)&&!isLoginUrl(tab.url))readTab=tab;}catch{}
       if(!readTab)readTab=adapter==='chungone'?await getReusableSupplierTab(isChungoneDomainTab,isChungoneOrderTab):adapter==='upharm-wos'?await getReusableUpharmTab():await getReusableBaekjeTab();
       if(!readTab||!correctPage(readTab)||isLoginUrl(readTab.url))throw new Error('열려 있는 거래처 주문 탭이 없습니다. 거래처 탭을 연 뒤 다시 확인하세요.');
       const tab=readTab;
       if(tab.status!=='complete')await waitForTab(tab.id,10000);
       await injectWholesaleScripts(tab.id);
       const ping=await chrome.tabs.sendMessage(tab.id,{type:'PING'});
-      page=await chrome.tabs.sendMessage(tab.id,{type:'GET_CART_DIAGNOSTIC',adapter,order:{code:expected.code,name:expected.name,pack:requestedPack,quantity:requestedQuantity}});
+      page=await chrome.tabs.sendMessage(tab.id,{type:'GET_CART_DIAGNOSTIC',adapter,order:{id:expected.id,code:expected.code,name:expected.name,aliases:item?.aliases||[],pack:requestedPack,quantity:requestedQuantity}});
       result.contentVersion=String(ping?.version||'응답 없음');
-      result.reconnectedTab=tab.id!==group.tabId;
+      result.reconnectedTab=tab.id!==group?.tabId;
       if(page?.ok){result.page=page;}
       else result.page={ok:false,reason:'거래처 탭의 진단 응답을 받지 못했습니다.'};
     }catch(error){result.page={ok:false,reason:diagnosticText(error?.message||'거래처 탭 확인 실패')};}
+  if(!item){result.reason=page?.ok?'실제 장바구니는 읽었지만 이 품목의 이전 담기 작업 기록이 없어 자동 완료·재전송을 보류했습니다.':result.page?.reason||'거래처 장바구니를 읽지 못했습니다.';return result;}
   const baselineMatches=checkpoint&&Matcher.normalizeCode(checkpoint.order?.code)===requestedCode&&String(checkpoint.order?.pack||'').normalize('NFKC').trim()===requestedPack&&Number(checkpoint.order?.quantity)===requestedQuantity;
   let confirmed=item.status==='carted'&&item.cartConfirmed===true&&item.cartProof?.kind==='quantity_delta';
   const quantityConfirmed=page?.ok&&(

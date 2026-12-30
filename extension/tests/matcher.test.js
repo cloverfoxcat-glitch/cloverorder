@@ -1026,6 +1026,19 @@ test('중단된 신덕 46건은 미실행 증거로만 복구하고 담기 시�
   assert.equal((await bg.inspectCartRequestStates({orders}, {tab:{url:'https://evil.invalid/'}})).ok,false);
 });
 
+
+test('이전 작업 기록이 없어도 실제 신덕 장바구니를 읽고 원인을 반환하며 추정 완료·재전송하지 않음',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:1,url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+  await bg.evaluate(`(async()=>{const state=await readState();state.jobs=[];await writeState(state);})()`);
+  bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.68'});getReusableUpharmTab=async()=>({id:7,status:'complete',url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'});injectWholesaleScripts=async()=>{};globalThis.reads=[];chrome.tabs.create=chrome.tabs.update=chrome.tabs.reload=async()=>{throw Error('must be read only');};chrome.tabs.sendMessage=async(id,m)=>{reads.push(m.type);return m.type==='PING'?{ok:true,version:'0.1.68'}:{ok:true,snapshot:{rows:[{name:'검사정',code:'111111111',pack:'200T',quantity:3}]}};};`);
+  const result=await bg.inspectOrderDiagnostic({order:{id:'missing',name:'검사정',code:'111111111',pack:'200T',quantity:3,supplier:'신덕'}},sender);
+  assert.deepEqual(JSON.parse(bg.evaluate('JSON.stringify(reads)')),['PING','GET_CART_DIAGNOSTIC']);
+  assert.equal(result.page.snapshot.rows.length,1);
+  assert.equal(result.receipt,undefined);
+  assert.match(result.reason,/이전 담기 작업 기록/);
+  assert.equal(bg.state().jobs.length,0);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

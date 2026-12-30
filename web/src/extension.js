@@ -91,7 +91,7 @@ async function recoverStoppedCartOrders(orders) {
   if (state.extensionQueueProtocol !== 1) return;
   const requests = loadPendingCartRequests(),
     queries = orders.filter(order => pendingCartRequest(order.id) || errorResolutionKind(order) === 'cart-confirmation')
-      .map(order => ({ ...cartDiagnosticOrder(order), jobId: requests[order.id]?.jobId || '', requestCreatedAt: requests[order.id]?.createdAt || 0 }));
+      .map(order => ({ ...cartDiagnosticOrder(order), jobId: cartDiagnosticJobId(order, requests[order.id]), requestJobId: requests[order.id]?.jobId || '', requestCreatedAt: requests[order.id]?.createdAt || 0 }));
   if (!queries.length) return;
   const requestId = crypto.randomUUID();
   const response = new Promise(resolve => {
@@ -106,7 +106,7 @@ async function recoverStoppedCartOrders(orders) {
     const expected = queries.find(query => query.id === entry.id),
       order = state.orders.find(order => order.id === entry.id), current = loadPendingCartRequests()[entry.id];
     if (!expected || !order || order.cartedAt || !sameCartDiagnosticOrder(order, expected) ||
-      (current?.jobId || '') !== expected.jobId || (current?.createdAt || 0) !== expected.requestCreatedAt) continue;
+      (current?.jobId || '') !== expected.requestJobId || (current?.createdAt || 0) !== expected.requestCreatedAt) continue;
     if (entry.state === 'unexecuted' && entry.jobId) {
       clearCartRequest(order.id);
       if (order.supplierFailures) delete order.supplierFailures[normalizeOrderSupplier(order.supplier)];
@@ -137,7 +137,7 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   applySupplierRulesToOrders(orders);
   let ready = orders.filter((order) => orderCanEnterCart(order) && !order.cartedAt &&
     !pendingCartRequest(order.id) && errorResolutionKind(order) !== 'cart-confirmation');
-  if (!ready.length && state.extensionQueueProtocol !== 1) return blockedCartOrdersNotice(orders);
+  if (!ready.length && state.extensionQueueProtocol !== 1 && state.extensionDiagnosticProtocol !== 1) return blockedCartOrdersNotice(orders);
   if (!(await ensureExtensionConnection())) {
     console.info('[CloverOrder Extension] ping-timeout', location.hostname);
     return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
@@ -145,9 +145,13 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   if (state.extensionEvidenceProtocol !== 1)
     return toast(`실행 확장 ${state.extensionVersion || '미확인'}에 필요한 완료 증거 연결이 없습니다. 새 확장 적용 후 앱을 새로고침해주세요.`);
   await recoverStoppedCartOrders(orders);
+  const recovery = await reconcileSelectedUnconfirmedCarts(orders);
   ready = orders.filter(order => state.orders.includes(order) && isPendingOrder(order) && orderCanEnterCart(order) && !order.cartedAt &&
     !pendingCartRequest(order.id) && errorResolutionKind(order) !== 'cart-confirmation');
-  if (!ready.length) return blockedCartOrdersNotice(orders);
+  if (!ready.length) {
+    if (recovery.recovered) return toast(`이미 담긴 ${recovery.recovered}건을 완료로 반영했습니다. 남은 대기 ${orders.filter(isPendingOrder).length}건입니다.`);
+    return blockedCartOrdersNotice(orders);
+  }
   if (!preserveStockOffers) {
     let changed = false;
     for (const order of ready) {
@@ -1004,6 +1008,48 @@ function pingExtension() {
   );
 }
 
+function cartDiagnosticJobId(order, request) {
+  if (request?.jobId) return request.jobId;
+  // Synced orders retain the actual attempt ID even when this device has no local lease.
+  const attemptedAt = Number(order?.extensionAttemptAt) || 0,
+    addedAt = Number(order?.lastAddedAt) || Date.parse(order?.createdAt || '') || 0;
+  return attemptedAt && addedAt && attemptedAt >= addedAt - 5000
+    ? String(order.extensionAttemptJobId || '') : '';
+}
+async function reconcileSelectedUnconfirmedCarts(orders) {
+  const summary = { checked: 0, recovered: 0 };
+  if (state.extensionDiagnosticProtocol !== 1) return summary;
+  const targets = orders.filter(order => state.orders.includes(order) && isPendingOrder(order) &&
+    ['신덕','백제약품','청원양행'].includes(normalizeOrderSupplier(order.supplier)) &&
+    errorResolutionKind(order) === 'cart-confirmation' && !pendingCartRequest(order.id));
+  let cursor = 0;
+  const deadline = Date.now() + 12000, changed = [];
+  // Complete the read-only phase before starting any new basket additions.
+  await Promise.all(Array.from({length: Math.min(4, targets.length)}, async () => {
+    while (cursor < targets.length && Date.now() < deadline) {
+      const order = targets[cursor++];
+      if (!state.orders.includes(order) || !isPendingOrder(order) || pendingCartRequest(order.id)) continue;
+      const expected = cartDiagnosticOrder(order), previous = loadPendingCartRequests()[order.id];
+      let result;
+      try { result = await requestCartDiagnostic(expected, { timeoutMs: 3500 }); }
+      catch { result = { ok: false, reason: '거래처 장바구니 재확인 응답을 받지 못했습니다.' }; }
+      summary.checked++;
+      const current = loadPendingCartRequests()[order.id];
+      if (!state.orders.includes(order) || !sameCartDiagnosticOrder(order, expected) ||
+        (current?.jobId || '') !== (previous?.jobId || '') ||
+        (current?.createdAt || 0) !== (previous?.createdAt || 0) || pendingCartRequest(order.id)) continue;
+      if (applyVerifiedCartDiagnostic(order, expected, result)) summary.recovered++;
+      else {
+        const supplier = normalizeOrderSupplier(order.supplier);
+        order.extensionMessage = `[${supplier}] 담기 확인 필요 · ${result?.reason || '요청 규격·수량의 실제 반영 근거를 확인하지 못했습니다.'}`;
+        order.status = '거래처 확인 필요';
+        changed.push(order.id);
+      }
+    }
+  }));
+  if (changed.length) { saveOrders(changed); refreshOrders(); }
+  return summary;
+}
 function cartDiagnosticOrder(order) {
   return {
     id: String(order.id),
@@ -1027,7 +1073,7 @@ function sameCartDiagnosticOrder(order, expected) {
     )
   );
 }
-async function requestCartDiagnostic(expected) {
+async function requestCartDiagnostic(expected, { timeoutMs = 15000 } = {}) {
   if (!(await ensureExtensionConnection()))
     return {
       ok: false,
@@ -1060,7 +1106,7 @@ async function requestCartDiagnostic(expected) {
         reason: '진단 응답 시간초과',
         extensionVersion: state.extensionVersion,
       });
-    }, 15000);
+    }, timeoutMs);
     pendingCartDiagnostics.set(requestId, (value) => {
       clearTimeout(timer);
       resolve(value);
@@ -1075,7 +1121,7 @@ async function requestCartDiagnostic(expected) {
       nonce: state.extensionNonce,
       requestId,
       order: expected,
-      jobId: request?.jobId || '',
+      jobId: cartDiagnosticJobId(state.orders.find(order => String(order.id) === expected.id), request),
     },
     window.location.origin,
   );
@@ -1171,7 +1217,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'pending-resume-0.1.66',
+    webBuild: 'cart-reconcile-resume-0.1.68',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',

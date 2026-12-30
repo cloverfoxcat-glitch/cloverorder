@@ -934,3 +934,41 @@ test('작업 기록이 없어진 활성 잠금은 담김 확인으로 남기며 
   assert.ok(run(`state.orders[0].extensionMessage.length`)>0);
   assert.equal(run(`loadPendingCartRequests()['order-0'].retired`),true);
 });
+
+test('대기 46건 중 이미 담긴 19건을 먼저 재확인해 완료 반영하고 미실행 27건만 전송',async()=>{
+  const {run,json}=app();
+  run(`state.orders=Array.from({length:46},(_,i)=>({...state.orders[0],id:'mixed-'+i,extensionMessage:'장바구니 반영을 확인하지 못했습니다.',supplierFailures:{신덕:{kind:'cart_unconfirmed'}}}));markCartRequests(state.orders);const r=loadPendingCartRequests();for(const v of Object.values(r))v.jobId='stopped';savePendingCartRequests(r);state.extensionQueueProtocol=1;state.extensionDiagnosticProtocol=1;ensureExtensionConnection=async()=>true;globalThis.events=[];window.postMessage=m=>{if(m.type==='CLOVERORDER_CART_REQUEST_STATES')extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:m.type,requestId:m.requestId,result:{ok:true,items:m.orders.map((o,i)=>({id:o.id,jobId:'stopped',state:i<19?'needs_confirmation':'unexecuted'}))}}});else if(m.type==='CLOVERORDER_ORDER_DIAGNOSTIC'){events.push({type:'read',id:m.order.id});const o=m.order;extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:m.type,requestId:m.requestId,result:{ok:true,receipt:{jobId:'stopped',orderId:o.id,supplier:o.supplier,status:'carted',cartConfirmed:true,code:o.code,pack:o.pack,quantity:o.quantity,cartProof:{kind:'quantity_delta',code:o.code,pack:o.pack,quantity:o.quantity}}}}});}else events.push({type:'send',orders:m.orders});};`);
+  await run(`sendCartOrders(state.orders,'신덕')`);
+  assert.equal(run(`state.orders.filter(o=>o.cartedAt).length`),19);
+  assert.equal(run(`events.filter(e=>e.type==='send').length`),1);
+  assert.deepEqual(json(`events.find(e=>e.type==='send').orders.map(o=>o.id)`),Array.from({length:27},(_,i)=>'mixed-'+(i+19)));
+  assert.equal(run(`events.findIndex(e=>e.type==='send')`),19,'all read-only checks must precede new additions');
+});
+
+test('이 기기에 요청 기록이 없어도 동기화된 실제 시도 ID로 재확인하며 새 추가 이후의 옛 ID는 사용하지 않음',async()=>{
+  const {run}=app();
+  run(`state.orders=[state.orders[0]];Object.assign(state.orders[0],{lastAddedAt:10000,extensionAttemptAt:12000,extensionAttemptJobId:'stored-attempt'});state.extensionDiagnosticProtocol=1;state.extensionVersion='0.1.68';ensureExtensionConnection=async()=>true;globalThis.sent=[];window.postMessage=m=>{sent.push(m);extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:m.type,requestId:m.requestId,result:{ok:true}}});};`);
+  await run(`requestCartDiagnostic(cartDiagnosticOrder(state.orders[0]))`);
+  assert.equal(run(`sent[0].jobId`),'stored-attempt');
+  run(`state.orders[0].lastAddedAt=30000`);
+  assert.equal(run(`cartDiagnosticJobId(state.orders[0])`),'');
+});
+
+test('일괄 재확인에서 다른 규격 영수증·미확인 응답은 완료나 재전송으로 바꾸지 않고 원인을 남김',async()=>{
+  const {run}=app();
+  run(`state.orders=[state.orders[0]];Object.assign(state.orders[0],{extensionMessage:'장바구니 반영을 확인하지 못했습니다.',supplierFailures:{신덕:{kind:'cart_unconfirmed'}}});state.extensionDiagnosticProtocol=1;ensureExtensionConnection=async()=>true;globalThis.sent=[];requestCartDiagnostic=async o=>({ok:true,reason:'실제 목록은 읽었지만 다른 규격입니다.',receipt:{jobId:'old',orderId:o.id,supplier:o.supplier,status:'carted',cartConfirmed:true,code:o.code,pack:'300C',quantity:o.quantity,cartProof:{kind:'quantity_delta',code:o.code,pack:'300C',quantity:o.quantity}}});window.postMessage=m=>sent.push(m);`);
+  await run(`sendCartOrders(state.orders,'신덕')`);
+  assert.equal(run(`state.orders[0].cartedAt`),undefined);
+  assert.equal(run(`sent.length`),0);
+  assert.match(run(`state.orders[0].extensionMessage`),/다른 규격/);
+});
+
+
+test('일괄 재확인을 기다리는 중 새 요청이 시작되면 옛 영수증으로 완료 처리하거나 새 잠금을 지우지 않음',async()=>{
+  const {run}=app();
+  run(`state.orders=[state.orders[0]];state.orders[0].extensionMessage='장바구니 반영을 확인하지 못했습니다.';state.extensionDiagnosticProtocol=1;requestCartDiagnostic=expected=>new Promise(resolve=>{globalThis.deliver=()=>resolve({ok:true,receipt:{jobId:'old',orderId:expected.id,supplier:expected.supplier,status:'carted',cartConfirmed:true,code:expected.code,pack:expected.pack,quantity:expected.quantity,cartProof:{kind:'quantity_delta',code:expected.code,pack:expected.pack,quantity:expected.quantity}}});});globalThis.pendingRecovery=reconcileSelectedUnconfirmedCarts(state.orders);markCartRequests(state.orders);const r=loadPendingCartRequests();r['order-0'].jobId='new';savePendingCartRequests(r);deliver();`);
+  const result=await run(`pendingRecovery`);
+  assert.equal(result.recovered,0);
+  assert.equal(run(`state.orders[0].cartedAt`),undefined);
+  assert.equal(run(`pendingCartRequest('order-0').jobId`),'new');
+});
