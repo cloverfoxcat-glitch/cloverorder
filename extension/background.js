@@ -1017,7 +1017,7 @@ async function inspectOrderDiagnostic(message,sender){
   let page=null,readTab=null;
     try{
       const correctPage=adapter==='chungone'?isChungoneDomainTab:adapter==='upharm-wos'?isUpharmDomainTab:isBaekjeDomainTab;
-      if(group?.tabId)try{const tab=await chrome.tabs.get(group.tabId);if(correctPage(tab)&&!isLoginUrl(tab.url))readTab=tab;}catch{}
+      for(const id of [...new Set([checkpoint?.tabId,group?.tabId].filter(Boolean))]){try{const tab=await chrome.tabs.get(id);if(correctPage(tab)&&!isLoginUrl(tab.url)){readTab=tab;break;}}catch{}}
       if(!readTab)readTab=adapter==='chungone'?await getReusableSupplierTab(isChungoneDomainTab,isChungoneOrderTab):adapter==='upharm-wos'?await getReusableUpharmTab():await getReusableBaekjeTab();
       if(!readTab||!correctPage(readTab)||isLoginUrl(readTab.url))throw new Error('열려 있는 거래처 주문 탭이 없습니다. 거래처 탭을 연 뒤 다시 확인하세요.');
       const tab=readTab;
@@ -1033,9 +1033,26 @@ async function inspectOrderDiagnostic(message,sender){
   if(!item){result.reason=page?.ok?'실제 장바구니는 읽었지만 이 품목의 이전 담기 작업 기록이 없어 자동 완료·재전송을 보류했습니다.':result.page?.reason||'거래처 장바구니를 읽지 못했습니다.';return result;}
   const baselineMatches=checkpoint&&Matcher.normalizeCode(checkpoint.order?.code)===requestedCode&&String(checkpoint.order?.pack||'').normalize('NFKC').trim()===requestedPack&&Number(checkpoint.order?.quantity)===requestedQuantity;
   let confirmed=item.status==='carted'&&item.cartConfirmed===true&&item.cartProof?.kind==='quantity_delta';
-  const quantityConfirmed=page?.ok&&(
-    baselineMatches&&checkpoint?.tabId===readTab?.id&&Matcher.confirmsCartSnapshotAdd(checkpoint.snapshot,page.snapshot,checkpoint.order||item)
-  );
+  const sameCheckpointTab=!!checkpoint&&checkpoint.tabId===readTab?.id;
+  const quantityDeltaMatches=!!(page?.ok&&baselineMatches&&Matcher.confirmsCartSnapshotAdd(checkpoint.snapshot,page.snapshot,checkpoint.order||item));
+  let reconnectedCartVerified=false;
+  // A stopped Shindeok attempt may outlive its tab. Reconcile the current server cart
+  // only after two stable reads of the exact name/code/pack/quantity and saved delta.
+  if(!sameCheckpointTab&&adapter==='upharm-wos'&&sameOrder&&fresh&&quantityDeltaMatches&&
+    expected.confirmationPending===true&&checkpoint?.order?.selectionVerified===true&&
+    !scheduledJobs.has(job.id)&&page?.cartRead?.rootFound===true&&
+    Matcher.cartSnapshotHasQuantity(page.snapshot,checkpoint.order)){
+    try{
+      await new Promise(resolve=>setTimeout(resolve,150));
+      const second=await chrome.tabs.sendMessage(readTab.id,{type:'GET_CART_DIAGNOSTIC',adapter,order:{id:expected.id,code:expected.code,name:expected.name,aliases:item.aliases||[],pack:requestedPack,quantity:requestedQuantity}});
+      reconnectedCartVerified=second?.ok===true&&second.cartRead?.rootFound===true&&
+        JSON.stringify(second.snapshot?.rows)===JSON.stringify(page.snapshot.rows)&&
+        Matcher.cartSnapshotHasQuantity(second.snapshot,checkpoint.order)&&
+        Matcher.confirmsCartSnapshotAdd(checkpoint.snapshot,second.snapshot,checkpoint.order);
+    }catch{}
+  }
+  result.checks={baselineMatches:!!baselineMatches,sameCheckpointTab,quantityDeltaMatches,reconnectedCartVerified,matchedRowCount:page?.snapshot?.rows?.length||0};
+  const quantityConfirmed=quantityDeltaMatches&&(sameCheckpointTab||reconnectedCartVerified);
   if(!confirmed&&sameOrder&&fresh&&quantityConfirmed){
     const saved=await updateItemStatus({jobId:job.id,groupId:group.id,itemId:item.id,status:'carted',cartConfirmed:true,cartEvidence:{before:checkpoint.snapshot,after:page.snapshot,selectionVerified:true},retryable:false,message:'읽기 전용 재확인에서 동일 품목·규격의 요청 수량 반영을 확인했습니다. 재전송하지 않았습니다.'},{tab:{id:group.tabId||readTab.id}},{readOnlyRecovery:true});
     if(saved?.accepted===true||saved?.alreadyCarted===true){
@@ -1046,7 +1063,15 @@ async function inspectOrderDiagnostic(message,sender){
   }
   if(confirmed&&sameOrder&&fresh)await retireVerifiedWaitingOrders(expected,adapter,job.id,group.id);
   if(sameOrder&&fresh&&confirmed){result.receipt={jobId:job.id,orderId:item.id,supplier:expected.supplier,status:'carted',cartConfirmed:true,cartProof:item.cartProof,executionVersion:item.executionVersion||job.executionVersion||'unknown',code:item.code,pack:item.pack,quantity:item.quantity,message:'저장 결과 또는 실제 수량 증가를 재확인해 완료로 반영했습니다.'};result.reason='장바구니 반영 증거를 확인했습니다.';}
-  else if(sameOrder&&fresh)result.reason=page?.ok?(!checkpoint?'현재 목록은 읽었지만 담기 전 기준 기록이 없어 이번 시도의 성공으로 확정하지 않았습니다. 기존 품목 존재만으로는 완료 처리하지 않습니다.':'담기 전후 같은 상품·규격의 요청 수량 증가를 확인하지 못했습니다.'):result.page?.reason||'거래처 목록 확인이 필요합니다.';
+  else if(sameOrder&&fresh){
+    if(!page?.ok)result.reason=result.page?.reason||'거래처 목록 확인이 필요합니다.';
+    else if(!checkpoint)result.reason='현재 목록은 읽었지만 담기 전 기준 기록이 없어 이번 시도의 성공으로 확정하지 않았습니다. 기존 품목 존재만으로는 완료 처리하지 않습니다.';
+    else if(!page.snapshot?.rows?.length){
+      const read=page.cartRead;
+      result.reason=read?.rootFound===false?'유팜몰 #cartList를 찾지 못했습니다.':read?.rawRowCount>0&&read.parsedRowCount===0?`장바구니 원본 ${read.rawRowCount}행에서 상품·규격·수량을 추출하지 못했습니다.`:read?.parsedRowCount>0?`장바구니 ${read.parsedRowCount}건을 읽었지만 요청 코드·상품명에 일치하는 행이 없습니다.`:'실제 장바구니에서 요청 품목과 일치하는 행을 읽지 못했습니다.';
+    }else if(!quantityDeltaMatches)result.reason='담기 전후 같은 상품·규격의 요청 수량 증가를 확인하지 못했습니다.';
+    else result.reason='재연결된 장바구니에서 동일 품목·규격·수량의 안정된 두 번 읽기를 확인하지 못했습니다.';
+  }
   return result;
 }
 

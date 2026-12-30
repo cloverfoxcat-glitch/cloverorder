@@ -1102,13 +1102,13 @@
   function rightSectionSignature() {
     const section=query('#right-section');return section?`${section.innerText||section.textContent}|${valueOf(query('#order_cnt'))}`:'';
   }
-  function cartRowsSnapshot(roots,excludedTables=new Set(),excludeSelector='') {
+  function cartRowsSnapshot(roots,excludedTables=new Set(),excludeSelector='',options={}) {
     const rowSelector='tr,[role="row"],li,article,[data-order-row],.order-item,.cart-item';
     const elements=[...new Set(roots.flatMap(root=>[...(root.matches(rowSelector)?[root]:[]),...root.querySelectorAll(rowSelector)]))]
       .filter(row=>visible(row)&&(!excludeSelector||!row.querySelector(excludeSelector))&&!excludedTables.has(row.closest('table'))&&![...row.querySelectorAll('table')].some(table=>excludedTables.has(table)));
     const entries=elements.map(row=>{
       const cells=[...row.querySelectorAll(':scope > th,:scope > td,:scope > [role="gridcell"]')],inputs=[...row.querySelectorAll('input,select')];
-      const table=row.closest('table,[role="grid"]'),headers=[...(table?.querySelectorAll('thead tr:last-child th,thead tr:last-child td,tr:first-child th,[role="columnheader"]')||[])];
+      const table=row.closest('table,[role="grid"]'),ownHeaders=[...(table?.querySelectorAll('thead tr:last-child th,thead tr:last-child td,tr:first-child th,[role="columnheader"]')||[])],headers=ownHeaders.length?ownHeaders:(options.headersFor?.(table,cells.length,cells)||[]);
       const cellElement=pattern=>{const index=headers.findIndex(header=>pattern.test(textOf(header)));return index>=0?cells[index]:null;};
       const cellFor=pattern=>textOf(cellElement(pattern));
       const rowText=String(row.innerText||row.textContent||'').replace(/\s+/g,' ').trim();
@@ -1122,9 +1122,13 @@
       const quantityMatch=String(rawQuantity).match(/^\s*(\d[\d,]*)\s*(?:개|EA|BOX|박스)?\s*$/i);
       const quantity=quantityMatch?Number(quantityMatch[1].replace(/,/g,'')):0;
       const nameNode=row.querySelector('[data-product-name],.td-prd_name,.product-name,.item-name,.cart-item-name,[class*=prd_name]');
-      const name=cellFor(/품명|품목|약품|제품명|상품명/i)||nameNode?.getAttribute('data-product-name')||textOf(nameNode)||row.getAttribute('data-product-name')||rowText;
+      let name=cellFor(/품명|품목|약품|제품명|상품명/i)||nameNode?.getAttribute('data-product-name')||textOf(nameNode)||row.getAttribute('data-product-name')||rowText;
       const rawPack=row.getAttribute('data-pack')||cellFor(/규격|포장|단위/i)||textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]'));
       const pack=preferredPackSpecification(rawPack,name);
+      if(options.splitCombinedPack&&pack&&cellElement(/상품명/i)===cellElement(/규격/i)&&cellElement(/상품명/i)){
+        const literal=String(pack).replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/^(\d+(?:\.\d+)?)/,'$1\\s*');
+        name=name.replace(new RegExp('(?:\\s*[/·|:]\\s*)?(?:\\s*[([]\\s*)?'+literal+'(?:\\s*[)\\]])?\\s*$','i'),'').trim();
+      }
       return {element:row,value:{name,code,pack,quantity,text:rowText}};
     }).filter(entry=>entry.value.name&&entry.value.quantity>0);
     const rows=entries.filter(entry=>!entries.some(other=>other!==entry&&entry.element.contains(other.element))).map(entry=>entry.value);
@@ -1873,7 +1877,25 @@
     for(const frame of root.querySelectorAll('iframe'))try{const doc=frame.contentDocument;if(doc?.body)roots.push(doc.querySelector('#cartList')||doc.body);}catch{}
     return roots;
   }
-  function upharmCartSnapshot(){return cartRowsSnapshot(upharmCartRoots());}
+  function upharmDetachedCartHeaders(table,columnCount,roots,cells){
+    if(!table||!roots.some(root=>root===table||root.contains(table)))return [];
+    const columns=columnCount===4?[0,1,2,3]:cells.map((cell,index)=>visible(cell)?index:-1).filter(index=>index>=0);
+    if(columns.length!==4)return [];
+    const tables=[...table.ownerDocument.querySelectorAll('table')],index=tables.indexOf(table);
+    // WOS renders its cart heading in the immediately preceding, separate table.
+    // Never borrow headings from product search/history or skip a mismatching table.
+    const preceding=tables.slice(0,index).reverse().find(candidate=>!candidate.contains(table)&&!table.contains(candidate));
+    if(!preceding)return [];
+    const headers=[...preceding.querySelectorAll('thead tr:last-child th,thead tr:last-child td,tr:first-child th')].filter(cell=>cell.closest('table')===preceding);
+    if(headers.length!==4||!/상품명\s*\/\s*규격/.test(textOf(headers[1]))||!/수량/.test(textOf(headers[2]))||!/판매\s*금액/.test(textOf(headers[3])))return [];
+    const aligned=Array(columnCount).fill(null);
+    columns.forEach((index,position)=>{aligned[index]=headers[position];});
+    return aligned;
+  }
+  function upharmCartSnapshot(){
+    const roots=upharmCartRoots();
+    return cartRowsSnapshot(roots,new Set(),'',{splitCombinedPack:true,headersFor:(table,count,cells)=>upharmDetachedCartHeaders(table,count,roots,cells)});
+  }
   function observeCartBeforeAdd() {
     const cart = query('#cartList'), count = query('#totalItemCnt');
     let changed = false;
@@ -1910,7 +1932,9 @@
           inputs:[...row.querySelectorAll('input,select')].filter(input=>input.type!=='password'&&!/password|passwd|token|secret|auth|cookie|api.?key/i.test((input.name||'')+' '+(input.id||''))).map(input=>({name:input.name||'',id:input.id||'',type:input.type||'',value:String(valueOf(input)),visible:visible(input),disabled:!!input.disabled})),
         })),
       }));
-      console.log('[CloverOrder #cartList] '+JSON.stringify({version:listenerVersion,requested:{id:order.id||'',name:order.name||'',code:order.code||'',pack:order.pack||'',quantity:Number(order.quantity)||0},rootFound:roots.length>0,displayedCount:query('#totalItemCnt')?.innerText??'',roots,parsedRows:snapshot.rows,identityMatchedRows:matchedRows}));
+      const read={version:listenerVersion,requested:{id:order.id||'',name:order.name||'',code:order.code||'',pack:order.pack||'',quantity:Number(order.quantity)||0},rootFound:roots.length>0,displayedCount:query('#totalItemCnt')?.innerText??'',rawText:roots.map(root=>root.rawText).join('\n'),inputs:roots.flatMap(root=>root.inputs),rawRowCount:roots.reduce((count,root)=>count+root.rows.length,0),parsedRowCount:snapshot.rows.length,identityMatchedRowCount:matchedRows.length,roots,parsedRows:snapshot.rows,identityMatchedRows:matchedRows};
+      console.log('[CloverOrder #cartList] '+JSON.stringify(read));
+      return read;
     }catch(error){console.warn('[CloverOrder #cartList] diagnostic log failed: '+String(error?.message||error));}
   }
   function collectCartDiagnostic(adapter,order){
@@ -1918,7 +1942,7 @@
     const code=normalizeInsuranceCode(order.code),names=orderNameTerms(order),matches=text=>!!code&&normalizeInsuranceCode(text).includes(code)||names.some(name=>name.length>=3&&normalize(text).includes(name));
     const docs=adapter==='baikje'?baekjeDocuments():adapter==='upharm-wos'?[...new Set([document,...upharmCartRoots().map(root=>root.ownerDocument)])]:[document],snapshot=adapter==='baikje'?baekjeCartState(order):adapter==='upharm-wos'?upharmCartSnapshot():chungoneOrderSnapshot();
     const rows=snapshot.rows.filter(row=>Matcher.cartRowIdentity(row,{...order,selectionVerified:true}));
-    if(adapter==='upharm-wos')logUpharmCartRead(snapshot,rows,order);
+    const cartRead=adapter==='upharm-wos'?logUpharmCartRead(snapshot,rows,order):null;
     const documents=docs.slice(0,8).map(doc=>{
       let path='';try{const url=new URL(doc.URL);path=url.origin+url.pathname;}catch{}
       const headers=[...doc.querySelectorAll('table')].slice(0,10).map(table=>({id:String(table.id||'').slice(0,80),headers:[...table.querySelectorAll('thead th,tr:first-child th')].slice(0,14).map(cell=>textOf(cell).slice(0,60))}));
@@ -1926,7 +1950,7 @@
       const matchedRows=candidates.map(row=>({tag:row.tagName,id:String(row.id||'').slice(0,80),className:String(row.className||'').slice(0,120),entry:!!row.querySelector('#order_cnt'),cells:[...row.querySelectorAll(':scope > th,:scope > td,:scope > [role="gridcell"]')].slice(0,14).map(cell=>({className:String(cell.className||'').slice(0,80),text:textOf(cell).slice(0,160)})),quantityInputs:[...row.querySelectorAll('input,select')].filter(input=>input.type!=='password'&&!/password|token|secret|auth|cookie/i.test((input.name||'')+' '+(input.id||''))&&/qty|quantity|cnt|count|수량/i.test((input.name||'')+' '+(input.id||'')+' '+(input.className||''))&&/^\d+$/.test(String(valueOf(input)))).slice(0,4).map(input=>({name:String(input.name||'').slice(0,80),id:String(input.id||'').slice(0,80),value:Number(valueOf(input))}))}));
       return {path,headers,matchedRows};
     });
-    return {ok:true,snapshot:{rows},documents,documentCount:docs.length};
+    return {ok:true,snapshot:{rows},documents,documentCount:docs.length,...(cartRead?{cartRead}:{})};
   }
   class UpharmQueueCancelled extends Error {}
   async function requireUpharmProgress(message,order,phase,request=null){

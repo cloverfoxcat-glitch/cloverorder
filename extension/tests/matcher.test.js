@@ -1039,6 +1039,22 @@ test('이전 작업 기록이 없어도 실제 신덕 장바구니를 읽고 원
   assert.equal(bg.state().jobs.length,0);
 });
 
+
+test('신덕 재연결 탭은 중단된 동일 요청의 실제 규격·수량을 두 번 읽어 일치할 때만 복구',async()=>{
+  for(const mode of ['stable','changed','different-code','different-pack','running','original-tab']){
+    const bg=backgroundMatcher(),sender={tab:{id:1,url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}};
+    await bg.evaluate(`(async()=>{const s=await readState(),g=s.jobs[0].groups[0],order={id:'item',name:'엔테론정 150mg',code:'645301210',pack:'300T',quantity:5,selectionVerified:true};s.jobs[0].createdAt=new Date().toISOString();g.supplier='신덕';g.tabId=99;g.orders=[{...order,status:'manual_review',cartCheckpoint:{tabId:7,order,snapshot:{rows:[]}}}];await writeState(s);})()`);
+    bg.evaluate(`globalThis.mode='${mode}';globalThis.reads=0;globalThis.readTabs=[];chrome.runtime.getManifest=()=>({version:'0.1.69'});getReusableUpharmTab=async()=>({id:12,status:'complete',url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'});chrome.tabs.get=async id=>{if(mode==='original-tab'&&id===7)return{id:7,status:'complete',url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'};throw Error('closed');};injectWholesaleScripts=async()=>{};chrome.tabs.create=chrome.tabs.reload=chrome.tabs.update=async()=>{throw Error('must be read only');};chrome.tabs.sendMessage=async(id,m)=>{if(m.type==='PING')return{ok:true,version:'0.1.69'};if(m.type!=='GET_CART_DIAGNOSTIC')return{ok:true};reads++;readTabs.push(id);return{ok:true,cartRead:{rootFound:true},snapshot:{rows:[{name:'엔테론정 150mg300T',code:mode==='different-code'?'111111111':'',pack:mode==='different-pack'?'100T':'300T',quantity:mode==='changed'&&reads>1?6:5}]}};};if(mode==='running')scheduledJobs.add('job');`);
+    const result=await bg.inspectOrderDiagnostic({jobId:'job',order:{id:'item',name:'엔테론정 150mg',code:'645301210',pack:'300T',quantity:5,supplier:'신덕',confirmationPending:true}},sender);
+    const accepted=['stable','original-tab'].includes(mode);
+    assert.equal(!!result.receipt,accepted,mode);
+    assert.equal(result.checks.reconnectedCartVerified,mode==='stable',mode);
+    if(mode==='stable')assert.equal(bg.evaluate('reads'),2);
+    if(mode==='original-tab'){assert.equal(bg.evaluate('readTabs[0]'),7);assert.equal(result.checks.sameCheckpointTab,true);}
+    if(!accepted)assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'manual_review',mode);
+  }
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}
