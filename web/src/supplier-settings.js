@@ -508,10 +508,13 @@ async function syncSupplierSettingsToSupabase() {
   if (!state.syncClient) return;
   state.supplierPriorityQueue = state.supplierPriorityQueue
     .then(async () => {
-      const { error } = await state.syncClient
+      const sent = supplierSettingsRow();
+      const { data, error } = await state.syncClient
         .from('pharmacy_master')
-        .upsert(supplierSettingsRow(), { onConflict: 'id' });
+        .upsert(serverTimedSyncRow('pharmacy_master', sent), { onConflict: 'id' }).select('updated_at');
       if (error) throw error;
+      if (data?.[0]?.updated_at && syncRowContent(supplierSettingsRow()) === syncRowContent(sent))
+        localStorage.setItem(SUPPLIER_PRIORITY_UPDATED_KEY, data[0].updated_at);
       localStorage.setItem(SUPPLIER_SETTINGS_MIGRATED_KEY, '1');
       return true;
     })

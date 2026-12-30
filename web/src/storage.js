@@ -306,6 +306,7 @@ function compareIncomingOrderPlacement(a, b) {
 }
 
 function saveOrders(ids = [], deletedIds = [], completedIncomingIds = []) {
+  if (ids.length) state.orderSnapshotGeneration++;
   const now = new Date().toISOString();
   const orderById = new Map(state.orders.map((order) => [order.id, order]));
   for (const id of ids) {

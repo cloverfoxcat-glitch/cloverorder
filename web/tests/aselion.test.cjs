@@ -870,10 +870,10 @@ test('준비 실패 문구가 남아도 새로 시작된 요청이나 실제 담
 test('신덕 담기 후 확인 실패는 규격 단어가 있어도 규격 불일치로 표시하지 않고 재전송 잠금 유지',()=>{
   const {run}=app();
   const detail='[신덕] 실제검색어: 642405190 / 검색건수: 1 / 실패사유: 담기확인실패 · 행별 장바구니 버튼을 눌렀지만 #cartList에서 같은 상품·규격의 요청 수량 증가를 확인하지 못했습니다. 장바구니를 확인하세요.';
-  assert.equal(run(`shortOrderFailureSummary(${JSON.stringify(detail)})`),'신덕 담기 확인 필요');
+  assert.equal(run(`shortOrderFailureSummary(${JSON.stringify(detail)})`),'신덕 담기확인실패');
   run(`state.orders[0].extensionMessage=${JSON.stringify(detail)};`);
   assert.equal(run('errorResolutionKind(state.orders[0])'),'cart-confirmation');
-  assert.equal(run(`shortOrderFailureSummary('[신덕] 실패사유: 규격불일치 · 화면 300C / 요청 30C')`),'신덕 규격 불일치');
+  assert.equal(run(`shortOrderFailureSummary('[신덕] 실패사유: 규격불일치 · 화면 300C / 요청 30C')`),'신덕 규격불일치');
 });
 
 test('같은 신덕 작업의 늦은 이전 품목 검색 상태가 진행 표시를 되돌리지 않음',()=>{

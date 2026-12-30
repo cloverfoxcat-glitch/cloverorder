@@ -6229,3 +6229,6 @@ main > .tabs {
   font: 11px/1.5 monospace;
   resize: vertical;
 }
+
+.failed-diagnostics-actions { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
+.failed-diagnostics-actions .button { min-height: 30px; padding: 5px 10px; font-size: 11px; }

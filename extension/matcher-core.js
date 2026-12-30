@@ -106,6 +106,8 @@
   const cartNameKey=value=>String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g,'');
   function cartPackKey(value){
     const key=packKey(String(value||'').replace(/\s+/g,''));
+    const dose=key.match(/(?:^|\/)(\d+(?:\.\d+)?)(?:doses?|회)$/i);
+    if(dose)return `${Number(dose[1])}dose`;
     const match=key.match(/^(\d+(?:\.\d+)?)(t|tb|tab|tabs|tablet|tablets|정|정제|정병|정제병|c|cb|cap|caps|capsule|capsules|캡|캡슐|캡슐제|캡슐병|캡슐제병|ml|㎖|g|mg)$/i);
     if(!match)return key;
     const unit=/^(?:t|tb|tab|tabs|tablet|tablets|정|정제|정병|정제병)$/i.test(match[2])?'t':/^(?:c|cb|cap|caps|capsule|capsules|캡|캡슐|캡슐제|캡슐병|캡슐제병)$/i.test(match[2])?'c':match[2]==='㎖'?'ml':match[2];
@@ -130,7 +132,7 @@
   function cartSnapshotHasQuantity(snapshot,order){
     const quantity=Number(order?.quantity),pack=cartPackKey(order?.pack);
     if(!pack||!Number.isInteger(quantity)||quantity<1)return false;
-    const rows=(snapshot?.rows||[]).filter(row=>cartRowIdentity(row,order)&&cartPackKey(row.pack)===pack&&cartNameMatches(row,order));
+    const rows=(snapshot?.rows||[]).filter(row=>cartRowIdentity(row,order)&&cartPackKey(row.pack)===pack&&(normalizeCode(order?.code)&&normalizeCode(row.code)===normalizeCode(order.code)||cartNameMatches(row,order)));
     return rows.reduce((total,row)=>total+Math.max(0,Number(row.quantity)||0),0)>=quantity;
   }
   function confirmsCartSnapshotAdd(before,after,order){

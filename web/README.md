@@ -49,3 +49,9 @@ npm run build
 같은 Supabase URL과 동기화 코드(`room_key`)를 사용하는 브라우저끼리 약품·주문·설정을 공유합니다. 접속 설정은 앱의 설정 화면에서 입력하며, 인증 정보는 저장소에 커밋하지 않습니다.
 
 약칭·바코드·제약사 메타데이터에는 [supabase-master-metadata.sql](./supabase-master-metadata.sql), 거래처 설정 동기화에는 [supabase-settings.sql](./supabase-settings.sql)을 참고하세요. 기존 데이터베이스를 코드 정리 때문에 변경할 필요는 없습니다.
+
+## 0.1.70 동기화 보강
+
+기존 DB는 행 단위 upsert와 hard delete를 사용했습니다. 서버 시각 기준 `updated_at`과 `deleted_at` 소프트 삭제를 활성화하려면 [supabase-sync-hardening.sql](./supabase-sync-hardening.sql)을 기존 Supabase SQL 편집기에서 한 번 실행하고 양쪽 기기의 앱을 새로고침하세요. 스키마가 적용되기 전에는 기존 삭제 방식으로 동작합니다. SQL은 기존 행을 지우거나 새 테이블을 만들지 않습니다. 삭제된 ID는 오프라인 기기의 오래된 upsert로 부활하지 않도록 서버 트리거가 보존합니다.
+
+앱은 탭 복귀·온라인 복구·SUBSCRIBED 때 중복을 합쳐 재조회하고, 상단 배지는 실제 채널 상태를 표시합니다. upsert 응답의 서버 타임스탬프를 로컬에도 반영합니다. DB 관리 연결이 없는 환경에서 코드 배포만으로 SQL이 자동 적용되지는 않습니다.

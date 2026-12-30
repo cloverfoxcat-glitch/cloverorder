@@ -424,15 +424,14 @@ async function clearMaster() {
   try {
     if (state.syncConfig.anonKey) {
       const client = await ensureSyncClient(state.syncConfig);
-      const { error } = await client
-        .from('pharmacy_master')
-        .delete()
+      await ensureSyncFeatures(client);
+      const { error } = await syncedDeleteQuery('pharmacy_master', client)
         .eq('room_key', state.syncConfig.roomKey)
         .neq('id', SUPPLIER_SETTINGS_PRODUCT_ID);
       if (error) throw error;
-      const { data: remaining, error: verifyError } = await client
-        .from('pharmacy_master')
-        .select('id')
+      let verification = client.from('pharmacy_master').select('id');
+      if (state.syncSoftDelete.pharmacy_master) verification = verification.is('deleted_at', null);
+      const { data: remaining, error: verifyError } = await verification
         .eq('room_key', state.syncConfig.roomKey)
         .neq('id', SUPPLIER_SETTINGS_PRODUCT_ID);
       if (verifyError) throw verifyError;

@@ -282,15 +282,18 @@ function bind() {
     if (event.target.closest('[data-open-missing-unit-prices]')) openMissingUnitPricesDialog();
   };
   $('missing-unit-prices-save').onclick = saveMissingUnitPricesDialog;
+  $('copy-failed-cart-diagnostics').onclick = copyFailedCartDiagnostics;
   $('send-cart-orders').onclick = () => sendCartOrders(readyCartOrders());
+  window.addEventListener('online', requestSyncResync);
+  window.addEventListener('offline', () => { state.syncRealtimeStatus = 'OFFLINE'; syncStatus('실시간 연결 끊김 · Offline'); });
   window.addEventListener('focus', () => {
     cleanupPreviousCompletedOrders();
-    if (state.syncClient) syncNow();
+    requestSyncResync();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       cleanupPreviousCompletedOrders();
-      if (state.syncClient) syncNow();
+      requestSyncResync();
     }
   });
 }

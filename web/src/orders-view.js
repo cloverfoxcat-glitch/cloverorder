@@ -28,10 +28,12 @@ function shortOrderFailureSummary(detail) {
       text.match(/^\[([^\]]+)\]/)?.[1] ||
       text.match(/(신덕|지오팜|티제이팜|백제약품|청원양행)/)?.[1] ||
       '거래처';
+  const explicit = text.match(/실패사유:\s*(검색0건|규격불일치|보험코드불일치|코드불일치|재고0품절|재고부족|담기확인실패|담기입력불가)/);
+  if (explicit) return `${supplier} ${explicit[1]}`;
   let reason = '담기 확인 필요';
   if (/담기 전 기준 수량을 저장하지 못해/.test(text)) reason = '담기 준비 오류';
   else if (/신덕 검색 응답 순서 오류|검색순서오류/.test(text)) reason = '검색 순서 확인 필요';
-  else if (/행별.*장바구니.*(?:눌렀|클릭)|장바구니.*수량.*증가.*확인하지 못|장바구니.*반영.*확인하지 못|완료 신호를 확인하지 못/.test(text)) reason = '담기 확인 필요';
+  else if (/행별.*장바구니.*(?:눌렀|클릭)|장바구니.*수량.*증가.*확인하지 못|장바구니.*반영.*확인하지 못|완료 신호를 확인하지 못/.test(text)) reason = '담기확인실패';
   else if (/검색 응답 오류|검색건수\s*:\s*미확인|DataTables/i.test(text)) reason = '검색 응답 오류';
   else if (/#overlay_1|오버레이|로딩.*(?:지연|타임아웃)|타임아웃/i.test(text)) reason = '로딩 지연';
   else if (/No data available|No matching records|검색0건|검색\s*0\s*건|검색건수\s*[:：]\s*0|검색.*결과.*없|결과가 없습니다/i.test(text))

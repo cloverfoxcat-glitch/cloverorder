@@ -1031,7 +1031,7 @@ async function reconcileSelectedUnconfirmedCarts(orders) {
       if (!state.orders.includes(order) || !isPendingOrder(order) || pendingCartRequest(order.id)) continue;
       const expected = cartDiagnosticOrder(order), previous = loadPendingCartRequests()[order.id];
       let result;
-      try { result = await requestCartDiagnostic(expected, { timeoutMs: 3500 }); }
+      try { result = await requestCartDiagnostic(expected, { timeoutMs: 12000 }); }
       catch { result = { ok: false, reason: '거래처 장바구니 재확인 응답을 받지 못했습니다.' }; }
       summary.checked++;
       const current = loadPendingCartRequests()[order.id];
@@ -1220,7 +1220,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'upharm-detached-cart-0.1.69',
+    webBuild: 'integrated-fixes-0.1.70',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',
@@ -1272,6 +1272,34 @@ async function inspectPendingCart(id, copy) {
       toast('진단 내용이 표시됐습니다. 선택해 복사해주세요.');
     }
   }
+}
+
+async function copyFailedCartDiagnostics() {
+  const button = $('copy-failed-cart-diagnostics'),
+    failed = visibleOrders().filter(order => isPendingOrder(order) && (order.extensionMessage || order.status === '거래처 확인 필요'));
+  if (!failed.length) return toast('진단할 실패 품목이 없습니다.');
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  try {
+    const items = [], connected = await ensureExtensionConnection();
+    for (const order of failed) {
+      const expected = cartDiagnosticOrder(order);
+      let result = { ok: false, reason: connected ? '이 거래처는 읽기 진단 대상이 아닙니다.' : '확장 연결 응답을 받지 못했습니다.' };
+      if (connected && ['신덕','백제약품','청원양행'].includes(expected.supplier)) {
+        try { result = await requestCartDiagnostic(expected); }
+        catch { result = { ok: false, reason: '진단 응답을 받지 못했습니다.' }; }
+      }
+      items.push(buildCartDiagnostic(order, expected, result));
+      if (button) button.textContent = `실패 진단 ${items.length}/${failed.length}`;
+    }
+    const text = JSON.stringify({ version: 1, count: items.length, items }, null, 2);
+    try { await navigator.clipboard.writeText(text); toast(`실패 ${items.length}건 진단을 복사했습니다.`); }
+    catch {
+      const link = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      link.href = url; link.download = 'CloverOrder-failed-diagnostics.json'; link.click(); URL.revokeObjectURL(url);
+      toast('진단 파일을 저장했습니다.');
+    }
+  } finally { if (button) { button.disabled = false; button.textContent = '실패 품목 전체 진단 복사'; } }
 }
 
 async function recheckUnconfirmedCarts() {
