@@ -2,10 +2,68 @@
 
 function loadSupplierRules() {
   try {
-    return normalizeSupplierRules(JSON.parse(localStorage.getItem(SUPPLIER_RULES_KEY) || '[]'));
+    return supplierRulesFromStates(readSupplierRuleStates(normalizeSupplierRules(JSON.parse(localStorage.getItem(SUPPLIER_RULES_KEY) || '[]'))));
   } catch {
     return [];
   }
+}
+
+function supplierRuleStatesKey() {
+  return `cloverorder.supplier-rule-states.v1:${loadSyncConfig().roomKey}`;
+}
+function normalizeSupplierRuleStates(value, rules = []) {
+  const states = Object.create(null);
+  for (const entry of Object.values(value && typeof value === 'object' && !Array.isArray(value) ? value : {})) {
+    const keyword = String(entry?.keyword || '').trim(), key = canonical(keyword),
+      supplier = normalizeOrderSupplier(entry?.supplier), version = Number(entry?.version);
+    if (!key || !Number.isSafeInteger(version) || version < 0 || (!entry.deleted && !ORDER_SUPPLIERS.includes(supplier))) continue;
+    states[key] = { keyword, supplier: entry.deleted ? '' : supplier, deleted: entry.deleted === true, version, actor: String(entry.actor || '').slice(0, 100) };
+  }
+  for (const rule of normalizeSupplierRules(rules)) {
+    const key = canonical(rule.keyword);
+    if (!states[key]) states[key] = { keyword: rule.keyword, supplier: rule.supplier, deleted: false, version: 0, actor: '' };
+  }
+  return states;
+}
+function readSupplierRuleStates(rules = []) {
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem(supplierRuleStatesKey()) || '{}'); } catch {}
+  return normalizeSupplierRuleStates(stored, rules);
+}
+function supplierRulesFromStates(states) {
+  return normalizeSupplierRules(Object.values(states).filter(entry => !entry.deleted));
+}
+function supplierRuleStateRank(entry) {
+  return JSON.stringify([entry.actor, entry.deleted, entry.supplier, entry.keyword]);
+}
+function supplierRuleStatesSignature(states) {
+  return JSON.stringify(Object.entries(states).sort(([left], [right]) => left.localeCompare(right)));
+}
+function mergeSyncedSupplierRules(payload) {
+  const local = readSupplierRuleStates(state.supplierRules),
+    remote = normalizeSupplierRuleStates(payload?.supplierRuleStates, payload?.supplierRules),
+    merged = Object.assign(Object.create(null), local);
+  for (const [key, incoming] of Object.entries(remote)) {
+    const current = merged[key];
+    if (!current || incoming.version > current.version ||
+      incoming.version === current.version && supplierRuleStateRank(incoming) > supplierRuleStateRank(current)) merged[key] = incoming;
+  }
+  localStorage.setItem(supplierRuleStatesKey(), JSON.stringify(merged));
+  return { rules: supplierRulesFromStates(merged), needsWriteBack: supplierRuleStatesSignature(merged) !== supplierRuleStatesSignature(remote) };
+}
+function recordSupplierRuleChanges() {
+  const previous = readSupplierRuleStates(loadSupplierRules()),
+    next = new Map(normalizeSupplierRules(state.supplierRules).map(rule => [canonical(rule.keyword), rule]));
+  let version = Math.max(0, ...Object.values(previous).map(entry => entry.version));
+  for (const key of new Set([...Object.keys(previous), ...next.keys()])) {
+    const before = previous[key], after = next.get(key);
+    if (after && before && !before.deleted && before.keyword === after.keyword && before.supplier === after.supplier ||
+      !after && (!before || before.deleted)) continue;
+    previous[key] = { keyword: after?.keyword || before.keyword, supplier: after?.supplier || '', deleted: !after,
+      version: ++version, actor: `${getDeviceId()}:${crypto.randomUUID()}` };
+  }
+  localStorage.setItem(supplierRuleStatesKey(), JSON.stringify(previous));
+  state.supplierRules = supplierRulesFromStates(previous);
 }
 
 function normalizeSupplierPriority(value) {
@@ -361,6 +419,7 @@ function supplierSettingsRow() {
       type: SUPPLIER_SETTINGS_MARKER,
       supplierPriority: enabledSupplierPriority(),
       supplierRules: normalizeSupplierRules(state.supplierRules),
+      supplierRuleStates: readSupplierRuleStates(state.supplierRules),
       barcodePacks: normalizeBarcodePackMap(state.barcodePacks),
       barcodePackVerified: normalizeBarcodePackVerified(
         state.barcodePackVerified,
@@ -400,6 +459,7 @@ function saveSupplierMatchMapping(mapping) {
 }
 
 function saveSupplierRules() {
+  recordSupplierRuleChanges();
   state.supplierRules = normalizeSupplierRules(state.supplierRules);
   const updatedAt = new Date().toISOString();
   persistSupplierSettingsLocally(updatedAt);
@@ -450,7 +510,7 @@ function decodeSupplierSettingsRow(row) {
 function applySupplierSettingsPayload(payload, updatedAt) {
   if (!payload || typeof payload !== 'object') return false;
   state.supplierPriority = normalizeSupplierPriority(payload.supplierPriority);
-  state.supplierRules = normalizeSupplierRules(payload.supplierRules);
+  state.supplierRules = mergeSyncedSupplierRules(payload).rules;
   if (Object.hasOwn(payload, 'supplierMatchMappings'))
     state.supplierMatchMappings = normalizeSupplierMatchMappings(payload.supplierMatchMappings);
   if (Object.hasOwn(payload, 'manualWholesalers'))
@@ -508,8 +568,17 @@ async function syncSupplierSettingsToSupabase() {
   if (!state.syncClient) return;
   state.supplierPriorityQueue = state.supplierPriorityQueue
     .then(async () => {
+      const client = state.syncClient, roomKey = state.syncConfig.roomKey;
+      if (!client) return false;
+      const { data: latest, error: readError } = await client.from('pharmacy_master').select('*')
+        .eq('id', SUPPLIER_SETTINGS_PRODUCT_ID).eq('room_key', roomKey).maybeSingle();
+      if (readError) throw readError;
+      if (state.syncClient !== client || state.syncConfig.roomKey !== roomKey) return false;
+      state.supplierRules = mergeSyncedSupplierRules(decodeSupplierSettingsRow(latest) || {}).rules;
+      localStorage.setItem(SUPPLIER_RULES_KEY, JSON.stringify(state.supplierRules));
+      renderSupplierRules();
       const sent = supplierSettingsRow();
-      const { data, error } = await state.syncClient
+      const { data, error } = await client
         .from('pharmacy_master')
         .upsert(serverTimedSyncRow('pharmacy_master', sent), { onConflict: 'id' }).select('updated_at');
       if (error) throw error;
@@ -542,6 +611,12 @@ async function reconcileSupplierSettingsRow(row) {
     return;
   }
   const remote = decodeSupplierSettingsRow(row) || {};
+  const mergedRules = mergeSyncedSupplierRules(remote);
+  state.supplierRules = mergedRules.rules;
+  localStorage.setItem(SUPPLIER_RULES_KEY, JSON.stringify(state.supplierRules));
+  renderSupplierRules();
+  // Heal older full snapshots that omitted rules; only explicit per-rule deletes remove them.
+  if (mergedRules.needsWriteBack) void syncSupplierSettingsToSupabase();
   const migrateRemotePriority = hasLegacyDefaultSupplierPriority(remote.supplierPriority);
   if (!migrated && hasLocalSettings) {
     const remoteTime = Date.parse(row.updated_at || '') || 0,
@@ -549,7 +624,7 @@ async function reconcileSupplierSettingsRow(row) {
     state.supplierPriority = localWins
       ? normalizeSupplierPriority(state.supplierPriority)
       : normalizeSupplierPriority(remote.supplierPriority);
-    state.supplierRules = mergeSupplierRules(state.supplierRules, remote.supplierRules);
+    state.supplierRules = mergedRules.rules;
 
     state.barcodePacks = {
       ...normalizeBarcodePackMap(remote.barcodePacks),
@@ -824,6 +899,7 @@ function renderSupplierRules() {
         $('supplier-rule-keyword').value = rule.keyword;
         $('supplier-rule-vendor').value = rule.supplier;
         $('supplier-rule-save').dataset.editIndex = button.dataset.ruleEdit;
+        $('supplier-rule-save').dataset.editKeyword = canonical(rule.keyword);
         $('supplier-rule-save').textContent = '규칙 수정';
         renderSupplierRules();
         $('supplier-rule-keyword').focus();
@@ -900,7 +976,8 @@ function saveSupplierRule() {
     supplier = $('supplier-rule-vendor').value;
   if (!keyword || !ORDER_SUPPLIERS.includes(supplier))
     return toast('keyword와 지정 도매처를 선택해주세요.');
-  const index = Number($('supplier-rule-save').dataset.editIndex);
+  const editing = $('supplier-rule-save').dataset,
+    index = editing.editKeyword ? state.supplierRules.findIndex(rule => canonical(rule.keyword) === editing.editKeyword) : Number(editing.editIndex);
   const duplicate = state.supplierRules.findIndex(
     (item, i) => i !== index && canonical(item.keyword) === canonical(keyword),
   );
@@ -910,6 +987,7 @@ function saveSupplierRule() {
     state.supplierRules[index] = rule;
   else state.supplierRules.push(rule);
   delete $('supplier-rule-save').dataset.editIndex;
+  delete $('supplier-rule-save').dataset.editKeyword;
   $('supplier-rule-save').textContent = '규칙 등록';
   $('supplier-rule-keyword').value = '';
   $('supplier-rule-vendor').value = '';
