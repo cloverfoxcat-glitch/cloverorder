@@ -1896,11 +1896,29 @@
   async function upharmReportAll(message, orders, status, text) {
     for (const order of orders) await report(message, order, status, text);
   }
+  // Read-only diagnostic: JSON.stringify freezes values and escapes newlines into one console line.
+  // Keep raw rows before the parser's visibility/quantity filters so discarded entries remain visible.
+  function logUpharmCartRead(snapshot,matchedRows,order){
+    try{
+      const roots=upharmCartRoots().map(root=>({
+        id:root.id||'',rawText:root.innerText??'',rawTextContent:root.textContent??'',
+        inputs:[...root.querySelectorAll('input,select')].filter(input=>input.type!=='password'&&!/password|passwd|token|secret|auth|cookie|api.?key/i.test((input.name||'')+' '+(input.id||''))).map(input=>({name:input.name||'',id:input.id||'',type:input.type||'',value:String(valueOf(input)),visible:visible(input),disabled:!!input.disabled})),
+        tables:[...root.querySelectorAll('table')].map(table=>({id:table.id||'',headers:[...table.querySelectorAll('thead th,thead td,tr:first-child th')].map(cell=>cell.innerText??cell.textContent??'')})),
+        rows:[...root.querySelectorAll('tr,[role="row"],li,article,[data-order-row],.order-item,.cart-item')].map(row=>({
+          rawText:row.innerText??'',rawTextContent:row.textContent??'',visible:visible(row),
+          cells:[...row.querySelectorAll(':scope > th,:scope > td,:scope > [role="gridcell"]')].map(cell=>cell.innerText??cell.textContent??''),
+          inputs:[...row.querySelectorAll('input,select')].filter(input=>input.type!=='password'&&!/password|passwd|token|secret|auth|cookie|api.?key/i.test((input.name||'')+' '+(input.id||''))).map(input=>({name:input.name||'',id:input.id||'',type:input.type||'',value:String(valueOf(input)),visible:visible(input),disabled:!!input.disabled})),
+        })),
+      }));
+      console.log('[CloverOrder #cartList] '+JSON.stringify({version:listenerVersion,requested:{id:order.id||'',name:order.name||'',code:order.code||'',pack:order.pack||'',quantity:Number(order.quantity)||0},rootFound:roots.length>0,displayedCount:query('#totalItemCnt')?.innerText??'',roots,parsedRows:snapshot.rows,identityMatchedRows:matchedRows}));
+    }catch(error){console.warn('[CloverOrder #cartList] diagnostic log failed: '+String(error?.message||error));}
+  }
   function collectCartDiagnostic(adapter,order){
     if(!['chungone','baikje','upharm-wos'].includes(adapter))return {ok:false,reason:'지원하지 않는 거래처'};
     const code=normalizeInsuranceCode(order.code),names=orderNameTerms(order),matches=text=>!!code&&normalizeInsuranceCode(text).includes(code)||names.some(name=>name.length>=3&&normalize(text).includes(name));
     const docs=adapter==='baikje'?baekjeDocuments():adapter==='upharm-wos'?[...new Set([document,...upharmCartRoots().map(root=>root.ownerDocument)])]:[document],snapshot=adapter==='baikje'?baekjeCartState(order):adapter==='upharm-wos'?upharmCartSnapshot():chungoneOrderSnapshot();
     const rows=snapshot.rows.filter(row=>Matcher.cartRowIdentity(row,{...order,selectionVerified:true}));
+    if(adapter==='upharm-wos')logUpharmCartRead(snapshot,rows,order);
     const documents=docs.slice(0,8).map(doc=>{
       let path='';try{const url=new URL(doc.URL);path=url.origin+url.pathname;}catch{}
       const headers=[...doc.querySelectorAll('table')].slice(0,10).map(table=>({id:String(table.id||'').slice(0,80),headers:[...table.querySelectorAll('thead th,tr:first-child th')].slice(0,14).map(cell=>textOf(cell).slice(0,60))}));
