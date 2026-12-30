@@ -865,3 +865,20 @@ test('준비 실패 문구가 남아도 새로 시작된 요청이나 실제 담
   assert.equal(run(`shortOrderFailureSummary(state.orders[0].extensionMessage)`),'거래처 담기 준비 오류');
   assert.equal(run(`errorResolutionKind({supplier:'신덕',supplierFailures:{신덕:{kind:'cart_unconfirmed'}},extensionMessage:state.orders[0].extensionMessage})`),'cart-confirmation');
 });
+
+
+test('신덕 담기 후 확인 실패는 규격 단어가 있어도 규격 불일치로 표시하지 않고 재전송 잠금 유지',()=>{
+  const {run}=app();
+  const detail='[신덕] 실제검색어: 642405190 / 검색건수: 1 / 실패사유: 담기확인실패 · 행별 장바구니 버튼을 눌렀지만 #cartList에서 같은 상품·규격의 요청 수량 증가를 확인하지 못했습니다. 장바구니를 확인하세요.';
+  assert.equal(run(`shortOrderFailureSummary(${JSON.stringify(detail)})`),'신덕 담기 확인 필요');
+  run(`state.orders[0].extensionMessage=${JSON.stringify(detail)};`);
+  assert.equal(run('errorResolutionKind(state.orders[0])'),'cart-confirmation');
+  assert.equal(run(`shortOrderFailureSummary('[신덕] 실패사유: 규격불일치 · 화면 300C / 요청 30C')`),'신덕 규격 불일치');
+});
+
+test('같은 신덕 작업의 늦은 이전 품목 검색 상태가 진행 표시를 되돌리지 않음',()=>{
+  const {run}=app();
+  run(`markCartRequests(state.orders);const r=loadPendingCartRequests();for(const v of Object.values(r))v.jobId='job';savePendingCartRequests(r);globalThis.send=m=>extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',supplier:'신덕',jobId:'job',status:'searching',...m}});send({orderId:'order-1',searchSequence:2,searchToken:'b:2',message:'B 현재 검색'});send({orderId:'order-0',searchSequence:1,searchToken:'a:1',message:'A 이전 응답'});`);
+  assert.equal(run('state.orders[1].extensionMessage'),'B 현재 검색');
+  assert.notEqual(run('state.orders[0].extensionMessage'),'A 이전 응답');
+});

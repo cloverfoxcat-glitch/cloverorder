@@ -704,6 +704,16 @@ function extensionMessage(event) {
     order.extensionAttemptVersion = String(data.executionVersion || request.executionVersion || '');
     order.extensionAttemptJobId = String(data.jobId || request.jobId || '');
     order.extensionAttemptAt = Number(request.createdAt) || 0;
+    if (current === '신덕' && Number.isInteger(data.searchSequence) && data.searchSequence > 0) {
+      const requests = loadPendingCartRequests();
+      const latest = Math.max(0, ...Object.values(requests).filter(item => item.jobId === data.jobId).map(item => Number(item.searchSequence) || 0));
+      if (data.status === 'searching' && data.searchSequence < latest) return;
+      if (requests[order.id]) {
+        requests[order.id].searchSequence = data.searchSequence;
+        requests[order.id].searchToken = String(data.searchToken || '');
+        savePendingCartRequests(requests);
+      }
+    }
     order.extensionMessage = String(data.message || '');
     if (request.lowestPriceCompare && data.comparisonComplete === true) {
       const comparison = data.priceComparison;
@@ -1100,7 +1110,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'otc-compare-review-0.1.61',
+    webBuild: 'shindeok-search-proof-0.1.65',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',
@@ -1160,7 +1170,7 @@ async function recheckUnconfirmedCarts() {
   const orders = state.orders.filter(
     (order) =>
       isPendingOrder(order) &&
-      ['청원양행', '백제약품'].includes(
+      ['청원양행', '백제약품', '신덕'].includes(
         normalizeOrderSupplier(order.supplier),
       ) &&
       errorResolutionKind(order) === 'cart-confirmation' &&

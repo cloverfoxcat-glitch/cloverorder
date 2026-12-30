@@ -36,7 +36,7 @@ function backgroundMatcher(overrides={}){
     chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){},removeListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
     ...overrides,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
   return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -957,6 +957,56 @@ test('신덕 표시 이름 복원도 허용하되 잘못된 거래처·탭의 �
   assert.equal((await bg.storeVendorCartCheckpoint(message,{tab:{id:8,url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'}})).ok,false);
   assert.equal((await bg.storeVendorCartCheckpoint(message,{tab:{id:7,url:'https://ibjp.co.kr/dist/comOrd'}})).ok,false);
   assert.equal(matcher.failureKind('담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다.'),'cart_preflight');
+});
+
+test('담기 증거는 100정/100T·28정/28T를 같은 포장으로 읽되 30/300·다른 코드는 거부',()=>{
+  for(const [pack,actual] of [['100T','100정'],['28T','28정'],['500T','500정'],['30C','30캡슐']]){
+    const order={code:'111111111',name:'합성검증정',pack,quantity:1,selectionVerified:true};
+    const row={code:order.code,name:order.name,pack:actual,quantity:2};
+    assert.equal(matcher.confirmsCartSnapshotAdd({rows:[{...row,quantity:1}]},{rows:[row]},order),true);
+    assert.equal(matcher.confirmsCartSnapshotAdd({rows:[row]},{rows:[row]},order),false);
+    assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[{...row,code:'222222222'}]},order),false);
+  }
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[{code:'111111111',name:'아셀리온',pack:'300캡슐',quantity:1}]},{code:'111111111',name:'아셀리온',pack:'30C',quantity:1,selectionVerified:true}),false);
+});
+
+test('보험코드 없는 장바구니 이름은 향정 표기·포장 표기만 정리하고 함량 차이는 거부',()=>{
+  const order={code:'',name:'자이렌정 0.5mg',pack:'100T',quantity:1,selectionVerified:true};
+  const snapshot=name=>({rows:[{code:'',name,pack:'100정',quantity:1}]});
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},snapshot('자이렌정0.5mg*향 100정'),order),true);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},snapshot('자이렌정0.25mg*향 100정'),order),false);
+});
+
+test('신덕 요청 순번·토큰이 맞는 현재 품목만 검색·담기 허가 및 상태 반영',async()=>{
+  const bg=backgroundMatcher(),sender={tab:{id:7,url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'}};
+  await bg.evaluate(`(async()=>{const s=await readState(),g=s.jobs[0].groups[0];Object.assign(g,{supplier:'신덕',executionId:'run',upharmClaimProtocol:1,upharmSearchProtocol:1,orders:[{id:'a',status:'waiting'},{id:'b',status:'waiting'}]});await writeState(s);})()`);
+  const base={jobId:'job',groupId:'group',executionId:'run'};
+  assert.equal((await bg.claimUpharmProgress({...base,itemId:'a',phase:'claim'},sender)).ok,true);
+  assert.equal((await bg.claimUpharmProgress({...base,itemId:'a',phase:'search',searchToken:'a:1',searchSequence:1,searchTerm:'111111111'},sender)).ok,true);
+  assert.equal((await bg.claimUpharmProgress({...base,itemId:'a',phase:'search',searchToken:'a:old',searchSequence:1,searchTerm:'111111111'},sender)).ok,false);
+  assert.equal((await bg.claimUpharmProgress({...base,itemId:'a',phase:'cart',searchToken:'wrong'},sender)).ok,false);
+  await bg.updateItemStatus({...base,itemId:'a',status:'manual_review',searchToken:'a:1',message:'검색 응답 확인 필요'},sender);
+  await bg.claimUpharmProgress({...base,itemId:'b',phase:'claim'},sender);
+  await bg.claimUpharmProgress({...base,itemId:'b',phase:'search',searchToken:'b:2',searchSequence:2,searchTerm:'222222222'},sender);
+  assert.equal((await bg.updateItemStatus({...base,itemId:'a',status:'searching',searchToken:'a:1'},sender)).accepted,false);
+  assert.equal((await bg.updateItemStatus({...base,itemId:'b',status:'searching',searchToken:'b:2',message:'현재 검색'},sender)).accepted,true);
+});
+
+test('신덕 이미 담긴 미확인은 같은 탭의 저장 기준과 수량 증가만 읽어 완료 복구, 재전송 없음',async()=>{
+  const bg=backgroundMatcher();
+  await bg.evaluate(`(async()=>{const s=await readState(),g=s.jobs[0].groups[0],o={id:'item',name:'자큐보구강붕해정 20mg',code:'111111111',pack:'28T',quantity:2,selectionVerified:true};s.jobs[0].createdAt=new Date().toISOString();Object.assign(g,{supplier:'신덕(유팜몰 통합 WOS)',vendorKey:'신덕',upharmClaimProtocol:1,upharmSearchProtocol:1,executionId:'',status:'manual_review',orders:[{...o,status:'manual_review',message:'행별 장바구니 버튼을 눌렀지만 같은 상품·규격의 요청 수량 증가를 확인하지 못했습니다.',searchToken:'old:1',cartCheckpoint:{tabId:7,order:o,snapshot:{rows:[]}}}]});await writeState(s);})()`);
+  bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.65'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://www.upharmmall.co.kr/WosN/Shop/Cust/SimpleOrder'});chrome.tabs.update=chrome.tabs.reload=chrome.tabs.create=async()=>{throw Error('must be read only');};injectWholesaleScripts=async()=>{};chrome.tabs.sendMessage=async(id,m)=>m.type==='PING'?{ok:true,version:'0.1.65'}:{ok:true,snapshot:{rows:[{name:'자큐보구강붕해정20mg',code:'111111111',pack:'28정',quantity:2}]}};`);
+  const result=await bg.inspectOrderDiagnostic({jobId:'job',order:{id:'item',supplier:'신덕',name:'자큐보구강붕해정 20mg',code:'111111111',pack:'28T',quantity:2}}, {tab:{url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}});
+  assert.equal(result.receipt?.cartConfirmed,true);assert.equal(result.receipt?.cartProof.kind,'quantity_delta');
+  assert.equal(bg.state().jobs[0].groups[0].orders[0].status,'carted');
+});
+
+test('다음 검색 중 늦게 온 정상 담기 알림은 검색 중단·완료 증거로 사용하지 않음',()=>{
+  const api=wholesaleMatcher(fastClock());api.rearmDialogCapture({id:'next'});
+  api.windowHandlers.message({source:api.context.window,origin:'https://test.invalid',data:{source:'cloverorder-dialog-bridge',type:'dialog',at:1001,message:'장바구니에 담았습니다.'}});
+  assert.equal(api.getCapture().messages.length,0);
+  api.windowHandlers.message({source:api.context.window,origin:'https://test.invalid',data:{source:'cloverorder-dialog-bridge',type:'dialog',at:1001,message:'장바구니 추가에 실패했습니다.'}});
+  assert.equal(api.getCapture().messages.length,1);
 });
 
 async function main(){

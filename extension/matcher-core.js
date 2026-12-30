@@ -33,6 +33,7 @@
   }
   function failureKind(detail, status = '') {
     const text = String(detail?.message || detail || '');
+    if (/신덕 검색 응답 순서 오류/.test(text)) return 'search_stale';
     if (/담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다/.test(text)) return 'cart_preflight';
     if (/토큰|token|세션.*만료|session.*expir/i.test(text)) return 'token_error';
     if (status === 'login_required' || /로그인(?:이)?\s*필요|로그인\s*화면|login\s*required/i.test(text)) return 'login_required';
@@ -103,9 +104,21 @@
     return picked ? { item: picked, reason: 'name-pack-stocked' } : { error: candidates.length ? '재고0품절' : '일치행없음' };
   }
   const cartNameKey=value=>String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g,'');
-  const cartPackKey=value=>packKey(String(value||'').replace(/\s+/g,''));
+  function cartPackKey(value){
+    const key=packKey(String(value||'').replace(/\s+/g,''));
+    const match=key.match(/^(\d+(?:\.\d+)?)(t|tb|tab|tabs|tablet|tablets|정|정제|정병|정제병|c|cb|cap|caps|capsule|capsules|캡|캡슐|캡슐제|캡슐병|캡슐제병|ml|㎖|g|mg)$/i);
+    if(!match)return key;
+    const unit=/^(?:t|tb|tab|tabs|tablet|tablets|정|정제|정병|정제병)$/i.test(match[2])?'t':/^(?:c|cb|cap|caps|capsule|capsules|캡|캡슐|캡슐제|캡슐병|캡슐제병)$/i.test(match[2])?'c':match[2]==='㎖'?'ml':match[2];
+    return `${Number(match[1])}${unit}`;
+  }
   function cartNameMatches(row,order){
-    const strip=(name,pack)=>{const value=cartNameKey(name),suffix=cartNameKey(pack);return suffix&&value.endsWith(suffix)?value.slice(0,-suffix.length):value;};
+    const flag=value=>value.replace(/(?:[*＊](?:향정신성|향정|향)|[([](?:전문|일반|급여|비급여|향정|향)[)\]])$/,'');
+    const strip=(name,pack)=>{
+      let value=flag(cartNameKey(name));const suffix=cartNameKey(pack);
+      if(suffix&&value.endsWith(suffix))value=value.slice(0,-suffix.length);
+      else {const token=value.match(/(\d+(?:\.\d+)?)(?:tablets?|tabs?|t|tb|capsules?|caps?|c|cb|정제병|정병|정제|정|캡슐제병|캡슐병|캡슐제|캡슐|ml|mg|g)$/i)?.[0];if(token&&cartPackKey(token)===cartPackKey(pack))value=value.slice(0,-token.length);}
+      return flag(value);
+    };
     const actual=strip(row?.name,row?.pack);
     return actual.length>=3&&[order?.name,...(order?.aliases||[])].some(name=>strip(name,order?.pack)===actual);
   }
@@ -121,7 +134,7 @@
     return rows.reduce((total,row)=>total+Math.max(0,Number(row.quantity)||0),0)>=quantity;
   }
   function confirmsCartSnapshotAdd(before,after,order){
-    const snapshotPack=value=>packKey(String(value||'').replace(/\s+/g,''));
+    const snapshotPack=cartPackKey;
     const code=normalizeCode(order?.code),pack=snapshotPack(order?.pack),quantity=Number(order?.quantity);
     if(!pack||!Number.isInteger(quantity)||quantity<1)return false;
     const identity=row=>cartRowIdentity(row,order);
