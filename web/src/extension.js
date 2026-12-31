@@ -345,6 +345,8 @@ function startAutomaticSplitOrder(order, priority) {
     const part = {
       ...template,
       id: crypto.randomUUID(),
+      syncLocalCreate: true,
+      syncServerUpdatedAt: '',
       quantity: allocation.quantity,
       supplier: allocation.supplier,
       historySplitBatch: true,
@@ -365,6 +367,8 @@ function startAutomaticSplitOrder(order, priority) {
     const pending = {
       ...template,
       id: crypto.randomUUID(),
+      syncLocalCreate: true,
+      syncServerUpdatedAt: '',
       quantity: remaining,
       supplier: priority[0] || '신덕',
       status: '전 도매처 품절',
@@ -1220,7 +1224,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'vendor-cart-parse-0.1.71',
+    webBuild: 'order-delete-sync-0.1.71.1',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',

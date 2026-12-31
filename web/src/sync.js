@@ -79,7 +79,19 @@ function syncRowContent(row) {
   const { updated_at, deleted_at, ...content } = row;
   return JSON.stringify(content);
 }
+function rememberServerOrderVersions(rows) {
+  const versions = new Map((rows || []).filter(row => !row.deleted_at).map(row => [row.id, row.updated_at])),
+    key = `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`, outbox = loadOrderOutboxState(state.syncConfig.roomKey);
+  for (const order of state.orders) if (versions.has(order.id)) {
+    order.syncLocalCreate = false;
+    order.syncServerUpdatedAt = versions.get(order.id);
+  }
+  if (outbox.pending.some(row => versions.has(row.order?.id)))
+    localStorage.setItem(key, JSON.stringify({ ...outbox, pending: outbox.pending.map(row => versions.has(row.order?.id)
+      ? { ...row, order: { ...row.order, syncLocalCreate: false, syncServerUpdatedAt: versions.get(row.order.id) } } : row) }));
+}
 function adoptServerWrites(kind, sent, received) {
+  if (kind === 'orders') rememberServerOrderVersions(received);
   const serialize = kind === 'orders' ? orderToRow : masterToRow,
     source = kind === 'orders' ? state.orders : state.master,
     sentById = new Map(sent.map(row => [row.id, row])), confirmed = [];
@@ -323,6 +335,8 @@ function remoteOrder(
       Date.now(),
     workDate: row.work_date,
     sourceDevice: row.source_device || '',
+    syncLocalCreate: false,
+    syncServerUpdatedAt: row.updated_at,
     updatedAt: row.updated_at,
   };
 }
@@ -483,7 +497,7 @@ function replaceOrderRows(rows, localChangesAfter = Date.now()) {
   for (const order of state.orders) {
     if (tombstones.has(order.id) || !shouldShowOrderOnTodayScreen(order)) continue;
     const changedDuringSnapshot = (Date.parse(order.updatedAt || '') || 0) >= snapshotStartedAt;
-    if (!state.syncPendingOrders.has(order.id) && !changedDuringSnapshot) continue;
+    if (!pendingLocalOrder(order.id) && !changedDuringSnapshot) continue;
     byId.set(order.id, order);
   }
   const known = existingIds.filter((id) => byId.has(id)),
@@ -636,24 +650,89 @@ async function syncMasterRows(ids) {
   return adoptServerWrites('masters', rows, data);
 }
 
+async function readServerOrdersByIds(ids) {
+  const rows = [], unique = [...new Set(ids)];
+  for (let offset = 0; offset < unique.length; offset += 200) {
+    const { data, error } = await state.syncClient.from('pharmacy_orders').select('*')
+      .eq('room_key', state.syncConfig.roomKey).in('id', unique.slice(offset, offset + 200));
+    if (error) throw error;
+    rows.push(...(data || []));
+  }
+  return rows;
+}
+
+async function reconcileServerOrderPresence(ids) {
+  const requested = [...new Set(ids)], rows = await readServerOrdersByIds(requested),
+    byId = new Map(rows.map(row => [row.id, row])),
+    pending = new Map(loadPendingOrderUpserts(state.syncConfig.roomKey).map(row => [row.order.id, row])),
+    local = new Map(state.orders.map(order => [order.id, order])), removed = [], blocked = [];
+  for (const id of requested) {
+    const remote = byId.get(id), record = pending.get(id), order = local.get(id) || record?.order;
+    if (remote?.deleted_at) removed.push(id);
+    else if (!remote && order) {
+      if (record && order.syncLocalCreate === true && !order.syncServerUpdatedAt) continue;
+      if (record && !order.syncServerUpdatedAt) blocked.push(id);
+      else removed.push(id);
+    }
+  }
+  if (removed.length) markOrdersDeleted(removed);
+  if (blocked.length) quarantineMissingOrderUpserts(blocked);
+  rememberServerOrderVersions(rows);
+  return byId;
+}
+
+async function syncOrderDeletes(ids) {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+  const existing = await readServerOrdersByIds(unique), byId = new Map(existing.map(row => [row.id, row]));
+  if (state.syncSoftDelete.pharmacy_orders) {
+    const missing = unique.filter(id => !byId.has(id));
+    // A prior hard delete has no row to UPDATE. Retain its ID as a tombstone in
+    // the existing orders table so another offline client cannot reinsert it.
+    if (missing.length) {
+      const rows = missing.map(id => ({ id, room_key: state.syncConfig.roomKey, work_date: todayLocal(),
+        drug_name: '[삭제된 주문]', unit: '', qty: 1, order_mode: 'manual', wholesaler: '', approved: false,
+        status: '삭제됨', source_device: getDeviceId(), deleted_at: new Date().toISOString() }));
+      const { error } = await state.syncClient.from('pharmacy_orders').upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+      if (error) throw error;
+    }
+    const active = unique.filter(id => !byId.get(id)?.deleted_at);
+    if (active.length) {
+      const { error } = await syncedDeleteQuery('pharmacy_orders').in('id', active).eq('room_key', state.syncConfig.roomKey);
+      if (error) throw error;
+    }
+  } else if (existing.length) {
+    const { error } = await syncedDeleteQuery('pharmacy_orders').in('id', unique).eq('room_key', state.syncConfig.roomKey);
+    if (error) throw error;
+  }
+  const after = await readServerOrdersByIds(unique), confirmed = new Map(after.map(row => [row.id, row]));
+  if (unique.some(id => state.syncSoftDelete.pharmacy_orders ? !confirmed.get(id)?.deleted_at : confirmed.has(id)))
+    throw new Error('서버 삭제 반영을 확인하지 못했습니다. 삭제 요청을 보관하고 다시 동기화합니다.');
+}
+
 async function syncOrderRows(ids) {
-  if (!state.syncClient || !ids.length) return;
+  if (!state.syncClient || !ids.length) return [];
+  await reconcileServerOrderPresence(ids);
   const tombstones = currentOrderTombstones(),
     ordersById = new Map(state.orders.map((order) => [order.id, order]));
   for (const row of loadPendingOrderUpserts(state.syncConfig.roomKey))
     if (!ordersById.has(row.order.id)) ordersById.set(row.order.id, row.order);
+  const blocked = new Set(loadOrderOutboxState(state.syncConfig.roomKey).pending.filter(row => row.blockedMissing).map(row => row.order?.id));
   const rows = ids
-    .filter((id) => !tombstones.has(id))
+    .filter((id) => !tombstones.has(id) && !blocked.has(id))
     .map((id) => ordersById.get(id))
     .filter(Boolean)
     .map(orderToRow).map(row => serverTimedSyncRow('pharmacy_orders', row));
-  if (!rows.length) return;
+  if (!rows.length) return [];
   rows.forEach((row) => rememberLocalEcho('orders', row.id, row.updated_at));
   const { data, error } = await state.syncClient
     .from('pharmacy_orders')
     .upsert(rows, { onConflict: 'id' }).select('*');
   if (error) throw error;
+  const received = new Set((data || []).map(row => row.id));
+  if (rows.some(row => !received.has(row.id))) throw new Error('서버 주문 저장 응답이 누락됐습니다. 전송 큐를 유지합니다.');
   adoptServerWrites('orders', rows, data);
+  return [...received];
 }
 
 function flushPendingOrderSync() {
@@ -682,16 +761,12 @@ function flushPendingOrderSync() {
             .map((id) => [id, outboxById.get(id)?.revision])
             .filter(([, revision]) => revision),
         );
-      await syncOrderRows(upserts);
-      for (const id of acknowledgePendingOrderUpserts(sentRevisions))
-        state.syncPendingOrders.delete(id);
-      if (deletes.length) {
-        const { error } = await syncedDeleteQuery('pharmacy_orders')
-          .in('id', deletes)
-          .eq('room_key', state.syncConfig.roomKey);
-        if (error) throw error;
-      }
+      // Deletion is independent of, and must not be blocked by, an unrelated upsert failure.
+      await syncOrderDeletes(deletes);
       persistPendingOrderDeletes(deletes);
+      const written = new Set(await syncOrderRows(upserts));
+      for (const id of acknowledgePendingOrderUpserts(new Map([...sentRevisions].filter(([id]) => written.has(id)))))
+        state.syncPendingOrders.delete(id);
       return true;
     });
   state.syncOrderQueue = operation;
@@ -699,8 +774,8 @@ function flushPendingOrderSync() {
     () => waiters.forEach((resolve) => resolve(true)),
     (error) => {
       for (const id of upserts)
-        if (!currentOrderTombstones().has(id)) state.syncPendingOrders.add(id);
-      for (const id of deletes) state.syncPendingDeletes.add(id);
+        if (!currentOrderTombstones().has(id) && !loadOrderOutboxState(state.syncConfig.roomKey).pending.some(row => row.order?.id === id && row.blockedMissing)) state.syncPendingOrders.add(id);
+      for (const id of deletes) if (loadPendingOrderDeletes(state.syncConfig.roomKey).has(id)) state.syncPendingDeletes.add(id);
       persistPendingOrderDeletes();
       syncStatus('Offline');
       console.warn('Supabase 주문 동기화 실패', error.message);
@@ -819,6 +894,9 @@ async function performSyncNow() {
   try {
     const client = await ensureSyncClient(config);
     await ensureSyncFeatures(client);
+    await reconcileServerOrderPresence([...state.orders.map(order => order.id), ...loadPendingOrderUpserts(config.roomKey).map(row => row.order.id)]);
+    for (const id of currentOrderTombstones()) state.syncPendingDeletes.add(id);
+    persistPendingOrderDeletes();
     await flushPendingOrderSync();
     if (state.syncChannelRoom && state.syncChannelRoom !== config.roomKey)
       await removeRoomChannels(client, state.syncChannelRoom);
@@ -891,7 +969,7 @@ async function performSyncNow() {
       if (monthOrders !== null) {
         const orderById = new Map(state.orders.map((order) => [order.id, order])),
           productById = buildMasterIndex().byId;
-        state.monthOrders = (monthOrders || []).filter(row => !row.deleted_at).map((row) =>
+        state.monthOrders = (monthOrders || []).filter(row => !row.deleted_at && !currentOrderTombstones().has(row.id)).map((row) =>
           remoteOrder(row, orderById, productById),
         );
         state.monthOrdersKey = monthKey;

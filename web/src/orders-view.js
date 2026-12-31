@@ -265,7 +265,7 @@ function renderVendorCartGroups(orders) {
   const overall = summarizeOrderPrices(orders),
     overallSummary = $('cart-estimate-total');
   if (overallSummary)
-    overallSummary.innerHTML = `<strong class="cart-total-amount ${overall.total > 0 ? '' : 'is-zero'}">₩${Number(overall.total || 0).toLocaleString('ko-KR')}</strong>${overall.unknown ? ` <button type="button" class="missing-unit-price-trigger" data-open-missing-unit-prices aria-label="단가 미확인 ${overall.unknown}건 입력">· 단가 미확인 ${overall.unknown}건</button>` : ''}`;
+    overallSummary.innerHTML = `<strong class="cart-total-amount ${overall.total > 0 ? '' : 'is-zero'}">₩${Number(overall.total || 0).toLocaleString('ko-KR')}</strong>${overall.unknown ? ` <button type="button" class="missing-unit-price-trigger" data-open-missing-unit-prices title="클릭하면 단가 미확인 품목명·규격·거래처를 확인합니다" aria-label="단가 미확인 ${overall.unknown}건 입력">· 단가 미확인 ${overall.unknown}건</button>` : ''}`;
   if (!ORDER_SUPPLIERS.includes(selectedCartSupplier))
     selectedCartSupplier =
       groups.find((group) => group.orders.length)?.supplier || ORDER_SUPPLIERS[0];

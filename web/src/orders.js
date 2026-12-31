@@ -764,7 +764,9 @@ function cleanupPreviousCompletedOrders(candidates = []) {
     ),
     previous = [...previousById.values()];
   if (!previous.length) return 0;
-  deleteOrdersByIds(previous, '전날 완료 주문', { confirmDeletion: false, notify: false });
-  toast(`날짜가 바뀌어 전날 완료 주문 ${previous.length}건을 자동 삭제했습니다.`);
+  const hidden = new Set(previous.map(order => order.id));
+  state.orders = state.orders.filter(order => !hidden.has(order.id));
+  cacheOrders();
+  toast(`전날 완료 주문 ${previous.length}건을 오늘 목록에서 숨겼습니다. 서버 기록은 유지합니다.`);
   return previous.length;
 }

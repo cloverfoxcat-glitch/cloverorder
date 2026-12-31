@@ -1,6 +1,7 @@
 // Shared browser scope: order-entry. Built together as one classic script.
 
 function prepareIncomingOrder(order) {
+  order.syncLocalCreate = true;
   applySupplierRulesToOrders([order], null, { persist: false });
   if (orderCanEnterCart(order)) {
     order.status = '확정';
@@ -140,6 +141,12 @@ function moveOrderToIncomingPosition(order, incoming) {
 function processIncomingOrderQueue() {
   if (state.duplicatePending || !state.duplicateQueue.length) return;
   const order = state.duplicateQueue[0];
+  if (currentOrderTombstones().has(order.id)) {
+    state.duplicateQueue.shift();
+    persistIncomingOrderQueue();
+    processIncomingOrderQueue();
+    return;
+  }
   if (state.orders.some((item) => item.id === order.id)) {
     persistPendingOrderUpserts([], [], [order.id]);
     state.duplicateQueue.shift();

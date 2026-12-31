@@ -68,7 +68,8 @@ function loadOrderOutboxState(roomKey) {
 }
 
 function loadPendingOrderUpserts(roomKey) {
-  return loadOrderOutboxState(roomKey).pending.filter((row) => row.order?.id);
+  const deleted = loadOrderTombstones(roomKey);
+  return loadOrderOutboxState(roomKey).pending.filter((row) => row.order?.id && !row.blockedMissing && !deleted.has(row.order.id));
 }
 
 function loadLocalOrders(roomKey, tombstones) {
@@ -90,7 +91,8 @@ function loadLocalOrders(roomKey, tombstones) {
 }
 
 function loadIncomingOrderQueue(roomKey) {
-  const incoming = loadOrderOutboxState(roomKey).incoming.filter(order => order?.id).map(normalizeStoredOrder);
+  const deleted = loadOrderTombstones(roomKey);
+  const incoming = loadOrderOutboxState(roomKey).incoming.filter(order => order?.id && !deleted.has(order.id)).map(normalizeStoredOrder);
   for (const order of incoming) recordOrderArrival('incoming-restore', order, null, roomKey);
   return incoming;
 }
@@ -203,7 +205,7 @@ function persistPendingOrderUpserts(ids = [], deletedIds = [], completedIncoming
   const key = `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`,
     outbox = loadOrderOutboxState(state.syncConfig.roomKey),
     byId = new Map(
-      loadPendingOrderUpserts(state.syncConfig.roomKey).map((row) => [row.order.id, row]),
+      outbox.pending.filter(row => row.order?.id).map((row) => [row.order.id, row]),
     ),
     orderById = new Map(state.orders.map((order) => [order.id, order])),
     completed = new Set(completedIncomingIds);
@@ -211,13 +213,13 @@ function persistPendingOrderUpserts(ids = [], deletedIds = [], completedIncoming
   for (const id of ids) {
     const order = orderById.get(id);
     if (order && !currentOrderTombstones().has(id))
-      byId.set(id, { id, revision: crypto.randomUUID(), order: { ...order } });
+      byId.set(id, { id, revision: crypto.randomUUID(), ...(byId.get(id)?.blockedMissing ? { blockedMissing: true } : {}), order: { ...order } });
   }
   localStorage.setItem(
     key,
     JSON.stringify({
       pending: [...byId.values()],
-      incoming: outbox.incoming.filter((order) => !completed.has(order.id)),
+      incoming: outbox.incoming.filter((order) => !completed.has(order.id) && !currentOrderTombstones().has(order.id)),
     }),
   );
 }
@@ -225,7 +227,7 @@ function persistPendingOrderUpserts(ids = [], deletedIds = [], completedIncoming
 function acknowledgePendingOrderUpserts(revisions) {
   const key = `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`,
     outbox = loadOrderOutboxState(state.syncConfig.roomKey),
-    records = loadPendingOrderUpserts(state.syncConfig.roomKey),
+    records = outbox.pending,
     removed = new Set();
   const remaining = records.filter((row) => {
     if (revisions.get(row.order.id) !== row.revision) return true;
@@ -262,26 +264,33 @@ function markOrdersDeleted(ids) {
     );
   }
   state.orders = state.orders.filter((order) => !tombstones.has(order.id));
+  state.monthOrders = state.monthOrders.filter((order) => !tombstones.has(order.id));
+  state.duplicateQueue = state.duplicateQueue.filter(order => !tombstones.has(order.id));
+  for (const id of tombstones) state.syncPendingOrders.delete(id);
+  persistPendingOrderUpserts([], [...tombstones]);
+  // Persist removal now, including an interrupted tab close during a resync.
+  clearTimeout(orderCacheSaveTimer);
+  localStorage.setItem(`${ORDER_CACHE_PREFIX}${state.syncConfig.roomKey}`, JSON.stringify(state.orders));
   return tombstones;
 }
 
 function receiveOrderTombstones(ids) {
-  let changed = false;
-  for (const id of ids || [])
-    if (id && !state.orderTombstones.has(id)) {
-      state.orderTombstones.add(id);
-      changed = true;
-    }
-  if (changed) state.orderSnapshotGeneration++;
-  state.orders = state.orders.filter((order) => !state.orderTombstones.has(order.id));
-  try {
-    persistPendingOrderUpserts([], ids || []);
-  } catch (error) {
-    console.warn('[CloverOrder Orders] outbox tombstone cleanup failed', error);
-  }
-  for (const id of ids || []) state.syncPendingOrders.delete(id);
-  cacheOrders();
+  markOrdersDeleted(ids || []);
   refreshOrders();
+}
+
+// Legacy queued writes have no reliable "new unsent" provenance. Preserve their
+// data for recovery, but never recreate a server-missing ID from an old outbox.
+function quarantineMissingOrderUpserts(ids) {
+  const blocked = new Set(ids), key = `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`,
+    outbox = loadOrderOutboxState(state.syncConfig.roomKey);
+  localStorage.setItem(key, JSON.stringify({ ...outbox, pending: outbox.pending.map(row =>
+    blocked.has(row.order?.id) ? { ...row, blockedMissing: true } : row) }));
+  state.orders = state.orders.filter(order => !blocked.has(order.id));
+  for (const id of blocked) state.syncPendingOrders.delete(id);
+  clearTimeout(orderCacheSaveTimer);
+  localStorage.setItem(`${ORDER_CACHE_PREFIX}${state.syncConfig.roomKey}`, JSON.stringify(state.orders));
+  if (blocked.size) toast(`서버에 없는 이전 전송 ${blocked.size}건은 자동 복원을 보류했습니다. 원본은 이 기기에 보관했습니다.`);
 }
 
 function persistPendingOrderDeletes(removedIds = []) {

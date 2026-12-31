@@ -983,3 +983,46 @@ test('중단 작업 조회가 unknown이어도 원래 실패 원문을 공통 �
   assert.match(run(`state.orders[0].extensionMessage`),/저장된 기준 수량과 실제 수량 증가 불일치/);
   assert.equal(run(`state.orders[0].cartedAt`),undefined);
 });
+
+test('삭제 동기화: 원격 삭제는 캐시·전송 큐·스캔 대기에서도 즉시 제거',()=>{
+  const {run,json,storage}=app();
+  run(`saveOrders(state.orders.map(o=>o.id));state.duplicateQueue=[{...state.orders[0]}];persistIncomingOrderQueue();state.monthOrders=[{...state.orders[0]}];applyOrderEventNow({eventType:'UPDATE',new:{id:'order-0',room_key:state.syncConfig.roomKey,deleted_at:'2026-12-31T00:00:00Z'}});`);
+  assert.deepEqual(json('state.orders.map(o=>o.id)'),['order-1']);
+  assert.deepEqual(json('loadPendingOrderUpserts(state.syncConfig.roomKey).map(r=>r.order.id)'),['order-1']);
+  assert.deepEqual(json('loadOrderOutboxState(state.syncConfig.roomKey).incoming'),[]);
+  assert.deepEqual(json('state.monthOrders'),[]);
+  assert.deepEqual(JSON.parse(storage.get('cloverorder.orders.cache.v1:clover')).map(o=>o.id),['order-1']);
+  run(`mergeOrderRows([{id:'order-0',drug_name:'아셀리온캡슐 100mg',unit:'30C',qty:1,work_date:todayLocal(),status:'확정'}]);`);
+  assert.deepEqual(json('state.orders.map(o=>o.id)'),['order-1']);
+});
+
+test('삭제 동기화: 서버 부재는 제거하되 새 미전송은 유지하고 출처 불명 옛 큐는 원본 보관',async()=>{
+  const {run,json,storage}=app();
+  run(`state.orders[0].syncServerUpdatedAt='2026-12-30T00:00:00Z';state.orders[1].syncLocalCreate=true;state.orders.push({...state.orders[0],id:'legacy',syncServerUpdatedAt:''});saveOrders(state.orders.map(o=>o.id));state.orders.push({...state.orders[0],id:'future-cache',updatedAt:'2099-01-01T00:00:00Z'});readServerOrdersByIds=async()=>[];`);
+  await run(`reconcileServerOrderPresence(['order-0','order-1','legacy','future-cache'])`);
+  assert.deepEqual(json('state.orders.map(o=>o.id)'),['order-1']);
+  assert.deepEqual(json('loadPendingOrderUpserts(state.syncConfig.roomKey).map(r=>r.order.id)'),['order-1']);
+  assert.equal(run(`loadOrderOutboxState(state.syncConfig.roomKey).pending.find(r=>r.order.id==='legacy').blockedMissing`),true);
+  assert.deepEqual(JSON.parse(storage.get('cloverorder.orders.cache.v1:clover')).map(o=>o.id),['order-1']);
+  run(`state.orders=loadLocalOrders(state.syncConfig.roomKey,currentOrderTombstones());`);
+  assert.deepEqual(json('state.orders.map(o=>o.id)'),['order-1']);
+});
+
+test('삭제 동기화: 무효 UPDATE는 성공 처리하지 않고 다른 저장 실패에도 완료된 삭제는 유지',async()=>{
+  const {run,json}=app();
+  run(`state.syncClient={from:()=>({update:()=>({in:()=>({eq:async()=>({error:null})})})})};state.syncSoftDelete.pharmacy_orders=true;readServerOrdersByIds=async()=>[{id:'deleted',deleted_at:null}];`);
+  await assert.rejects(run(`syncOrderDeletes(['deleted'])`),/서버 삭제 반영/);
+  run(`globalThis.operations=[];ensureSyncFeatures=async()=>{};syncOrderDeletes=async ids=>operations.push(['delete',...ids]);syncOrderRows=async()=>{operations.push(['upsert']);throw Error('저장 실패');};state.syncPendingDeletes.add('deleted');persistPendingOrderDeletes();state.syncPendingOrders.add('order-0');`);
+  await assert.rejects(run('flushPendingOrderSync()'),/저장 실패/);
+  assert.deepEqual(json('operations'),[['delete','deleted'],['upsert']]);
+  assert.deepEqual(json('[...loadPendingOrderDeletes(state.syncConfig.roomKey)]'),[]);
+  assert.equal(run(`state.syncPendingOrders.has('order-0')`),true);
+});
+
+test('삭제 동기화: 전날 완료는 오늘 화면에서만 숨기고 서버 삭제·삭제표시는 만들지 않음',()=>{
+  const {run,json}=app();
+  run(`todayLocal=()=> '2026-12-31';Object.assign(state.orders[0],{workDate:'2026-12-30',cartedAt:'2026-12-30'});state.orders[1].workDate=todayLocal();deleteOrdersByIds=()=>{throw Error('자동 서버 삭제 금지');};cleanupPreviousCompletedOrders();`);
+  assert.deepEqual(json('state.orders.map(o=>o.id)'),['order-1']);
+  assert.deepEqual(json('[...currentOrderTombstones()]'),[]);
+  assert.deepEqual(json('[...state.syncPendingDeletes]'),[]);
+});
