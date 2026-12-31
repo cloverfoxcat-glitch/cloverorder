@@ -236,7 +236,7 @@
     };
     const containerOf=order=>{
       const explicit=geoInfo({name:order.name,pack:order.pack},order,{provisional:true}).wanted.container;
-      return explicit||order.comparisonContainer||order.preferredContainer||'';
+      return explicit||order.comparisonContainer||(order.preferredContainer==='any'?'':order.preferredContainer)||'';
     };
     const catalogOrder=order=>({...order,pack:containerOf(order)&&!geoInfo({name:order.name,pack:order.pack},order,{provisional:true}).wanted.container?`${order.pack} ${containerOf(order)}`:order.pack});
     const manufacturerKey=value=>String(value||'').normalize('NFKC').split(/[([]/,1)[0].replace(/주식회사|㈜|제약|약품|\s/g,'').toLowerCase();
@@ -261,14 +261,15 @@
         return {...item,catalog:{sourceName:item.catalog?.sourceName||item.name,sourcePack:item.catalog?.sourcePack||item.rawPack||item.pack,company:item.company||item.catalog?.company||'',container:info.container,strengthOmitted:info.strengthMissing,observedStrengths:doses,rule:info.strengthMissing?'strength_omitted_single_match':'exact_catalog_match'}};
       }).filter(Boolean);
       const candidates=infos.map(({item,info})=>({...summary(item),container:info.container,excludedReason:info.reason||(order.manufacturer&&item.company&&manufacturerKey(order.manufacturer)!==manufacturerKey(item.company)?'제조사 불일치':''),...(prepared.find(row=>row.catalog?.sourceName===item.name&&row.catalog?.sourcePack===(item.rawPack||item.pack))?.catalog?.strengthOmitted?{matchRule:'strength_omitted_single_match'}:{})}));
-      const base={status:'ok',kind:items.length?'pack_unavailable':'empty',rawRowCount:options.rawCount??items.length,parsedRowCount:items.length,candidates};
+      const desired=containerOf(order),otherContainerInStock=!!desired&&infos.some(({item,info})=>info.container&&info.container!==desired&&info.pack===info.wanted.pack&&(info.base===info.wanted.base||info.exactCode)&&(!info.wanted.strength||!info.strength||info.wanted.strength===info.strength)&&(!info.strengthMissing||observed.every(dose=>dose===info.wanted.strength))&&(!order.manufacturer||!item.company||manufacturerKey(order.manufacturer)===manufacturerKey(item.company))&&Number(item.stock)>0&&item.orderable!==false);
+      const base={status:'ok',kind:items.length?'pack_unavailable':'empty',rawRowCount:options.rawCount??items.length,parsedRowCount:items.length,candidates,otherContainerInStock};
       if(strengthAmbiguous)return {error:'후보 확인 필요: 함량 생략 행과 다른 함량 후보가 함께 있습니다.',check:{...base,status:'failed',kind:'strength_ambiguous'}};
       if(!prepared.length){if((options.rawCount??items.length)>0&&!items.some(item=>item.name&&item.pack))return {error:'읽기 실패: 상품 행 텍스트·규격 없음',check:{...base,status:'failed',kind:'read_failed'}};return {error:items.length?'해당 규격 또는 안전한 품명 후보 없음':'검색0건',check:base};}
       const groups=new Map();for(const item of prepared){const key=item.catalog.container;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
       const results=[...groups.values()].map(group=>select(group,{...order,catalogPolicy:0,...(options.pricePending?{comparisonSelection:null}:{})},options)),failed=results.find(result=>result.check.status==='failed'),eligible=results.filter(result=>result.item);
-      if(failed)return {...failed,check:{...failed.check,candidates}};
+      if(failed)return {...failed,check:{...failed.check,candidates,otherContainerInStock}};
       if(eligible.length>1)return {error:'기본 용기 지정 필요: 병(B) / PTP(P) 후보를 분리 확인하세요.',check:{...base,kind:'container_options',containerOptions:eligible.map(result=>({...summary(result.item),codeLookupEmpty:order.comparisonCodeEmpty===true}))}};
-      const result=eligible[0]||results[0];return {...result,check:{...result.check,candidates,containerOptions:eligible.map(result=>summary(result.item))}};
+      const result=eligible[0]||results[0];return {...result,check:{...result.check,candidates,otherContainerInStock,containerOptions:eligible.map(result=>summary(result.item))}};
     }
     const identity=(item,order)=>{
       if(item.catalog)return catalogIdentity(item,order);

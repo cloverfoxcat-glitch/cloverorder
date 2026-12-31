@@ -726,10 +726,10 @@ test('TJP 다른 AJAX 완료·과거 null·기존 코드 행은 새 검색 응�
 });
 
 
-test('후시메드 코드·규격을 유지한 명시 일반약 요청은 네 곳 견적 후 최저가 한 곳만 담음',async()=>{
+test('용기 무관을 명시한 일반약 요청은 코드·규격을 유지해 네 곳 견적 후 최저가 한 곳만 담음',async()=>{
   const bg=backgroundMatcher();
   bg.evaluate(`globalThis.calls=[];processJobOriginal=processJob;processJob=async()=>new Promise(()=>{});`);
-  const queued=await bg.queueOrders([{id:'otc-item',name:'후시메드연고 10g',code:'643600832',pack:'10g',quantity:1,supplier:'티제이팜',lowestPriceCompare:true}],1);
+  const queued=await bg.queueOrders([{id:'otc-item',name:'후시메드연고 10g',code:'643600832',pack:'10g',quantity:1,supplier:'티제이팜',lowestPriceCompare:true,preferredContainer:'any'}],1);
   const job=bg.state().jobs.find(job=>job.id===queued.jobId);assert.equal(job.compareOrders.length,1);assert.equal(job.groups.length,0);
   bg.evaluate(`processGroup=async(jobId,groupId)=>{const state=await readState(),job=state.jobs.find(job=>job.id===jobId),group=job.groups.find(group=>group.id===groupId),item=group.orders[0];calls.push({supplier:group.supplier,quote:!!group.quoteOnly,code:item.code,pack:item.pack});if(group.quoteOnly){const price=({'신덕':1400,'지오팜':1000,'티제이팜':950,'백제약품':1200})[group.supplier];return{quotes:[{supplier:group.supplier,price,stockAvailable:10,selection:{name:item.name,code:item.code,pack:item.pack,price,stock:10}}],comparisonChecks:[{orderId:item.id,status:'ok',kind:'offer'}]};}await mutateGroup(jobId,groupId,g=>Object.assign(g.orders[0],{status:'carted',cartConfirmed:true,cartProof:{kind:'quantity_delta',code:item.code,pack:item.pack,quantity:item.quantity},executionVersion:'0.1.61'}));return {ok:true};};`);
   await bg.evaluate(`processJobOriginal('${queued.jobId}')`);
@@ -1341,16 +1341,18 @@ async function catalogCompareFixture(rows,overrides={}){
 }
 const catalogBottle={name:'신규복합검증정(B)',pack:'500T/B',company:'제약사',stock:16,price:106940};
 
-test('공통 0.1.76: 500T/B·500T/P는 수량/용기로 정규화, 10T 제외, 유일 재고 자동·복수 용기 보류·기본 용기 적용',async()=>{
+test('공통 0.1.77: 용기 미지정은 유일 재고도 보류, 지정/무관 설정과 같은 수량 검증 유지',async()=>{
   const rows=[catalogBottle,{...catalogBottle,name:'신규복합검증정(P)',pack:'500T/P',stock:0,price:110000},{...catalogBottle,pack:'10T',price:1}];
   const unique=await catalogCompareFixture({'신덕':rows});await unique.compareSupplierPrices('job',unique.state().jobs[0].compareOrders[0]);
-  const done=unique.state().jobs[0].compareOrders[0];assert.equal(done.status,'carted');assert.equal(done.priceComparison.price,106940);assert.equal(done.comparisonContainer,'bottle');
+  assert.equal(unique.state().jobs[0].compareOrders[0].failureKind,'container_required');assert.equal(unique.evaluate('calls.some(c=>!c.quoteOnly)'),false);
+  const specified=await catalogCompareFixture({'신덕':rows},{preferredContainer:'bottle'});await specified.compareSupplierPrices('job',specified.state().jobs[0].compareOrders[0]);
+  const done=specified.state().jobs[0].compareOrders[0];assert.equal(done.status,'carted');assert.equal(done.priceComparison.price,106940);assert.equal(done.comparisonContainer,'bottle');
   assert.equal(matcher.comparison.pack('500T/B'),matcher.comparison.pack('500정 병'));assert.notEqual(matcher.comparison.pack('500T/B'),matcher.comparison.pack('500T/P'));
   const other={...catalogBottle,name:'신규복합검증정(P)',pack:'500T/P',stock:5,price:100000};
-  for(const preferredContainer of ['', 'bottle']){
+  for(const preferredContainer of ['', 'bottle','any']){
     const bg=await catalogCompareFixture({'신덕':[catalogBottle],'티제이팜':[other]},{preferredContainer});await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);const o=bg.state().jobs[0].compareOrders[0];
     if(!preferredContainer){assert.equal(o.failureKind,'container_required');assert.match(o.message,/병\(B\).*PTP\(P\)/);assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);}
-    else{assert.equal(o.status,'carted');assert.equal(o.supplier,'신덕');}
+    else{assert.equal(o.status,'carted');assert.equal(o.supplier,preferredContainer==='any'?'티제이팜':'신덕');}
   }
   assert.equal(matcher.comparison.confirms({rows:[]},{rows:[{name:catalogBottle.name,code:'',pack:'500T',rawPack:'500T/B',quantity:1}]},done),true);
   assert.equal(matcher.comparison.confirms({rows:[]},{rows:[{name:'신규복합검증정(P)',code:'',pack:'500T',rawPack:'500T/P',quantity:1}]},done),false);
@@ -1411,6 +1413,17 @@ test('공통 0.1.76: 비교/add 동일 주문 잠금과 stale searching 정리, 
   await uncertain.evaluate(`(async()=>{const s=await readState();s.jobs=[{id:'attempted',groups:[],compareOrders:[{...oldOrder,status:'searching',comparisonCartAttempted:true}]}];await writeState(s);})()`);
   await assert.rejects(uncertain.queueOrders([order],1),/이전 비교 담기 시도 확인 필요/);assert.equal(uncertain.state().jobs.length,1);
   uncertain.evaluate('processJob=async()=>{}');const acknowledged=await uncertain.queueOrders([{...order,cartAbsenceConfirmedAt:Date.now()}],1);assert.equal(acknowledged.ok,true);
+});
+
+
+test('공통 0.1.77: 지정 용기 품절은 타 용기 재고를 안내하고 대체 담기 금지',async()=>{
+  const ptp={...catalogBottle,name:'신규복합검증정(P)',pack:'500T/P',stock:5};
+  for(const preferredContainer of ['ptp','bottle']){
+    const rows=preferredContainer==='ptp'?[catalogBottle,{...ptp,stock:0}]:[{...catalogBottle,stock:0},ptp];
+    const bg=await catalogCompareFixture({'신덕':rows},{preferredContainer});await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);
+    const o=bg.state().jobs[0].compareOrders[0];assert.equal(o.failureKind,'specified_container_out_of_stock');assert.match(o.message,/지정 용기 품절\(타 용기 재고 있음\)/);assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);
+  }
+  const wrongSize=await catalogCompareFixture({'신덕':[{...catalogBottle,pack:'10T'}]},{preferredContainer:'ptp'});await wrongSize.compareSupplierPrices('job',wrongSize.state().jobs[0].compareOrders[0]);assert.doesNotMatch(wrongSize.state().jobs[0].compareOrders[0].message,/타 용기 재고 있음/);
 });
 
 async function main(){

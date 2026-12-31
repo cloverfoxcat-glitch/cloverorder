@@ -265,7 +265,7 @@ function normalizePackSettings(value) {
         ? entry.orderType
         : '',
       lowestPriceCompare: !!entry.lowestPriceCompare,
-      defaultContainer: ['bottle','ptp'].includes(entry.defaultContainer) ? entry.defaultContainer : '',
+      defaultContainer: ['bottle','ptp','any'].includes(entry.defaultContainer) ? entry.defaultContainer : '',
       barcodes,
     };
   }

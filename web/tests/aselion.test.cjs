@@ -1103,7 +1103,7 @@ test('공통 비교 분류·전달: 팔팔정·액티피드정·신규 품목은
   assert.equal(run(`orderNeedsLowestPriceCompare({...state.orders[3],productId:'insured-master'})`),true);
   run(`state.master=[normalizeProduct({id:'container-product',name:'신규용기검증정',code:'',packs:['500T'],packSettings:{'500T':{defaultContainer:'bottle'}}})];state.orders=[{id:'container-order',productId:'container-product',name:'신규용기검증정',code:'',pack:'500T',quantity:1,supplier:'신덕',workDate:todayLocal(),status:'확정'}];`);
   await run('sendCartOrders(state.orders)');
-  assert.equal(run('commonPayload.orders[0].preferredContainer'),'bottle');assert.equal(run('commonPayload.orders[0].allowUniqueContainer'),true);
+  assert.equal(run('commonPayload.orders[0].preferredContainer'),'bottle');assert.equal(run('commonPayload.orders[0].allowUniqueContainer'),false);
   assert.equal(run("normalizePackSettings(state.master[0].packSettings)['500T'].defaultContainer"),'bottle');
 
 });
@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.76')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.77')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1156,4 +1156,15 @@ test('비교 진단은 빈 중간 신호·서버 재조회 후에도 성공 후�
   assert.equal(JSON.stringify(diagnostic).includes('PRIVATE_VALUE'),false);
   run(`state.orders[0].pack='100T';state.orders[0].comparisonDiagnostics=[];`);
   assert.deepEqual(json('comparisonDiagnosticsFor(state.orders[0])'),[]);
+});
+
+
+test('0.1.77 기본 용기는 품목+포장 수량별 보존·전달하며 미지정과 무관은 구분',async()=>{
+  const {run,json}=app();run(`
+    state.master=[normalizeProduct({id:'a',name:'신규검증정',code:'',packs:['30T','300T'],packSettings:{'30T':{defaultContainer:'ptp'},'300T':{defaultContainer:'any'}}}),normalizeProduct({id:'b',name:'다른검증정',code:'',packs:['30T'],packSettings:{'30T':{defaultContainer:'bottle'}}})];
+    globalThis.saved=JSON.stringify(state.master);state.master=JSON.parse(saved).map(normalizeProduct);
+    state.orders=[['a','30T'],['a','300T'],['b','30T'],['a','500T']].map(([productId,pack],i)=>({id:'scope-'+i,productId,name:state.master.find(p=>p.id===productId).name,code:'',pack,quantity:1,supplier:'신덕',status:'확정',workDate:todayLocal()}));ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentScope=m;
+  `);
+  await run('sendCartOrders(state.orders)');assert.deepEqual(json('sentScope.orders.map(o=>o.preferredContainer)'),['ptp','any','bottle','']);assert.equal(run('sentScope.orders.some(o=>o.allowUniqueContainer)'),false);
+  assert.equal(run("packSettingsFor(state.master[0],'30T').defaultContainer"),'ptp');assert.equal(run("packSettingsFor(state.master[0],'300T').defaultContainer"),'any');
 });
