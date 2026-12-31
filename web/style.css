@@ -4136,14 +4136,29 @@ body[data-device-mode="mobile"] .step-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 0 0 auto;
+  flex: 0 0 202px;
+  width: 202px;
   margin-left: 0;
 }
 .tabs .nav-top-actions .icon-button {
+  flex: 0 0 34px;
   width: 34px;
   height: 34px;
 }
 .tabs .nav-top-actions .local-badge {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+}
+.tabs .nav-top-actions .local-badge i {
+  flex: 0 0 7px;
+}
+.tabs .nav-top-actions #local-badge-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tabs .nav-desktop-barcode-entry {
@@ -4163,13 +4178,16 @@ body[data-device-mode="mobile"] .step-row {
 }
 @media (max-width: 760px) {
   .tabs .nav-top-actions .local-badge {
-    display: inline;
+    display: flex;
     font-size: 9px;
   }
   .tabs .nav-top-actions {
+    flex-basis: 156px;
+    width: 156px;
     gap: 5px;
   }
   .tabs .nav-top-actions .icon-button {
+    flex-basis: 32px;
     width: 32px;
     height: 32px;
   }
