@@ -15,6 +15,7 @@
   let tjpQueuePromise=Promise.resolve();
   let upharmSearchSequence=0,upharmProbeCache=null,upharmProbeAt=0;
   const TJP_SEARCH_TIMEOUT_MS=6000;
+  const TJP_COMPARISON_TIMEOUT_MS=30000,TJP_COMPARISON_IDLE_MS=15000;
   const tjpStoppedSearches=previousListener?.tjpStoppedSearches||new Map();
   runtime.tjpStoppedSearches=tjpStoppedSearches;
   let activeTjpSearch=null;
@@ -33,13 +34,14 @@
     if(/장바구니.*(?:담았습니다|담겼습니다|추가되었습니다|추가됐습니다|담기.*완료|추가.*완료)/i.test(message)&&!/실패|불가|오류|못|않|없/.test(message))return;
     // Delivery information is not a failed add; quantity evidence still decides completion.
     if(/^https?:\/\/(?:www\.)?ibjp\.co\.kr$/i.test(location.origin)&&/^광역\s*주문\s*상품의\s*경우\s*배송에\s*2일\s*이내\s*소요될\s*수\s*있습니다[.!]?$/u.test(message))return;
+    if(activeDialogCapture.commonComparison&&/^https?:\/\/(?:www\.)?tjp\.co\.kr$/i.test(location.origin)&&tjpBusyNotice(message))return;
     activeDialogCapture.messages.push(message);activeDialogCapture.resolve(message);
   };
   window.addEventListener('message',dialogListener);
   runtime.dispose=()=>{window.removeEventListener?.('message',dialogListener);activeTjpCartWaitCleanup?.(false);};
   function rearmDialogCapture(order) {
     let resolve;const signal=new Promise(done=>{resolve=done;});
-    activeDialogCapture={orderId:order.id,startedAt:Date.now(),messages:[],signal,resolve};
+    activeDialogCapture={orderId:order.id,commonComparison:order.commonComparison===true,startedAt:Date.now(),messages:[],signal,resolve};
   }
   function visibleVendorAlertText(root=document) {
     return [...root.querySelectorAll('[role="alert"],[role="dialog"],.modal.show,.modal.in,.toast.show,[class*="notification"]')]
@@ -443,8 +445,16 @@
     const detail=String(error?.message||error||'로딩 오류');
     return detail.startsWith('티제이팜 검색 미확인 · 동일 탭 재검색 차단')?detail:`티제이팜 검색 미확인 · 동일 탭 재검색 차단 · ${detail}`;
   }
+  function tjpBusyNotice(text){return /^조회\s*중(?:입니다)?[.!…\s]*(?:잠시(?:만)?\s*기다려\s*주(?:세요|십시오)[.!\s]*)?$/i.test(String(text||'').trim());}
+  function tjpSearchAlertPending(){
+    if(!activeTjpSearch?.commonComparison){assertNoActiveSearchAlert();return false;}
+    const alerts=visibleVendorAlertText().split(' · ').filter(Boolean),pending=alerts.filter(tjpBusyNotice);
+    if(alerts.some(text=>!tjpBusyNotice(text)))assertNoActiveSearchAlert();
+    return pending.length>0;
+  }
   function tjpSearchTimeout() {
-    const error=new Error('티제이팜 검색 미확인 · 동일 탭 재검색 차단 · Loading/조회중 6초 타임아웃');
+    const seconds=activeTjpSearch?.commonComparison?(activeTjpSearch.searchClicked?30:15):6;
+    const error=new Error(`티제이팜 검색 미확인 · 동일 탭 재검색 차단 · Loading/조회중 ${seconds}초 타임아웃`);
     error.panelBefore=activeTjpSearch?.panelBefore||tjpProductPanelSnapshot();
     error.panelAfter=tjpProductPanelSnapshot();
     return error;
@@ -483,17 +493,17 @@
     return {searchField,nameField,searchButton:query('#search_div_1 button')};
   }
   async function waitForTjpOverlayClear(timeoutMs=TJP_SEARCH_TIMEOUT_MS) {
-    const deadline=Date.now()+Math.min(TJP_SEARCH_TIMEOUT_MS,Math.max(0,timeoutMs));let clearSince=0;
+    const deadline=Date.now()+Math.max(0,timeoutMs);let clearSince=0;
     while(Date.now()<deadline){
-      assertNoActiveSearchAlert();
+      const alertPending=tjpSearchAlertPending();
       const probe=await readTjpProbe(false,null,deadline-Date.now());
       if(Date.now()>=deadline)throw tjpSearchTimeout();
-      if(tjpSearchBusy(probe))clearSince=0;
+      if(alertPending||tjpSearchBusy(probe))clearSince=0;
       else if(!clearSince)clearSince=Date.now();
       else if(Date.now()-clearSince>=700)return probe;
       await sleep(Math.min(100,Math.max(0,deadline-Date.now())));
     }
-    throw new Error(`티제이팜 검색 미확인 · 동일 탭 재검색 차단 · 6초 검색 전 요청 안정화 시간초과 (#overlay_1 표시 ${visible(query('#overlay_1'))?'있음':'없음'} · 실제 요청 ${tjpProbeCache?.jqueryActive??'미확인'} · 표 처리 ${tjpProbeCache?.processing===true?'진행중':tjpProbeCache?.tableKnown?'대기':'미확인'})`);
+    throw new Error(`티제이팜 검색 미확인 · 동일 탭 재검색 차단 · ${Math.round(timeoutMs/1000)}초 검색 전 요청 안정화 시간초과 (#overlay_1 표시 ${visible(query('#overlay_1'))?'있음':'없음'} · 실제 요청 ${tjpProbeCache?.jqueryActive??'미확인'} · 표 처리 ${tjpProbeCache?.processing===true?'진행중':tjpProbeCache?.tableKnown?'대기':'미확인'})`);
   }
   function tjpFreshResponse(probe,before){
     return Number(probe?.responseSequence)>Number(before?.responseSequence)||
@@ -519,7 +529,7 @@
       throw new Error(`티제이팜 검색 응답 오류 (HTTP ${response.status||'미확인'} · ${response.kind==='null'?'JSON null':response.kind==='invalid_json'?'유효하지 않은 JSON':'요청 실패'}) · 검색건수 미확인`);
   }
   async function waitForTjpSearch(previousSignature,order,timeoutMs=TJP_SEARCH_TIMEOUT_MS,{beforeProbe=null,didMutate=()=>false}={}) {
-    const deadline=Date.now()+Math.min(TJP_SEARCH_TIMEOUT_MS,Math.max(0,timeoutMs));let lastSignature=null,stablePasses=0;
+    const deadline=Date.now()+Math.min(order?.commonComparison?TJP_COMPARISON_TIMEOUT_MS:TJP_SEARCH_TIMEOUT_MS,Math.max(0,timeoutMs));let lastSignature=null,stablePasses=0;
     while(Date.now()<deadline){
       const probe=await readTjpProbe(false,null,deadline-Date.now());
       if(Date.now()>=deadline)throw tjpSearchTimeout();
@@ -528,9 +538,9 @@
       });
       if(tjpFreshResponse(probe,beforeProbe)&&tjpCompletedEmptyResponse(probe)||emptyConfirmed)return {...probe,emptyResponseConfirmed:true};
       assertTjpSearchResponse(probe,beforeProbe);
-      assertNoActiveSearchAlert();
+      const alertPending=tjpSearchAlertPending();
       const signature=tjpTableSignature(),fresh=tjpFreshResponse(probe,beforeProbe);
-      if(!tjpSearchBusy(probe)&&fresh&&(signature!==previousSignature||didMutate()||probe.response?.kind==='array')){
+      if(!alertPending&&!tjpSearchBusy(probe)&&fresh&&(signature!==previousSignature||didMutate()||probe.response?.kind==='array')){
         stablePasses=signature===lastSignature?stablePasses+1:0;
         if(stablePasses>=2)return probe;
       }else stablePasses=0;
@@ -541,25 +551,26 @@
   async function searchTjpProducts(queryText,order) {
     const key=tjpSearchKey(order),stopped=tjpStoppedSearches.get(key);
     if(stopped)throw new Error(stopped.message);
-    const deadline=Date.now()+TJP_SEARCH_TIMEOUT_MS;
-    activeTjpSearch={panelBefore:tjpProductPanelSnapshot()};
+    let deadline=Date.now()+(order.commonComparison?TJP_COMPARISON_IDLE_MS:TJP_SEARCH_TIMEOUT_MS);
+    activeTjpSearch={panelBefore:tjpProductPanelSnapshot(),commonComparison:order.commonComparison===true,searchClicked:false};
     searchDiagnostics.set(order.id,{supplier:'티제이팜',term:queryText,count:null,phase:'검색 화면 준비'});
     try{
       await waitForVendorSearchReady('tjp-darami',Math.max(0,deadline-Date.now()));
-      assertNoActiveSearchAlert();
+      tjpSearchAlertPending();
       const view=query('input[name="radio_view"][value="1"]');
       if(view&&!view.checked){view.click();await sleep(Math.min(150,Math.max(0,deadline-Date.now())));}
       const {nameField,searchField,searchButton}=tjpSearchControls();
       if(!nameField||!searchField||!searchButton||!visible(searchField)||!visible(searchButton)||searchButton.disabled)throw new Error('티제이팜 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
       searchDiagnostics.set(order.id,{supplier:'티제이팜',term:queryText,count:null,phase:'검색 전 요청 안정화'});
       await waitForTjpOverlayClear(deadline-Date.now());
+      if(order.commonComparison)deadline=Date.now()+TJP_COMPARISON_TIMEOUT_MS;
       const beforeProbe=await readTjpProbe(true,queryText,deadline-Date.now());
       if(Date.now()>=deadline)throw tjpSearchTimeout();
       if(nameField!==searchField)setField(nameField,'');setField(searchField,queryText);
       activeTjpSearch.panelBefore=tjpProductPanelSnapshot();
       const previousSignature=tjpTableSignature();activeTjpSearch.observer=observeMutations(query('#table_id_1'),{attributes:false});
       searchDiagnostics.set(order.id,{supplier:'티제이팜',term:queryText,count:null,phase:'검색 후 결과 대기'});
-      searchButton.click();
+      activeTjpSearch.searchClicked=true;searchButton.click();
       const response=await waitForTjpSearch(previousSignature,order,deadline-Date.now(),{beforeProbe,didMutate:()=>activeTjpSearch.observer.changed});
       if(response.emptyResponseConfirmed)return {rows:[],empty:true};
       const rows=tjpRows().filter(row=>row.querySelectorAll(':scope > td').length>=8);
@@ -568,7 +579,8 @@
     }catch(error){
       if(Matcher.transientSearchFailure(error)){
         const detail=tjpStoppedDetail(error);
-        tjpStoppedSearches.set(key,{message:detail,panelBefore:activeTjpSearch?.panelBefore});throw new Error(detail);
+        tjpStoppedSearches.set(key,{message:detail,panelBefore:activeTjpSearch?.panelBefore});
+        const stoppedError=new Error(detail);stoppedError.tjpResetRequired=order.commonComparison===true&&activeTjpSearch?.searchClicked===false;throw stoppedError;
       }
       throw error;
     }finally{activeTjpSearch?.observer?.disconnect();activeTjpSearch=null;}
@@ -722,6 +734,7 @@
           if(!tjpStoppedSearches.has(tjpSearchKey(order)))tjpStoppedSearches.set(tjpSearchKey(order),{message:detail,panelBefore:tjpProductPanelSnapshot()});
           activeDialogCapture=null;
           await report(message,order,'manual_review',detail);
+          if(message.quoteOnly&&order.commonComparison&&error.tjpResetRequired){message.tjpComparisonResetRequired=true;break;}
           continue;
         }
         await report(message,order,'manual_review',`${error.message||'티제이팜 처리 중 오류'} · 수동 확인 필요`);
@@ -854,7 +867,7 @@
     while(Date.now()<deadline){
       const check=vendorLoginCheck(adapter);if(check.loginRequired)throw new Error(`[${adapter}] 로그인이 필요합니다.`);
       let ready=false,doc=document;
-      if(adapter==='tjp-darami'){const controls=tjpSearchControls();ready=visible(controls.searchField)&&visible(controls.searchButton);}
+      if(adapter==='tjp-darami'){const controls=tjpSearchControls();ready=visible(controls.searchField)&&visible(controls.searchButton)&&!tjpSearchAlertPending();}
       else if(adapter==='geopharm'){
         doc=geoFrameDocument(query('#item_list_iframe'));
         ready=visible(query('#item_name'))&&!!query('form[name="f2"]')&&geoDocumentLoaded(doc);
@@ -1016,6 +1029,24 @@
     try{button.click();return await waitForBaekjeResults(before,order,30000,{didMutate:()=>observer.changed,previousDocument,sameQuery});}
     finally{observer.disconnect();}
   }
+  async function searchBaekjeComparison(order) {
+    const term=Matcher.searchStages(order).noDose[0]||Matcher.sanitize(order.name);
+    if(!term)throw new Error('백제약품 기본 품명을 확인하지 못했습니다.');
+    let result;
+    for(let attempt=0;attempt<2;attempt++){
+      searchDiagnostics.set(order.id,{supplier:'백제약품',term,count:null,phase:attempt?'기본 품명 1회 재검색':'비보험코드 제외 · 기본 품명 검색'});
+      try{result=await searchBaekje(term,order);break;}
+      catch(error){if(attempt||Matcher.failureKind(error)!=='timeout')throw error;rearmDialogCapture(order);}
+    }
+    searchDiagnostics.set(order.id,{supplier:'백제약품',term,count:result.rows.length});
+    if(result.empty||!result.rows.length){
+      comparisonEmptyCheck(order,'baikje',result);
+      const check={...comparisonAudits.get(order.id),kind:'pack_unavailable',reason:'해당 규격 없음'};
+      comparisonAudits.set(order.id,check);
+      return {result,matched:{error:'해당 규격 없음',comparisonCheck:check},term};
+    }
+    return {result,matched:matchBaekjeRows(result.rows,order),term};
+  }
   function baekjeStock(row) {
     const text=textOf(baekjeColumnCell(row,'stock','td.td-inven')).replace(/,/g,'').trim();
     return parseSupplierStock(text);
@@ -1069,7 +1100,8 @@
     for(const order of message.orders||[]){
       try{
         if(await report(message,order,'searching','백제약품 상품 검색 중')===false)continue;
-        const searched=await searchOrderRows(order,term=>searchBaekje(term,order),matchBaekjeRows);
+        const searched=order.commonComparison&&String(order.code||'').trim()&&!Matcher.comparison.validCode(order.code)
+          ?await searchBaekjeComparison(order):await searchOrderRows(order,term=>searchBaekje(term,order),matchBaekjeRows);
         searchDiagnostics.set(order.id,{supplier:'백제약품',term:searched.term||'미실행',count:Number(searched.result?.rows?.length||0)});
         const results=searched.result,matched=searched.matched;
         if(!results||results.empty||results.rows.length===0){await report(message,order,'manual_review',searchFailureText('백제약품',searched,`검색0건${normalizeInsuranceCode(order.code)?'':' · 앱 보험코드 없음'}`),[]);continue;}
@@ -2269,6 +2301,7 @@
       const runner=message.adapter==='upharm-wos'?runUpharmQueue:message.adapter==='tjp-darami'?runTjpQueue:message.adapter==='baikje'?runBaekjeQueue:message.adapter==='chungone'?runChungoneQueue:message.adapter==='geopharm'?runGeopharmQueue:runQueue;
       if(message.orders?.some(order=>order.commonComparison))for(const order of message.orders){order.comparisonAdapter=message.adapter;if(order.commonComparison&&!Matcher.comparison.validCode(order.code))order.comparisonCodeEmpty=true;}
       const result=await runner(message);
+      if(message.tjpComparisonResetRequired)return {ok:true,tjpComparisonResetRequired:true,quotes:[],diagnostics:message.quoteDiagnostics||[],comparisonChecks:message.comparisonChecks||[]};
       if(Number.isInteger(result?.upharmStoppedFrom))return {ok:true,upharmStoppedFrom:result.upharmStoppedFrom,quotes:result.quotes||[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[]};
       if(Number.isInteger(result?.tjpOverlayRecoveryFrom))return {ok:false,error:'TJP_OVERLAY_TIMEOUT_RETRY',tjpOverlayRecoveryFrom:result.tjpOverlayRecoveryFrom};
       if(Number.isInteger(result?.tjpOverlayFailedFrom))return {ok:true,tjpOverlayFailedFrom:result.tjpOverlayFailedFrom,quotes:[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[]};

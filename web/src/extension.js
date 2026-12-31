@@ -124,7 +124,8 @@ async function recoverStoppedCartOrders(orders) {
   if (changed.length) { saveOrders(changed); refreshOrders(); renderCartProgress(); }
 }
 async function sendCartOrders(orders, supplier = '', options = {}) {
-  const selected = [...new Map(orders.map(order => [String(order.id), order])).values()];
+  const selected = [...new Map(orders.filter(order => !isUnassignedCartHold(order)).map(order => [String(order.id), order])).values()];
+  if(!selected.length && orders.some(isUnassignedCartHold))return toast('미배정·담김 확인 필요 항목은 자동 실행에서 제외했습니다. 거래처와 기존 장바구니를 먼저 확인해주세요.');
   if (selected.some(order => preparingCartOrders.has(String(order.id))))
     return toast('선택한 대기 품목의 처리 상태를 확인 중입니다.');
   selected.forEach(order => preparingCartOrders.add(String(order.id)));
@@ -132,6 +133,7 @@ async function sendCartOrders(orders, supplier = '', options = {}) {
   finally { selected.forEach(order => preparingCartOrders.delete(String(order.id))); }
 }
 async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffers = false } = {}) {
+  orders = orders.filter(order => !isUnassignedCartHold(order));
   recoverPreCartCheckpointFailures(orders);
   preserveExpiredCartRequests();
   applySupplierRulesToOrders(orders);
@@ -154,11 +156,11 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   }
   const needsUpgrade = ready.filter(order => orderNeedsLowestPriceCompare(order) && state.extensionCommonComparisonProtocol !== 1);
   if (needsUpgrade.length) {
-    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.73가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
+    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.74가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
     saveOrders(needsUpgrade.map(order => order.id));
     ready = ready.filter(order => !needsUpgrade.includes(order));
     refreshOrders();
-    if (!ready.length) return toast('최저가 비교용 확장 0.1.73를 적용해주세요.');
+    if (!ready.length) return toast('최저가 비교용 확장 0.1.74를 적용해주세요.');
   }
   if (!preserveStockOffers) {
     let changed = false;
@@ -218,6 +220,7 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
         manualMapping: mapping,
         lastAddedAt: Number(order.lastAddedAt) || 0,
         orderQuantity: Number(order.quantity),
+        confirmationPending: errorResolutionKind(order) === 'cart-confirmation',
       };
     }),
   };
@@ -788,7 +791,7 @@ function extensionMessage(event) {
       }
     }
     order.extensionMessage = String(data.message || '');
-    if (request.lowestPriceCompare && Array.isArray(data.comparisonDiagnostics)) order.comparisonDiagnostics = data.comparisonDiagnostics;
+    if (request.lowestPriceCompare && Array.isArray(data.comparisonDiagnostics)) rememberComparisonDiagnostics(order, data.comparisonDiagnostics, data.jobId || request.jobId || '');
     if (request.lowestPriceCompare && data.comparisonComplete === true) {
       const comparison = data.priceComparison;
       const valid =
@@ -1215,6 +1218,27 @@ function sanitizeCartDiagnostic(value, depth = 0) {
     );
   return value;
 }
+function comparisonDiagnosticIdentity(order) {
+  return JSON.stringify([insuranceCodeDigits(order.code),normalizeOrderPack(order.pack),Number(order.quantity),Number(order.lastAddedAt)||0]);
+}
+function comparisonDiagnosticCache() {
+  try{return JSON.parse(localStorage.getItem(`cloverorder.comparison-diagnostics.v1:${state.syncConfig.roomKey}`)||'{}');}catch{return {};}
+}
+function comparisonDiagnosticsFor(order) {
+  const saved=comparisonDiagnosticCache()[order.id];
+  if(saved?.identity===comparisonDiagnosticIdentity(order)&&saved.jobId===(order.extensionAttemptJobId||''))return saved.checks||[];
+  return order.comparisonDiagnostics||[];
+}
+function rememberComparisonDiagnostics(order, checks, jobId) {
+  const cache=comparisonDiagnosticCache(),identity=comparisonDiagnosticIdentity(order),previous=cache[order.id],
+    same=previous?.identity===identity&&previous.jobId===jobId,
+    bySupplier=new Map((same?previous.checks:[]).map(check=>[check.supplier,check]));
+  // Intermediate empty status messages must never erase successful supplier candidates.
+  for(const check of checks)if(FALLBACK_SUPPLIERS.includes(check.supplier))bySupplier.set(check.supplier,sanitizeCartDiagnostic(check));
+  order.comparisonDiagnostics=FALLBACK_SUPPLIERS.filter(supplier=>bySupplier.has(supplier)).map(supplier=>bySupplier.get(supplier));
+  cache[order.id]={identity,jobId,checks:order.comparisonDiagnostics,at:Date.now()};
+  try{localStorage.setItem(`cloverorder.comparison-diagnostics.v1:${state.syncConfig.roomKey}`,JSON.stringify(Object.fromEntries(Object.entries(cache).sort((a,b)=>b[1].at-a[1].at).slice(0,100))));}catch{}
+}
 function buildCartDiagnostic(order, expected, result) {
   const checks = Object.fromEntries(
     FALLBACK_SUPPLIERS.map((supplier) => [
@@ -1230,8 +1254,8 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'common-four-compare-0.1.73',
-    comparisonDiagnostics: sanitizeCartDiagnostic(order.comparisonDiagnostics || []),
+    webBuild: 'common-four-compare-0.1.74',
+    comparisonDiagnostics: sanitizeCartDiagnostic(comparisonDiagnosticsFor(order)),
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',
@@ -1252,7 +1276,7 @@ async function inspectPendingCart(id, copy) {
   if (status) status.textContent = '장바구니와 저장된 완료 결과를 읽는 중…';
   let result;
   try {
-    result = order.comparisonDiagnostics?.length && /실패사유: (?:비교보류|품절\/미취급)/.test(order.extensionMessage || '')
+    result = comparisonDiagnosticsFor(order).length && /실패사유: (?:비교보류|품절\/미취급)/.test(order.extensionMessage || '')
       ? { ok: true, reason: '4곳 비교 단계에서 담기를 보류했습니다. 거래처별 후보·실패 진단을 확인하세요.' } : await requestCartDiagnostic(expected);
   } catch (error) {
     result = { ok: false, reason: diagnosticSafeText(error?.message || '진단 실패') };
@@ -1297,7 +1321,7 @@ async function copyFailedCartDiagnostics() {
     for (const order of failed) {
       const expected = cartDiagnosticOrder(order);
       let result = { ok: false, reason: connected ? '이 거래처는 읽기 진단 대상이 아닙니다.' : '확장 연결 응답을 받지 못했습니다.' };
-      if (order.comparisonDiagnostics?.length && /실패사유: (?:비교보류|품절\/미취급)/.test(order.extensionMessage || '')) result = { ok: true, reason: '4곳 비교 단계 진단' };
+      if (comparisonDiagnosticsFor(order).length && /실패사유: (?:비교보류|품절\/미취급)/.test(order.extensionMessage || '')) result = { ok: true, reason: '4곳 비교 단계 진단' };
       else if (connected && ['신덕','백제약품','청원양행'].includes(expected.supplier)) {
         try { result = await requestCartDiagnostic(expected); }
         catch { result = { ok: false, reason: '진단 응답을 받지 못했습니다.' }; }

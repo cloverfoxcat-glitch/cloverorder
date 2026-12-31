@@ -1108,7 +1108,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.73')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.74')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1119,4 +1119,36 @@ test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저�
   assert.equal(run('orderNeedsLowestPriceCompare(state.orders[0])'),true);
   run(`rememberComparisonPrice(state.orders[0],null);state.orders[0].priceComparison=null;`);
   assert.equal(run('orderPrice(state.orders[0])'),null);
+});
+
+
+test('비교 진단은 빈 중간 신호·서버 재조회 후에도 성공 후보를 유지하고 미배정 확인 대기는 실행 큐에서 제외',async()=>{
+  const {run,json}=app();
+  run(`
+    repairAselionCatalog();state.orders=state.orders.slice(0,1);state.orders[0].lastAddedAt=1700000000000;
+    globalThis.hold={...state.orders[0],id:'held',supplier:'',sourceDevice:getDeviceId(),confirmationPending:true,extensionMessage:'장바구니 반영을 확인하지 못했습니다.',status:'거래처 확인 필요'};
+    state.orders.push(hold);globalThis.holdBefore=JSON.stringify(hold);globalThis.recoveredIds=[];
+    recoverStoppedCartOrders=async orders=>recoveredIds.push(...orders.map(o=>o.id));reconcileSelectedUnconfirmedCarts=async()=>({recovered:0});
+    ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sent=m;
+  `);
+  await run('sendCartOrders(state.orders)');
+  assert.deepEqual(json('sent.orders.map(o=>o.id)'),['order-0']);assert.deepEqual(json('recoveredIds'),['order-0']);
+  assert.equal(run('JSON.stringify(hold)'),run('holdBefore'));assert.equal(run('readyCartOrders(state.orders).length'),1);
+  run(`
+    state.orders[0].lowestPriceCompare=true;markCartRequests([state.orders[0]]);
+    const requests=loadPendingCartRequests();requests['order-0'].jobId='batch-074';savePendingCartRequests(requests);
+    globalThis.checks=FALLBACK_SUPPLIERS.map(supplier=>({supplier,status:supplier==='티제이팜'?'failed':'ok',kind:supplier==='티제이팜'?'query_failed':'offer',reason:supplier==='티제이팜'?'조회 시간초과':'',candidates:supplier==='티제이팜'?[]:[{name:'신규검증정',pack:'30T',price:2000,stock:10,password:'PRIVATE_VALUE'}]}));
+    globalThis.send=m=>extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:'order-0',supplier:'신덕',jobId:'batch-074',executionVersion:'0.1.74',status:'searching',...m}});
+    send({comparisonDiagnostics:checks});send({comparisonDiagnostics:[]});
+  `);
+  assert.equal(run('comparisonDiagnosticsFor(state.orders[0]).length'),4);
+  assert.equal(run("comparisonDiagnosticsFor(state.orders[0]).find(c=>c.supplier==='백제약품').candidates[0].price"),2000);
+  run(`send({status:'manual_review',comparisonComplete:true,comparisonDiagnostics:[],message:'실패사유: 비교보류 · 4곳 조회 성공 3 / 실패 1 · 티제이팜: 조회 시간초과',retryable:false});globalThis.row=orderToRow(state.orders[0]);state.orders=[remoteOrder(row,new Map())];`);
+  const diagnostic=json('buildCartDiagnostic(state.orders[0],cartDiagnosticOrder(state.orders[0]),{})');
+  assert.equal(diagnostic.comparisonDiagnostics.length,4);
+  assert.equal(diagnostic.comparisonDiagnostics.filter(c=>c.status==='ok').length,3);
+  assert.deepEqual(diagnostic.comparisonDiagnostics[0].candidates[0],{name:'신규검증정',pack:'30T',price:2000,stock:10});
+  assert.equal(JSON.stringify(diagnostic).includes('PRIVATE_VALUE'),false);
+  run(`state.orders[0].pack='100T';state.orders[0].comparisonDiagnostics=[];`);
+  assert.deepEqual(json('comparisonDiagnosticsFor(state.orders[0])'),[]);
 });

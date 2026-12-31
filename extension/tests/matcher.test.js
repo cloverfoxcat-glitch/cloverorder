@@ -20,7 +20,7 @@ function wholesaleMatcher(overrides={}) {
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
   return {...context.testMatcher,context,windowHandlers,messages,listeners,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -935,6 +935,7 @@ test('TJP 조회 실패라도 백제까지 확인하되 성공 3/실패 1로 담
   const order=bg.state().jobs[0].compareOrders[0];
   assert.equal(order.status,'manual_review');assert.equal(order.priceComparison,null);
   assert.match(order.message,/성공 3 \/ 실패 1/);assert.match(order.message,/티제이팜/);assert.equal(bg.evaluate('calls.filter(c=>!c.quoteOnly).length'),0);
+  assert.equal(order.comparisonDiagnostics.length,4);assert.equal(order.comparisonDiagnostics.find(c=>c.supplier==='백제약품').candidates[0].price,3200);
 });
 
 test('신덕 실제 대기열의 표시 이름으로 생성된 36건 모두 담기 전 기준 저장 허용',async()=>{
@@ -1193,6 +1194,57 @@ test('공통 비교: 다른 포장 수량·병/PTP 제외, 해당 규격 없음�
   assert.equal(finished.priceComparison.price,2000);assert.equal(finished.priceComparison.successCount,4);assert.equal(finished.priceComparison.failureCount,0);
   assert.equal(finished.comparisonDiagnostics[0].kind,'pack_unavailable');
   assert.deepEqual(JSON.parse(bg.evaluate('JSON.stringify(calls.map(c=>c.supplier))')),['신덕','지오팜','티제이팜','백제약품','백제약품']);
+});
+
+
+test('공통 TJP: 지연 응답·조회중 알림을 기다리고 이전 요청 종료 뒤 다음 품목 진행, 검색 전 복구는 1회',async()=>{
+  const api=tjpFixture();api.context.location.origin='https://www.tjp.co.kr';api.context.nativeDialog=api.windowHandlers.message;
+  api.inside(`
+    globalThis.queryAt=0;globalThis.previousClearAt=Infinity;
+    button.click=()=>{clicks++;queryAt=Date.now();currentRows=[{innerText:'Loading...',querySelector:()=>null}];nativeDialog({source:window,origin:location.origin,data:{source:'cloverorder-dialog-bridge',type:'dialog',at:Date.now(),message:'조회중입니다.'}});};
+    readTjpProbe=async()=>{
+      const complete=clicks===1&&Date.now()>=previousClearAt||clicks===2&&Date.now()-queryAt>=9000;
+      if(complete){currentRows=[{innerText:'정상 신규 결과',querySelectorAll:()=>Array(8).fill({}),querySelector:()=>null}];probeState={...probeState,jqueryActive:0,processing:false,responseSequence:clicks,response:{xhrId:clicks+1,status:200,complete:true,kind:'array',rows:1}};}
+      else if(clicks)probeState={...probeState,jqueryActive:1,processing:true};
+      return probeState;
+    };
+  `);
+  const first={id:'first',name:'이전검증정',pack:'10T',commonComparison:true};api.rearmDialogCapture(first);
+  const started=api.inside('Date.now()');
+  await assert.rejects(api.searchTjpProducts(first.name,first),/30초 타임아웃/);
+  assert.ok(api.inside('Date.now()')-started<=45000);assert.equal(api.inside('clicks'),1);
+  api.inside('previousClearAt=Date.now()+8000');
+  const next={id:'next',name:'다음검증정',pack:'30T',commonComparison:true};api.rearmDialogCapture(next);
+  const before=api.inside('Date.now()'),result=await api.searchTjpProducts(next.name,next);
+  assert.equal(result.rows.length,1);assert.ok(api.inside('Date.now()')-before>=17000);
+  assert.equal(api.inside('clicks'),2);assert.equal(api.getCapture().messages.length,0);assert.equal(api.inside('priceReads'),0);
+  assert.equal(api.inside('tjpStoppedSearches.size'),1);
+  const bg=backgroundMatcher();
+  await bg.evaluate(`(async()=>{const s=await readState(),g=s.jobs[0].groups[0];g.quoteOnly=true;g.orders=[{id:'next',commonComparison:true,status:'waiting'}];await writeState(s);})()`);
+  bg.evaluate(`globalThis.reloads=0;globalThis.runs=[];const tab={id:7,status:'complete',url:'https://www.tjp.co.kr/Order/'};chrome.permissions={contains:async()=>true};getReusableTjpTab=async()=>tab;chrome.tabs.update=chrome.tabs.get=async()=>tab;chrome.tabs.reload=async()=>{reloads++;};waitForTab=async()=>tab;prepareWholesaleTabForRetry=async()=>({ok:true});setMainWorldDialogInterception=async()=>{};sendWholesaleMessage=async(id,m)=>{runs.push(m);return {ok:true,tjpComparisonResetRequired:true};};`);
+  await bg.processGroup('job','group');
+  assert.equal(bg.evaluate('reloads'),1);assert.equal(bg.evaluate('runs.length'),2);
+  assert.equal(bg.evaluate('runs.every(m=>m.quoteOnly)'),true);
+});
+
+test('공통 백제: 비보험코드는 기본 품명으로 검색·미반응 1회 재검색, 정상 0건과 실제 실패 구분',async()=>{
+  const {api,row}=baekjeFixture();api.context.candidate=row('신규복합검증정40MG','500T','5','123456789');
+  api.inside(`globalThis.searches=[];comparisonPrice=()=>2500;searchBaekje=async(term)=>{searches.push(term);if(searches.length===1)throw Error('백제약품 상품 검색 결과를 기다리는 시간이 초과되었습니다. (검색창 1/버튼 1/왼쪽행 14)');return {rows:[candidate],empty:false};};`);
+  const order={id:'new',name:'신규복합검증정 40mg',code:'8801234567890',pack:'500T',quantity:1,commonComparison:true};
+  const found=await api.searchBaekjeComparison(order);
+  assert.equal(found.matched.item.price,2500);assert.equal(found.matched.item.pack,'500T');
+  assert.deepEqual(JSON.parse(api.inside('JSON.stringify(searches)')),['신규복합검증정','신규복합검증정']);
+  assert.equal(order.code,'8801234567890');
+  api.inside(`searches=[];baekjeSearchTable=()=>({table:{querySelectorAll:()=>[]}});searchBaekje=async(term)=>{searches.push(term);return {rows:[],empty:true};};`);
+  const empty=await api.searchBaekjeComparison(order);
+  assert.equal(empty.matched.comparisonCheck.status,'ok');assert.equal(empty.matched.comparisonCheck.kind,'pack_unavailable');assert.equal(api.inside('searches.length'),1);
+  api.inside(`searches=[];searchBaekje=async(term)=>{searches.push(term);throw Error('검색 결과 시간 초과');};`);
+  await assert.rejects(api.searchBaekjeComparison(order),/시간 초과/);assert.equal(api.inside('searches.length'),2);
+  api.inside(`searches=[];searchBaekje=async(term)=>{searches.push(term);throw Error('로그인이 필요합니다.');};`);
+  await assert.rejects(api.searchBaekjeComparison(order),/로그인/);assert.equal(api.inside('searches.length'),1);
+  const bg=backgroundMatcher();bg.context.held={...order,supplier:'',confirmationPending:true};
+  assert.equal(bg.evaluate('safeOrder(held)'),null);
+  assert.equal(bg.evaluate('!!safeOrder({...held,confirmationPending:false})'),true);
 });
 
 async function main(){

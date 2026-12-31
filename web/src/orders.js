@@ -22,9 +22,14 @@ function visibleOrders() {
   return state.orders.filter(shouldShowOrderOnTodayScreen);
 }
 
+function isUnassignedCartHold(order) {
+  return isPendingOrder(order) && !String(order?.supplier || '').trim() &&
+    (order?.confirmationPending === true || errorResolutionKind(order) === 'cart-confirmation');
+}
+
 function orderCanEnterCart(order) {
   return !!(
-    !order.matchNeedsReview &&
+    !isUnassignedCartHold(order) && !order.matchNeedsReview &&
     String(order.pack || '').trim() &&
     (orderNeedsLowestPriceCompare(order) ||
       ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier))) &&

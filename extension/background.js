@@ -32,6 +32,7 @@ function safeOrder(order) {
   const name = String(order?.name || '').trim();
   const pack = String(order?.pack || '').trim();
   const quantity = Number(order?.quantity);
+  if (!String(order?.supplier||'').trim()&&order?.confirmationPending===true)return null;
   if (!name || !pack || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) return null;
   const aliases = Array.isArray(order.aliases) ? order.aliases.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
   const packs = Array.isArray(order.packs) ? order.packs.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
@@ -750,6 +751,12 @@ async function processGroup(jobId, groupId) {
       finally{if(!keepActive)await setMainWorldDialogInterception(tab.id,false).catch(()=>{});}
     };
     let result=await sendVendorQueue(group.orders);
+    // Read-only common comparison may reset an unfinished previous search once,
+    // only when the current item has not clicked Search or any cart control.
+    if(vendor.adapter==='tjp-darami'&&group.quoteOnly&&group.orders.every(order=>order.commonComparison)&&result?.tjpComparisonResetRequired){
+      await chrome.tabs.reload(tab.id);await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
+      result=await sendVendorQueue(group.orders,true);
+    }
     if(vendor.adapter==='upharm-wos'&&!group.quoteOnly&&Number.isInteger(result?.upharmStoppedFrom)){await interruptUpharmExecution(jobId,groupId,'선행 품목 검색·담김 결과 확인 필요',{resume:false});return;}
     if(vendor.adapter==='upharm-wos'&&!group.quoteOnly&&result?.accepted){
       let recovered=false;
@@ -960,7 +967,7 @@ async function updateItemStatusUnlocked(message, sender, {readOnlyRecovery=false
   group.message = group.status === 'carted' ? '장바구니 담기 완료 · 결제하지 않았습니다.' : item.message || '품목 처리 중';
   await writeState(state);
   if(acceptedStatus==='searching')await reportQueueProgressToApp(job,group);
-  if(!group.comparisonAttempt)await reportItemToApp(job,item,group.supplier);
+  if(!group.quoteOnly&&!group.comparisonAttempt)await reportItemToApp(job,item,group.supplier);
   return {accepted:true};
 }
 
