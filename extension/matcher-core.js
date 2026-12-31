@@ -155,6 +155,28 @@
   // never calls this namespace.
   const comparison = (() => {
     const validCode = value => { const code=String(value??'').normalize('NFKC').replace(/[\s-]/g,''); return /^\d{9}$/.test(code)&&!/^0+$/.test(code); };
+    const singleKitVolume=value=>{
+      const raw=String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/g,''),match=raw.match(/^(\d+(?:\.\d+)?)ml(?:\/1kit)?$/);
+      return match&&Number(match[1])>0?`${Number(match[1])}ml`:'';
+    };
+    const topicalName=value=>/네일라카|라카|외용|연고|크림|겔|젤|로션|점안|점이|스프레이|도포|소독|가글|lacquer|topical|lotion|ointment|cream|gel/i.test(String(value||''));
+    const packageVolumeConflict=(value,unit)=>{
+      const volume=singleKitVolume(pack(unit).split('|')[0]);if(!volume)return false;
+      const text=String(value||'').normalize('NFKC');
+      if(/\d+(?:\.\d+)?\s*ml\s*\/\s*(?!1\s*kit\b)\d+\s*kit\b/i.test(text))return true;
+      return [...text.matchAll(/\d+(?:\.\d+)?\s*ml(?:\s*\/\s*1\s*kit\b)?/gi)].some(match=>{
+        const before=text.slice(0,match.index).trimEnd(),after=text.slice(match.index+match[0].length);
+        return !/[\/\d.]$/.test(before)&&!/^\s*\//.test(after)&&(singleKitVolume(match[0])!==volume||/[×*+]$/.test(before)||/^\s*[)\]]*\s*[×*+]/.test(after));
+      });
+    };
+    const stripPackageVolume=(value,unit)=>{
+      const volume=singleKitVolume(pack(unit).split('|')[0]);if(!volume)return String(value||'');
+      return String(value||'').normalize('NFKC').replace(/\d+(?:\.\d+)?\s*ml(?:\s*\/\s*1\s*kit\b)?/gi,(token,offset,text)=>{
+        const before=text.slice(0,offset).trimEnd(),after=text.slice(offset+token.length);
+        if(singleKitVolume(token)!==volume||/[\/\d.×*+]$/.test(before)||/^\s*(?:\/|[)\]]*\s*[×*+])/.test(after))return token;
+        return '';
+      });
+    };
     const pack = value => {
       const raw=String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'').replace(/\/b$/,'bottle').replace(/\/p$/,'ptp');
       if(!raw)return '';
@@ -165,6 +187,7 @@
       if(ptp&&bottle)return raw;
       const form=ptp?'ptp':bottle?'bottle':'';
       const base=raw.replace(/ptp|blisters?|블리스터|bottles?|btls?|병/g,'').replace(/[()[\]{}]/g,'').replace(/^[|/,:_-]+|[|/,:_-]+$/g,'');
+      const volume=singleKitVolume(base);if(volume)return volume+(form?'|'+form:'');
       const match=base.match(/^(?:(\d+(?:\.\d+)?(?:ug|mcg|µg|μg|mg|g|ml|%)?)\/)?(\d+(?:\.\d+)?)(tablets?|tabs?|t|tb|정제|정|capsules?|caps?|c|cb|캡슐제|캡슐|캡|doses?|회|ml|g|mg|ea|개|v|s|a|p|포|매)$/i);
       if(!match)return raw;
       const unit=match[3],alias=/^(?:tablets?|tabs?|t|tb|정제|정)$/.test(unit)?'t':/^(?:capsules?|caps?|c|cb|캡슐제|캡슐|캡)$/.test(unit)?'c':/^(?:doses?|회)$/.test(unit)?'dose':unit==='개'?'ea':unit;
@@ -193,6 +216,7 @@
     // Geo's list appends manufacturer/package labels and can omit strength.
     // Keep this adapter evidence separate from every other supplier's matching.
     const geoInfo=(item,order,{provisional=false}={})=>{
+      const packageVolumeName=topicalName(order.name)||topicalName(item.name);
       const clean=(value,unit,company)=>{
         let text=String(value||'').normalize('NFKC').trim().replace(/^\*+/,'');
         const full=String(company||'').normalize('NFKC').split(/[([]/,1)[0].trim(),stem=full.replace(/(?:제약|약품)(?:주식회사|㈜)?$/,'');
@@ -206,17 +230,20 @@
         if(/ptp|blister|\/p\b/i.test(unitText))container.push('ptp');
         text=text.replace(/[([]\s*(병|b|ptp|p)\s*[)\]]/gi,'').trim();
         const unitKey=pack(unitText.replace(/\/[bp]\b/gi,'')).split('|')[0];
+        const volumeConflict=packageVolumeName&&packageVolumeConflict(text,unitText);
+        if(packageVolumeName)text=stripPackageVolume(text,unitText).trim();
         const suffix=text.match(/\d+(?:\.\d+)?\s*(?:tablets?|tabs?|t|정|capsules?|caps?|c|캡슐|ml|g|회|doses?)\s*$/i)?.[0];
-        if(suffix&&pack(suffix)===unitKey)text=text.slice(0,-suffix.length).trim();
+        if(suffix&&pack(suffix)===unitKey&&!/\/\s*$/.test(text.slice(0,-suffix.length)))text=text.slice(0,-suffix.length).trim();
         const dose=strength(text),base=name(text.replace(/\d+(?:\.\d+)?\s*(?:ug|mcg|µg|μg|mg|kg|g|ml|l|iu|%|meq)(?![a-z])/gi,''),'');
-        return {base,strength:dose,pack:unitKey,container:[...new Set(container)].sort().join('|')};
+        return {base,strength:dose,pack:unitKey,volumeConflict,container:[...new Set(container)].sort().join('|')};
       };
       const actual=clean(item.name,item.rawPack||item.pack,item.company),wanted=clean(order.name,order.pack,''),
         exactCode=validCode(order.code)&&normalizeCode(item.code)===normalizeCode(order.code),
         nameAllowed=!validCode(order.code)||order.comparisonCodeEmpty===true||!(Number(order.insurancePrice)>0),
         strengthMissing=!!wanted.strength&&!actual.strength&&!exactCode;
       let reason='';
-      if(!wanted.pack||actual.pack!==wanted.pack)reason='해당 규격 없음';
+      if(actual.volumeConflict||wanted.volumeConflict)reason='포장 용량 또는 KIT 수량 불일치';
+      else if(!wanted.pack||actual.pack!==wanted.pack)reason='해당 규격 없음';
       else if(actual.container.includes('|')||wanted.container&&actual.container!==wanted.container)reason='요청 용기 불일치 또는 용기 미확인';
       else if(!exactCode&&(!nameAllowed||!actual.base||actual.base!==wanted.base))reason='품명·제형·복합제 불일치';
       else if(wanted.strength&&actual.strength&&wanted.strength!==actual.strength)reason='함량 불일치';

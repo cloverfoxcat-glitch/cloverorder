@@ -1426,6 +1426,30 @@ test('공통 0.1.77: 지정 용기 품절은 타 용기 재고를 안내하고 �
   const wrongSize=await catalogCompareFixture({'신덕':[{...catalogBottle,pack:'10T'}]},{preferredContainer:'ptp'});await wrongSize.compareSupplierPrices('job',wrongSize.state().jobs[0].compareOrders[0]);assert.doesNotMatch(wrongSize.state().jobs[0].compareOrders[0].message,/타 용기 재고 있음/);
 });
 
+
+test('공통 단일 KIT 외용제: 3ML/1KIT·3mL·3ml은 동치이며 백제에서 용량을 함량으로 오인하지 않음',()=>{
+  for(const pack of ['3ML/1KIT','3mL','3ml'])assert.equal(matcher.comparison.pack(pack),'3ml');
+  const {api,row}=baekjeFixture();api.inside('comparisonPrice=()=>4840');
+  const samples=[{name:'로세릴네일라카 (3ML/1KIT)',actual:'로세릴네일라카(3mL)',code:'655700102'},{name:'신규검증외용액 5% (3ML/1KIT)',actual:'신규검증외용액 5% 3ml',code:''}];
+  for(const sample of samples){
+    const order={id:'external',name:sample.name,code:sample.code,pack:'3ML/1KIT',quantity:1,commonComparison:true,catalogPolicy:1,preferredContainer:'any'};
+    for(const pack of ['3ML/1KIT','3mL','3ml']){
+      const result=api.matchBaekjeRows([row(sample.actual,pack,'10',sample.code)],order);
+      assert.ok(result.item,`${sample.name} / ${pack}`);assert.equal(result.comparisonCheck.kind,'offer');assert.equal(result.item.catalog.strengthOmitted,false);
+      const proof={...order,comparisonComplete:true,comparisonSelection:matcher.comparison.summary(result.item)};
+      assert.equal(matcher.comparison.confirms({rows:[]},{rows:[{name:sample.actual,code:sample.code,pack:'3ml',quantity:1}]},proof),true);
+    }
+  }
+});
+
+test('단일 KIT 용량 동치는 다른 용량·2KIT·수량 없는 KIT·다중 포장·실제 농도·다른 제형을 허용하지 않음',()=>{
+  const order={name:'신규검증외용액 5% (3ML/1KIT)',code:'',pack:'3ML/1KIT',quantity:1,catalogPolicy:1,preferredContainer:'any'};
+  const candidate={name:'신규검증외용액 5% 3ml',pack:'3ml',code:'',price:4840,stock:10};
+  for(const changed of [{pack:'6ml'},{pack:'3ML/2KIT'},{pack:'1KIT'},{pack:'3ml×2'},{pack:'3ml+3ml'},{name:'신규검증외용액 10% 3ml'},{name:'신규검증외용액 5% 6ml'},{name:'신규검증외용액 5% 3ml/2KIT'},{name:'신규검증크림 5% 3ml'}])assert.equal(matcher.comparison.select([{...candidate,...changed}],order).item,undefined,JSON.stringify(changed));
+  assert.equal(matcher.comparison.select([{...candidate,name:'신규검증외용액 1mg/6ml'}],{...order,name:'신규검증외용액 1mg/3ml'}).item,undefined);
+  assert.equal(matcher.comparison.select([{...candidate,name:'신규검증외용액 10% 3ml',code:'655700102'}],{...order,code:'655700102'}).item,undefined);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}
