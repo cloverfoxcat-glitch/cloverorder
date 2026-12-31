@@ -890,7 +890,8 @@ async function compareSupplierPrices(jobId,order) {
     await publish();return;
   }
   const stocked=checks.flatMap(check=>check.candidates||[]).filter(candidate=>Number(candidate.stock)>0&&candidate.orderable!==false&&!candidate.excludedReason);
-  if(order.catalogPolicy===1&&!Matcher.comparison.containerOf(order)&&order.preferredContainer!=='any'){
+  const hasContainerTypes=checks.some(check=>(check.candidates||[]).some(candidate=>['bottle','ptp'].includes(candidate.container||candidate.catalog?.container)&&(!candidate.excludedReason||/^(?:재고0|품절|주문불가)/.test(candidate.excludedReason))))||offers.some(offer=>['bottle','ptp'].includes(offer.selection.catalog?.container));
+  if(order.catalogPolicy===1&&hasContainerTypes&&!Matcher.comparison.containerOf(order)&&order.preferredContainer!=='any'){
     order.status='manual_review';order.failureKind='container_required';order.message='실패사유: 비교보류 · 기본 용기 지정 필요 · '+offers.map(offer=>`${offer.supplier} ${offer.selection.catalog?.container==='bottle'?'병(B)':offer.selection.catalog?.container==='ptp'?'PTP(P)':'용기 미확인'} ${offer.price.toLocaleString('ko-KR')}원/재고 ${offer.stockAvailable}`).join(' · ');await publish();return;
   }
   const designated=Matcher.comparison.containerOf(order);

@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.79')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.80')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{

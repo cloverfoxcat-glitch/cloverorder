@@ -1490,6 +1490,31 @@ test('청원 0.1.79: 이전 정확 행도 새 갱신 증거 전 대기하고 검
   }
 });
 
+
+test('공통 0.1.80: 모든 후보에 병/PTP 구분이 없는 외용제·단일 KIT는 미지정이어도 최저가/동가 우선순위 담기',async()=>{
+  const row={name:'신규검증외용액 (3ml)',pack:'3mL',code:'',company:'제약사',stock:10};
+  for(const [prices,winner] of [[{'신덕':8000,'지오팜':7200,'티제이팜':6500,'백제약품':7000},'티제이팜'],[{'신덕':6500,'지오팜':6500,'티제이팜':6500,'백제약품':6500},'신덕']]){
+    const rows=Object.fromEntries(Object.entries(prices).map(([supplier,price])=>[supplier,[{...row,price}]]));
+    // An unrelated package's container is not a bottle/PTP choice for 3ml.
+    rows['신덕'].push({...row,pack:'30T/B',price:1});
+    const bg=await catalogCompareFixture(rows,{name:'신규검증외용액 (3ML/1KIT)',pack:'3ML/1KIT',preferredContainer:''});
+    await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);const done=bg.state().jobs[0].compareOrders[0];
+    assert.equal(done.status,'carted');assert.equal(done.supplier,winner);assert.equal(done.priceComparison.price,6500);assert.equal(done.comparisonDiagnostics.length,4);assert.equal(done.priceComparison.successCount,4);assert.equal(done.priceComparison.failureCount,0);
+    assert.equal(bg.evaluate('calls.filter(c=>c.quoteOnly).length'),4);assert.equal(bg.evaluate('calls.filter(c=>!c.quoteOnly).length'),1);
+    assert.equal(done.comparisonDiagnostics.find(c=>c.supplier==='신덕').candidates.find(c=>c.pack==='30T/B').excludedReason,'해당 규격 없음');
+    assert.equal(matcher.comparison.confirms({rows:[]},{rows:[{name:row.name,pack:'3ml',code:'',quantity:1}]},done),true);
+  }
+});
+
+test('공통 0.1.80: 동일 포장 후보에 병/PTP가 하나라도 있으면 미지정 보류와 지정 용기 품절 대체 금지 유지',async()=>{
+  for(const rows of [[catalogBottle],[{...catalogBottle,name:'신규복합검증정',pack:'500T'},{...catalogBottle,name:'신규복합검증정(P)',pack:'500T/P',stock:0}]]){
+    const bg=await catalogCompareFixture({'신덕':rows},{preferredContainer:''});await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);
+    assert.equal(bg.state().jobs[0].compareOrders[0].failureKind,'container_required');assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);
+  }
+  const bg=await catalogCompareFixture({'신덕':[catalogBottle]},{preferredContainer:'ptp'});await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);
+  assert.equal(bg.state().jobs[0].compareOrders[0].failureKind,'specified_container_out_of_stock');assert.match(bg.state().jobs[0].compareOrders[0].message,/지정 용기 품절\(타 용기 재고 있음\)/);assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}
