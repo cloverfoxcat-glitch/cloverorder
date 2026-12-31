@@ -1060,8 +1060,9 @@ test('서버 재동기화: 서버 조회 성공 후에만 캐시 교체, 옛 큐
   const {run,json,storage,element}=app();
   run(`saveOrders(state.orders.map(o=>o.id));state.syncConfig.anonKey='test-only';globalThis.serverMaster=masterToRow(state.master[0]);globalThis.serverOrder={...orderToRow(state.orders[1]),id:'server-only',qty:2};
     state.syncClient={from:table=>{const filters={};const q={select:()=>q,eq:(k,v)=>{filters[k]=v;return q;},gte:()=>q,lt:()=>{filters.past=true;return q;},or:()=>q,order:()=>q,range:()=>q,then:(resolve,reject)=>Promise.resolve({data:table==='pharmacy_master'?[serverMaster]:filters.past?[]:[serverOrder],error:null}).then(resolve,reject),upsert:()=>{throw Error('서버 쓰기 금지');},delete:()=>{throw Error('서버 삭제 금지');},update:()=>{throw Error('서버 변경 금지');}};return q;}};
-    ensureSyncClient=async()=>state.syncClient;ensureSyncFeatures=async()=>{};ensureRealtimeChannel=async()=>{state.syncChannel={state:'joined'};state.syncRealtimeStatus='SUBSCRIBED';return state.syncChannel;};`);
+    ensureSyncClient=async()=>state.syncClient;ensureSyncFeatures=async()=>{};ensureRealtimeChannel=async()=>{state.syncChannel={state:'joined'};state.syncRealtimeStatus='SUBSCRIBED';return state.syncChannel;};globalThis.pendingReadCalls=0;readServerOrdersByIds=async()=>{pendingReadCalls++;return[];};flushPendingOrderSync();`);
   assert.equal(await run('resyncFromServer()'),true);
+  assert.equal(run('pendingReadCalls'),0);
   assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity,o.pack])'),[['server-only',2,'300C']]);
   assert.deepEqual(json('loadPendingOrderUpserts(state.syncConfig.roomKey)'),[]);
   const backups=JSON.parse(storage.get('cloverorder.server-resync-backup.v1:clover'));

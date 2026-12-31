@@ -780,6 +780,11 @@ function flushPendingOrderSync() {
   const operation = state.syncOrderQueue
     .catch(() => {})
     .then(async () => {
+      if (state.syncServerResetting) {
+        for (const id of upserts) state.syncPendingOrders.add(id);
+        for (const id of deletes) state.syncPendingDeletes.add(id);
+        return false;
+      }
       await ensureSyncFeatures(state.syncClient);
       const outboxById = new Map(
           loadPendingOrderUpserts(state.syncConfig.roomKey).map((row) => [row.order.id, row]),
@@ -799,7 +804,7 @@ function flushPendingOrderSync() {
     });
   state.syncOrderQueue = operation;
   operation.then(
-    () => { syncStatus(); if (state.syncDataError) requestSyncResync(); waiters.forEach((resolve) => resolve(true)); },
+    (ok) => { syncStatus(); if (state.syncDataError) requestSyncResync(); waiters.forEach((resolve) => resolve(ok !== false)); },
     (error) => {
       for (const id of upserts)
         if (!currentOrderTombstones().has(id) && !loadOrderOutboxState(state.syncConfig.roomKey).pending.some(row => row.order?.id === id && row.blockedMissing)) state.syncPendingOrders.add(id);
@@ -840,6 +845,7 @@ function flushPendingMasterSync() {
   if (!pending.length) return state.syncMasterQueue;
   state.syncMasterQueue = state.syncMasterQueue
     .then(async () => {
+      if (state.syncServerResetting) return;
       for (const id of await syncMasterRows(pending) || []) state.syncPendingMasters.delete(id);
       syncStatus();
       if (state.syncDataError) requestSyncResync();
