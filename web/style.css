@@ -6232,3 +6232,16 @@ main > .tabs {
 
 .failed-diagnostics-actions { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
 .failed-diagnostics-actions .button { min-height: 30px; padding: 5px 10px; font-size: 11px; }
+
+#sync-from-server {
+  width: 100%;
+  margin-top: 12px;
+  white-space: normal;
+  text-align: left;
+}
+#sync-from-server + small {
+  display: block;
+  margin-top: 5px;
+  color: #718276;
+  font-size: 11px;
+}

@@ -116,6 +116,7 @@ function scheduleUiFlush(delay = 500) {
       renderOrders(true);
     }
     updateBottomBar();
+    syncStatus();
   }, delay);
 }
 

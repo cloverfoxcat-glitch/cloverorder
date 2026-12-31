@@ -4,6 +4,13 @@ function bind() {
   bindCompositionGuards();
   document.addEventListener('keydown', handleDesktopBarcodeKeydown);
   window.addEventListener('storage', (event) => {
+    if (event.key === `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`) {
+      try {
+        const signature = value => (JSON.parse(value || '{}').pending || []).map(row => [row.order?.id, row.revision]);
+        if (JSON.stringify(signature(event.oldValue)) !== JSON.stringify(signature(event.newValue))) requestSyncResync();
+      } catch {}
+      return;
+    }
     if (event.key !== `${ORDER_TOMBSTONE_PREFIX}${state.syncConfig.roomKey}` || !event.newValue)
       return;
     try {
@@ -122,6 +129,13 @@ function bind() {
     toast('동기화 설정을 저장했습니다.');
   };
   $('sync-now').onclick = () => saveSyncConfig();
+  $('sync-from-server').onclick = () => {
+    if ($('supabase-url').value.trim().replace(/\/$/, '') !== state.syncConfig.url ||
+        $('supabase-key').value.trim() !== state.syncConfig.anonKey ||
+        ($('supabase-room').value.trim() || 'clover') !== state.syncConfig.roomKey)
+      return toast('변경한 동기화 설정을 먼저 저장한 뒤 눌러주세요.');
+    return resyncFromServer();
+  };
   $('add-product').onclick = () => openProduct();
   const openMasterList = (settings = false) => {
     state.masterSettingsMode = settings;
@@ -284,7 +298,7 @@ function bind() {
   $('missing-unit-prices-save').onclick = saveMissingUnitPricesDialog;
   $('copy-failed-cart-diagnostics').onclick = copyFailedCartDiagnostics;
   $('send-cart-orders').onclick = () => sendCartOrders(readyCartOrders());
-  window.addEventListener('online', requestSyncResync);
+  window.addEventListener('online', () => { syncStatus(); requestSyncResync(); });
   window.addEventListener('offline', () => { state.syncRealtimeStatus = 'OFFLINE'; syncStatus('실시간 연결 끊김 · Offline'); });
   window.addEventListener('focus', () => {
     cleanupPreviousCompletedOrders();

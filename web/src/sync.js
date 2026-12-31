@@ -40,16 +40,33 @@ function consumeLocalEcho(kind, row) {
   return !!match;
 }
 
-function syncStatus(label, connected = false) {
-  connected = state.syncRealtimeStatus === 'SUBSCRIBED';
+function syncStatus(label = '') {
+  const online = globalThis.navigator?.onLine !== false,
+    joined = String(state.syncChannel?.state || '').toLowerCase() === 'joined',
+    socket = state.syncClient?.realtime?.isConnected?.() !== false,
+    subscribed = online && socket && joined && state.syncRealtimeStatus === 'SUBSCRIBED',
+    pending = new Set([...state.syncPendingOrders, ...loadPendingOrderUpserts(state.syncConfig.roomKey).map(row => row.order.id), ...state.syncPendingDeletes]).size + state.syncPendingMasters.size;
+  let badge;
+  if (!state.syncConfig.anonKey) badge = '이 기기에 저장';
+  else if (!online) badge = '실시간 연결 끊김 · Offline';
+  else if (state.orderOutboxWriteFailed) badge = '이 기기 주문 저장 오류';
+  else if (state.syncDataError) badge = '서버 동기화 오류';
+  else if (!subscribed) badge = state.syncRealtimeStatus === 'CONNECTING' ? '실시간 연결 중' : '실시간 연결 끊김';
+  else if (state.syncInFlight || state.syncServerResetting || !state.syncSnapshotReady) badge = '서버 재조회 중';
+  else if (state.deferredRemoteEvents.length) badge = '편집 종료 후 반영 대기';
+  else if (pending) badge = `서버 전송 대기 ${pending}건`;
+  else badge = '실시간 동기화 중';
+  const connected = subscribed && state.syncSnapshotReady && !state.orderOutboxWriteFailed && !state.syncDataError && !state.syncInFlight && !state.syncServerResetting && !state.deferredRemoteEvents.length && !pending;
   state.syncReady = connected;
   if ($('sync-status')) {
-    $('sync-status').textContent = label;
+    $('sync-status').textContent = state.syncDataError ? `서버 동기화 오류 · ${state.syncDataError}` : label || badge;
     $('sync-status').classList.toggle('is-online', connected);
   }
-  if ($('local-badge-text'))
-    $('local-badge-text').textContent = connected ? '실시간 동기화 중' : !state.syncConfig.anonKey ? '이 기기에 저장' : state.syncRealtimeStatus === 'CONNECTING' ? '실시간 연결 중' : '실시간 연결 끊김';
-  if ($('local-badge')) $('local-badge').classList.toggle('is-synced', connected);
+  if ($('local-badge-text')) $('local-badge-text').textContent = badge;
+  if ($('local-badge')) {
+    $('local-badge').classList.toggle('is-synced', connected);
+    $('local-badge').title = `동기화 Code: ${state.syncConfig.roomKey} · 구독: ${state.syncRealtimeStatus} · 서버 조회: ${state.syncLastSnapshotAt || '미확인'}`;
+  }
 }
 
 const syncFeatureChecks = new WeakMap();
@@ -375,7 +392,7 @@ function mergeMasterRows(rows) {
   );
 }
 
-function replaceMasterRows(rows, localChangesAfter = Date.now()) {
+function replaceMasterRows(rows, localChangesAfter = Date.now(), { serverOnly = false } = {}) {
   const rawRows = (rows || []).filter(
       (row) => row?.id && !row.deleted_at && row.drug_name && !isSupplierSettingsRow(row),
     ),
@@ -394,7 +411,7 @@ function replaceMasterRows(rows, localChangesAfter = Date.now()) {
   const retainedPending = new Set();
   const removed = new Set((rows || []).filter(row => row?.deleted_at).map(row => row.id));
   for (const product of state.master) {
-    if (removed.has(product.id) || !state.syncPendingMasters.has(product.id)) continue;
+    if (serverOnly || removed.has(product.id) || !state.syncPendingMasters.has(product.id)) continue;
     byId.set(product.id, product);
     retainedPending.add(product.id);
   }
@@ -406,17 +423,18 @@ function replaceMasterRows(rows, localChangesAfter = Date.now()) {
   state.masterSnapshotReady = true;
   state.master = deduped;
   collectProductManufacturers(state.master);
-  applySupplierRulesToMaster({ notify: false });
+  if (!serverOnly) applySupplierRulesToMaster({ notify: false });
   storeMasterCache();
   renderMaster();
   updateCounts();
   refreshOrders();
-  repairAselionCatalog();
-  if (supplierRepairs.length) queueMasterSync(supplierRepairs.filter((id) => keepIds.has(id)));
-  deleteSupabaseMasterIds(remoteDuplicateIds);
+  if (!serverOnly) repairAselionCatalog();
+  if (!serverOnly && supplierRepairs.length) queueMasterSync(supplierRepairs.filter((id) => keepIds.has(id)));
+  if (!serverOnly) deleteSupabaseMasterIds(remoteDuplicateIds);
 }
 
 function deleteSupabaseMasterIds(ids) {
+  if (state.syncServerResetting) return;
   if (!state.syncClient || !ids?.length) return;
   syncedDeleteQuery('pharmacy_master')
     .in('id', [...new Set(ids)])
@@ -432,6 +450,7 @@ function mergeOrderRows(rows) {
   const tombstones = currentOrderTombstones(),
     byId = new Map(state.orders.filter((order) => !tombstones.has(order.id)).map((o) => [o.id, o])),
     orderById = new Map(byId),
+    pendingById = new Map(loadPendingOrderUpserts(state.syncConfig.roomKey).map(record => [record.order.id, normalizeStoredOrder(record.order)])),
     productById = buildMasterIndex().byId,
     existingIds = new Set(byId.keys()),
     additions = [],
@@ -442,9 +461,7 @@ function mergeOrderRows(rows) {
     const remote = remoteOrder(row, orderById, productById),
       local = byId.get(row.id),
       chosen =
-        local && pendingLocalOrder(local.id)
-          ? local
-          : remote;
+        pendingById.get(row.id) || (local && state.syncPendingOrders.has(local.id) ? local : remote);
     if (!shouldShowOrderOnTodayScreen(chosen)) {
       if (isPreviousCompletedOrder(chosen)) staleCompleted.push(chosen);
       byId.delete(row.id);
@@ -475,7 +492,7 @@ function mergeOrderRows(rows) {
   refreshOrders();
 }
 
-function replaceOrderRows(rows, localChangesAfter = Date.now()) {
+function replaceOrderRows(rows, localChangesAfter = Date.now(), { serverOnly = false } = {}) {
   const removed = (rows || []).filter(row => row?.deleted_at).map(row => row.id);
   if (removed.length) markOrdersDeleted(removed);
   const tombstones = currentOrderTombstones(),
@@ -494,8 +511,10 @@ function replaceOrderRows(rows, localChangesAfter = Date.now()) {
     else if (isPreviousCompletedOrder(order)) staleCompleted.push(order);
   }
   const snapshotStartedAt = Number(localChangesAfter) || 0;
-  for (const order of state.orders) {
-    if (tombstones.has(order.id) || !shouldShowOrderOnTodayScreen(order)) continue;
+  const localCandidates = new Map(state.orders.map(order => [order.id, order]));
+  if (!serverOnly) for (const record of loadPendingOrderUpserts(state.syncConfig.roomKey)) localCandidates.set(record.order.id, normalizeStoredOrder(record.order));
+  for (const order of localCandidates.values()) {
+    if (serverOnly || tombstones.has(order.id) || !shouldShowOrderOnTodayScreen(order)) continue;
     const changedDuringSnapshot = (Date.parse(order.updatedAt || '') || 0) >= snapshotStartedAt;
     if (!pendingLocalOrder(order.id) && !changedDuringSnapshot) continue;
     byId.set(order.id, order);
@@ -519,7 +538,7 @@ function replaceOrderRows(rows, localChangesAfter = Date.now()) {
     ...[...promoted.values()].sort(compareIncomingOrderPlacement),
     ...known.map((id) => byId.get(id)).filter((order) => !promotedIds.has(order.id)),
   ].filter(shouldShowOrderOnTodayScreen);
-  applySupplierRulesToOrders();
+  if (!serverOnly) applySupplierRulesToOrders();
   cacheOrders();
   cleanupPreviousCompletedOrders(staleCompleted);
   refreshOrders();
@@ -592,10 +611,12 @@ async function ensureRealtimeChannel(client, roomKey) {
     matching = channels.filter((channel) => realtimeChannelName(channel) === name);
   const referenced =
     state.syncChannel && state.syncChannelRoom === roomKey ? state.syncChannel : null;
+  const reusableAllowed = client.realtime?.isConnected?.() !== false && !['CHANNEL_ERROR','TIMED_OUT','CLOSED','OFFLINE'].includes(state.syncRealtimeStatus),
+    usable = channel => reusableAllowed && channelIsJoinedOrJoining(channel) && (String(channel.state).toLowerCase() !== 'joining' || Date.now() - state.syncChannelStartedAt < 10000);
   const reusable =
-    referenced && channelIsJoinedOrJoining(referenced)
+    referenced && usable(referenced)
       ? referenced
-      : matching.find((channel) => channelIsJoinedOrJoining(channel));
+      : null;
   if (reusable) {
     for (const channel of matching) if (channel !== reusable) await client.removeChannel(channel);
     state.syncChannel = reusable;
@@ -622,15 +643,20 @@ async function ensureRealtimeChannel(client, roomKey) {
     );
   state.syncChannel = channel;
   state.syncChannelRoom = roomKey;
+  state.syncChannelStartedAt = Date.now();
   state.syncRealtimeStatus = 'CONNECTING';
   syncStatus('실시간 연결 중');
-  channel.subscribe((status) => {
+  channel.subscribe((status, error) => {
     if (state.syncChannel !== channel || state.syncChannelRoom !== roomKey || state.syncClient !== client) return;
     state.syncRealtimeStatus = status;
     if (status === 'SUBSCRIBED') {
-      syncStatus('연결됨', true);
+      state.syncSnapshotReady = false;
+      syncStatus('실시간 구독됨 · 서버 재조회 중');
       requestSyncResync();
-    } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) syncStatus(`실시간 연결 끊김 · ${status}`);
+    } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+      state.syncSnapshotReady = false;
+      syncStatus(`실시간 연결 끊김 · ${status}${error?.message ? ' · ' + error.message : ''}`);
+    }
   });
   return channel;
 }
@@ -716,10 +742,11 @@ async function syncOrderRows(ids) {
   const tombstones = currentOrderTombstones(),
     ordersById = new Map(state.orders.map((order) => [order.id, order]));
   for (const row of loadPendingOrderUpserts(state.syncConfig.roomKey))
-    if (!ordersById.has(row.order.id)) ordersById.set(row.order.id, row.order);
+    ordersById.set(row.order.id, row.order);
+  const pendingIds = new Set(loadPendingOrderUpserts(state.syncConfig.roomKey).map(row => row.order.id));
   const blocked = new Set(loadOrderOutboxState(state.syncConfig.roomKey).pending.filter(row => row.blockedMissing).map(row => row.order?.id));
   const rows = ids
-    .filter((id) => !tombstones.has(id) && !blocked.has(id))
+    .filter((id) => pendingIds.has(id) && !tombstones.has(id) && !blocked.has(id))
     .map((id) => ordersById.get(id))
     .filter(Boolean)
     .map(orderToRow).map(row => serverTimedSyncRow('pharmacy_orders', row));
@@ -736,6 +763,7 @@ async function syncOrderRows(ids) {
 }
 
 function flushPendingOrderSync() {
+  if (state.syncServerResetting) return state.syncOrderQueue;
   clearTimeout(state.syncOrderTimer);
   state.syncOrderTimer = null;
   if (!state.syncClient) {
@@ -771,13 +799,14 @@ function flushPendingOrderSync() {
     });
   state.syncOrderQueue = operation;
   operation.then(
-    () => waiters.forEach((resolve) => resolve(true)),
+    () => { syncStatus(); if (state.syncDataError) requestSyncResync(); waiters.forEach((resolve) => resolve(true)); },
     (error) => {
       for (const id of upserts)
         if (!currentOrderTombstones().has(id) && !loadOrderOutboxState(state.syncConfig.roomKey).pending.some(row => row.order?.id === id && row.blockedMissing)) state.syncPendingOrders.add(id);
       for (const id of deletes) if (loadPendingOrderDeletes(state.syncConfig.roomKey).has(id)) state.syncPendingDeletes.add(id);
       persistPendingOrderDeletes();
-      syncStatus('Offline');
+      state.syncDataError = error.message || '주문 저장 실패';
+      syncStatus();
       console.warn('Supabase 주문 동기화 실패', error.message);
       waiters.forEach((resolve) => resolve(false));
     },
@@ -788,6 +817,8 @@ function flushPendingOrderSync() {
 function queueMasterSync(ids) {
   if (!ids?.length) return;
   ids.forEach((id) => state.syncPendingMasters.add(id));
+  if (state.syncServerResetting) return;
+  syncStatus();
   clearTimeout(state.syncMasterTimer);
   if (!state.syncClient || !state.masterSnapshotReady) return;
   const flush = () => {
@@ -801,14 +832,21 @@ function queueMasterSync(ids) {
 }
 
 function flushPendingMasterSync() {
+  if (state.syncServerResetting) return state.syncMasterQueue;
   if (!state.syncClient || !state.masterSnapshotReady) return state.syncMasterQueue;
   const pending = [...state.syncPendingMasters].filter((id) =>
     state.master.some((product) => product.id === id),
   );
   if (!pending.length) return state.syncMasterQueue;
   state.syncMasterQueue = state.syncMasterQueue
-    .then(async () => { for (const id of await syncMasterRows(pending) || []) state.syncPendingMasters.delete(id); })
+    .then(async () => {
+      for (const id of await syncMasterRows(pending) || []) state.syncPendingMasters.delete(id);
+      syncStatus();
+      if (state.syncDataError) requestSyncResync();
+    })
     .catch((error) => {
+      state.syncDataError = error.message || '약품 저장 실패';
+      syncStatus();
       console.warn('Supabase 약품 동기화 실패', error.message);
     });
   return state.syncMasterQueue;
@@ -870,7 +908,7 @@ function applyOrderEventNow(payload) {
     mergeOrderRows([payload.new]);
 }
 
-async function performSyncNow() {
+async function performSyncNow({ serverOnly = false } = {}) {
   while (state.composing || Date.now() < state.compositionQuietUntil)
     await new Promise((resolve) => setTimeout(resolve, 100));
   const config = state.syncConfig;
@@ -894,19 +932,23 @@ async function performSyncNow() {
   try {
     const client = await ensureSyncClient(config);
     await ensureSyncFeatures(client);
-    await reconcileServerOrderPresence([...state.orders.map(order => order.id), ...loadPendingOrderUpserts(config.roomKey).map(row => row.order.id)]);
-    for (const id of currentOrderTombstones()) state.syncPendingDeletes.add(id);
-    persistPendingOrderDeletes();
-    await flushPendingOrderSync();
+    if (!serverOnly) {
+      await reconcileServerOrderPresence([...state.orders.map(order => order.id), ...loadPendingOrderUpserts(config.roomKey).map(row => row.order.id)]);
+      for (const record of loadPendingOrderUpserts(config.roomKey)) state.syncPendingOrders.add(record.order.id);
+      for (const id of currentOrderTombstones()) state.syncPendingDeletes.add(id);
+      persistPendingOrderDeletes();
+      await flushPendingOrderSync();
+    }
     if (state.syncChannelRoom && state.syncChannelRoom !== config.roomKey)
       await removeRoomChannels(client, state.syncChannelRoom);
     const localChangesAfter = Date.now(),
       orderGeneration = state.orderSnapshotGeneration,
+      masterVersion = serverOnly ? JSON.stringify(state.master.map(product => [product.id, product.updatedAt])) : '',
       today = todayLocal(),
       monthStart = `${today.slice(0, 7)}-01`,
       monthKey = `${config.roomKey}:${today.slice(0, 7)}`;
     const monthOrdersRequest =
-      state.monthOrdersKey === monthKey
+      !serverOnly && state.monthOrdersKey === monthKey
         ? Promise.resolve(null)
         : today === monthStart
           ? Promise.resolve([])
@@ -950,8 +992,14 @@ async function performSyncNow() {
     if (orders.error) throw orders.error;
     if (previousPending.error) throw previousPending.error;
     const screenOrderRows = [...(orders.data || []), ...(previousPending || [])];
-    await reconcileSupplierSettingsRow(masters.find(isSupplierSettingsRow) || null);
-    if (state.composing || Date.now() < state.compositionQuietUntil) {
+    if (serverOnly) {
+      if (orderGeneration !== state.orderSnapshotGeneration || state.composing || masterVersion !== JSON.stringify(state.master.map(product => [product.id, product.updatedAt])))
+        throw new Error('조회 중 주문이 변경됐습니다. 서버 기준 다시 동기화를 다시 눌러주세요.');
+      commitServerCacheReset();
+      const settingsRow = masters.find(isSupplierSettingsRow);
+      if (settingsRow) applySupplierSettingsPayload(decodeSupplierSettingsRow(settingsRow), settingsRow.updated_at);
+    } else await reconcileSupplierSettingsRow(masters.find(isSupplierSettingsRow) || null);
+    if (!serverOnly && (state.composing || Date.now() < state.compositionQuietUntil)) {
       state.deferredRemoteEvents.push(
         { kind: 'masterRows', rows: masters, localChangesAfter },
         {
@@ -963,9 +1011,9 @@ async function performSyncNow() {
       );
       scheduleUiFlush(500);
     } else {
-      replaceMasterRows(masters, localChangesAfter);
-      if (orderGeneration === state.orderSnapshotGeneration)
-        replaceOrderRows(screenOrderRows, localChangesAfter);
+      replaceMasterRows(masters, localChangesAfter, { serverOnly });
+      if (serverOnly || orderGeneration === state.orderSnapshotGeneration)
+        replaceOrderRows(screenOrderRows, localChangesAfter, { serverOnly });
       if (monthOrders !== null) {
         const orderById = new Map(state.orders.map((order) => [order.id, order])),
           productById = buildMasterIndex().byId;
@@ -976,29 +1024,96 @@ async function performSyncNow() {
       }
       refreshOrders();
       clearTimeout(state.syncMasterTimer);
-      await flushPendingMasterSync();
+      if (!serverOnly) await flushPendingMasterSync();
     }
     cacheOrders();
-    const realtimeChannel = await ensureRealtimeChannel(client, config.roomKey);
-    if (String(realtimeChannel?.state || '').toLowerCase() === 'joined' && state.syncRealtimeStatus === 'SUBSCRIBED') syncStatus('연결됨', true);
-    if (state.syncReady) $('sync-status').textContent = '연결됨 · 지금 동기화 완료';
-    else $('sync-status').textContent = `Data 동기화 완료 · 실시간 ${state.syncRealtimeStatus === 'CONNECTING' ? '연결 중' : '연결 끊김'}`;
+    await ensureRealtimeChannel(client, config.roomKey);
+    state.syncSnapshotReady = true;
+    state.syncLastSnapshotAt = new Date().toISOString();
+    if (!state.syncPendingOrders.size && !state.syncPendingMasters.size && !state.syncPendingDeletes.size && !loadPendingOrderUpserts(config.roomKey).length) state.syncDataError = '';
+    if (serverOnly) persistServerCachesNow();
+    syncStatus('서버 목록 조회 완료');
     return true;
   } catch (error) {
-    syncStatus(`Offline · ${error.message || '연결 실패'}`);
+    state.syncDataError = error.message || '서버 조회 실패';
+    state.syncSnapshotReady = false;
+    syncStatus();
     console.warn('Supabase 연결 실패', error);
     return false;
   }
 }
 
-async function syncNow() {
+async function syncNow(options = {}) {
+  if (state.syncServerResetting && !options.serverOnly) return false;
   if (state.syncInFlight) return state.syncInFlight;
-  const run = Promise.resolve().then(() => performSyncNow());
+  const run = Promise.resolve().then(() => performSyncNow(options));
   state.syncInFlight = run;
   try {
     return await run;
   } finally {
     if (state.syncInFlight === run) state.syncInFlight = null;
+    syncStatus();
+  }
+}
+
+function persistServerCachesNow() {
+  clearTimeout(orderCacheSaveTimer);
+  clearTimeout(masterCacheSaveTimer);
+  localStorage.setItem(`${ORDER_CACHE_PREFIX}${state.syncConfig.roomKey}`, JSON.stringify(state.orders));
+  const master = JSON.stringify(state.master);
+  localStorage.setItem(`${MASTER_ROOM_PREFIX}${state.syncConfig.roomKey}`, master);
+  localStorage.setItem(MASTER_KEY, master);
+  localStorage.setItem(MASTER_ROOM_CURRENT_KEY, state.syncConfig.roomKey);
+}
+
+function commitServerCacheReset() {
+  const room = state.syncConfig.roomKey, key = `cloverorder.server-resync-backup.v1:${room}`,
+    outbox = loadOrderOutboxState(room), backup = { at: new Date().toISOString(), roomKey: room,
+      orders: state.orders, pendingMasters: state.master.filter(product => state.syncPendingMasters.has(product.id)),
+      outbox, deletes: [...state.syncPendingDeletes], tombstones: [...currentOrderTombstones()] };
+  let previous = [];
+  try { const stored = JSON.parse(localStorage.getItem(key) || '[]'); if (Array.isArray(stored)) previous = stored.slice(-1); } catch {}
+  // Back up before clearing anything. A full storage/quota failure aborts the reset.
+  localStorage.setItem(key, JSON.stringify([...previous, backup]));
+  localStorage.setItem(`${ORDER_OUTBOX_PREFIX}${room}`, JSON.stringify({ pending: [], incoming: [] }));
+  state.syncPendingOrders.clear();
+  state.syncPendingMasters.clear();
+  state.orderOutboxWriteFailed = false;
+  state.duplicateQueue = [];
+  state.duplicatePending = null;
+  $('duplicate-order-dialog')?.close();
+  state.deferredRemoteEvents = [];
+  state.orderSnapshotGeneration++;
+  state.orders = [];
+  state.master = [];
+  state.monthOrders = [];
+  state.monthOrdersKey = '';
+  persistServerCachesNow();
+}
+
+async function resyncFromServer() {
+  if (state.syncServerResetting) return false;
+  if (!state.syncConfig.anonKey) { toast('동기화 설정을 저장한 뒤 다시 눌러주세요.'); return false; }
+  const button = $('sync-from-server');
+  state.syncServerResetting = true;
+  if (button) button.disabled = true;
+  clearTimeout(state.syncOrderTimer);
+  clearTimeout(state.syncMasterTimer);
+  let ok = false;
+  try {
+    if (state.syncInFlight) await state.syncInFlight.catch(() => {});
+    await Promise.all([state.syncOrderQueue.catch(() => {}), state.syncMasterQueue.catch(() => {})]);
+    syncStatus('서버 기준으로 다시 동기화 중');
+    ok = await syncNow({ serverOnly: true });
+    toast(ok ? '서버 기준으로 다시 불러왔습니다. 기존 기기 내용은 복구용으로 보관했습니다.' : '서버 재조회에 실패했습니다. 동기화 설정의 오류를 확인해주세요.');
+    return ok;
+  } finally {
+    state.syncServerResetting = false;
+    if (button) button.disabled = false;
+    syncStatus();
+    if (!ok && (state.syncPendingOrders.size || state.syncPendingDeletes.size))
+      state.syncOrderTimer = setTimeout(() => flushPendingOrderSync(), 500);
+    if (!ok && state.syncPendingMasters.size) state.syncMasterTimer = setTimeout(() => flushPendingMasterSync(), 500);
   }
 }
 

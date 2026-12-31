@@ -1224,7 +1224,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'order-delete-sync-0.1.71.1',
+    webBuild: 'server-resync-0.1.71.2',
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',

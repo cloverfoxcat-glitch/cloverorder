@@ -1026,3 +1026,55 @@ test('삭제 동기화: 전날 완료는 오늘 화면에서만 숨기고 서버
   assert.deepEqual(json('[...currentOrderTombstones()]'),[]);
   assert.deepEqual(json('[...state.syncPendingDeletes]'),[]);
 });
+
+test('서버 재동기화: 구독만 성공해도 조회 오류·끊긴 소켓·전송 대기는 초록불 금지',()=>{
+  const {run,element}=app();
+  run(`state.syncConfig.anonKey='test-only';state.syncChannel={state:'joined'};state.syncClient={realtime:{isConnected:()=>true}};state.syncRealtimeStatus='SUBSCRIBED';state.syncSnapshotReady=true;syncStatus();`);
+  assert.equal(run('state.syncReady'),true);
+  run(`state.syncDataError='조회 실패';syncStatus();`);
+  assert.equal(run('state.syncReady'),false);assert.equal(element('local-badge-text').textContent,'서버 동기화 오류');
+  run(`state.syncDataError='';state.syncClient.realtime.isConnected=()=>false;syncStatus();`);
+  assert.equal(run('state.syncReady'),false);
+  run(`state.syncClient.realtime.isConnected=()=>true;state.syncRealtimeStatus='TIMED_OUT';syncStatus();`);
+  assert.equal(run('state.syncReady'),false);
+  run(`state.syncRealtimeStatus='SUBSCRIBED';state.syncChannel.state='errored';syncStatus();`);
+  assert.equal(run('state.syncReady'),false);
+  run(`state.syncChannel.state='joined';state.syncPendingOrders.add('pending');syncStatus();`);
+  assert.equal(run('state.syncReady'),false);assert.match(element('local-badge-text').textContent,/전송 대기/);
+});
+
+test('서버 재동기화: 다른 창의 최신 outbox 수량·신규 품목을 옛 메모리로 덮지 않음',async()=>{
+  const {run,json}=app();
+  run(`state.orders=[state.orders[0]];saveOrders(['order-0']);const key=ORDER_OUTBOX_PREFIX+state.syncConfig.roomKey;const outbox=loadOrderOutboxState(state.syncConfig.roomKey);outbox.pending[0].order.quantity=3;outbox.pending.push({revision:'sibling-new',order:{...outbox.pending[0].order,id:'sibling-new',quantity:1}});localStorage.setItem(key,JSON.stringify(outbox));globalThis.remoteRow={...orderToRow(state.orders[0]),qty:1};mergeOrderRows([remoteRow]);`);
+  assert.equal(run('state.orders[0].quantity'),3);
+  run(`replaceOrderRows([remoteRow],Date.now()+10000);`);
+  assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity]).sort()'),[['order-0',3],['sibling-new',1]]);
+  run(`state.orders.find(o=>o.id==='order-0').quantity=1;globalThis.sentRows=[];reconcileServerOrderPresence=async()=>{};state.syncClient={from:()=>({upsert:rows=>{sentRows=rows;return{select:async()=>({data:rows,error:null})};}})};`);
+  await run(`syncOrderRows(['order-0','sibling-new'])`);
+  assert.deepEqual(json('sentRows.map(row=>[row.id,row.qty]).sort()'),[['order-0',3],['sibling-new',1]]);
+});
+
+test('서버 재동기화: 서버 조회 성공 후에만 캐시 교체, 옛 큐 보관, 서버 쓰기 없음',async()=>{
+  const {run,json,storage,element}=app();
+  run(`saveOrders(state.orders.map(o=>o.id));state.syncConfig.anonKey='test-only';globalThis.serverMaster=masterToRow(state.master[0]);globalThis.serverOrder={...orderToRow(state.orders[1]),id:'server-only',qty:2};
+    state.syncClient={from:table=>{const filters={};const q={select:()=>q,eq:(k,v)=>{filters[k]=v;return q;},gte:()=>q,lt:()=>{filters.past=true;return q;},or:()=>q,order:()=>q,range:()=>q,then:(resolve,reject)=>Promise.resolve({data:table==='pharmacy_master'?[serverMaster]:filters.past?[]:[serverOrder],error:null}).then(resolve,reject),upsert:()=>{throw Error('서버 쓰기 금지');},delete:()=>{throw Error('서버 삭제 금지');},update:()=>{throw Error('서버 변경 금지');}};return q;}};
+    ensureSyncClient=async()=>state.syncClient;ensureSyncFeatures=async()=>{};ensureRealtimeChannel=async()=>{state.syncChannel={state:'joined'};state.syncRealtimeStatus='SUBSCRIBED';return state.syncChannel;};`);
+  assert.equal(await run('resyncFromServer()'),true);
+  assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity,o.pack])'),[['server-only',2,'300C']]);
+  assert.deepEqual(json('loadPendingOrderUpserts(state.syncConfig.roomKey)'),[]);
+  const backups=JSON.parse(storage.get('cloverorder.server-resync-backup.v1:clover'));
+  assert.equal(backups.at(-1).orders.length,2);assert.equal(backups.at(-1).outbox.pending.length,2);
+  assert.deepEqual(JSON.parse(storage.get('cloverorder.orders.cache.v1:clover')).map(o=>o.id),['server-only']);
+  assert.equal(element('sync-from-server').disabled,false);
+});
+
+test('서버 재동기화: 조회 실패 시 기존 주문·미전송 큐·캐시 보존',async()=>{
+  const {run,json,storage}=app();
+  run(`saveOrders(state.orders.map(o=>o.id));state.syncConfig.anonKey='test-only';ensureSyncClient=async()=>({});ensureSyncFeatures=async()=>{};fetchAllSupabaseRows=async()=>{throw Error('연결 실패');};state.syncClient={from:()=>({select(){return this;},eq(){return this;},lt(){return this;},or(){return this;},order(){return this;},then:resolve=>Promise.resolve({data:[],error:null}).then(resolve)})};ensureSyncClient=async()=>state.syncClient;`);
+  const previous=json('loadOrderOutboxState(state.syncConfig.roomKey)');
+  assert.equal(await run('resyncFromServer()'),false);
+  assert.equal(run('state.orders.length'),2);
+  assert.deepEqual(json('loadOrderOutboxState(state.syncConfig.roomKey)'),previous);
+  assert.equal(storage.has('cloverorder.server-resync-backup.v1:clover'),false);
+  assert.equal(run('state.syncReady'),false);
+});

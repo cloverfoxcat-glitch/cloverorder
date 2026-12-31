@@ -347,6 +347,7 @@ function saveOrders(ids = [], deletedIds = [], completedIncomingIds = []) {
     state.syncPendingDeletes.add(id);
   });
   if (deletedIds.length) persistPendingOrderDeletes();
+  syncStatus();
   const result = new Promise((resolve) => state.syncOrderWaiters.push(resolve));
   clearTimeout(state.syncOrderTimer);
   if (!state.syncClient) {

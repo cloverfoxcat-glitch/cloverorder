@@ -565,6 +565,7 @@ function mergeSupplierRules(localRules, remoteRules) {
 }
 
 async function syncSupplierSettingsToSupabase() {
+  if (state.syncServerResetting) return false;
   if (!state.syncClient) return;
   state.supplierPriorityQueue = state.supplierPriorityQueue
     .then(async () => {

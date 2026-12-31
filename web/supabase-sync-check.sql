@@ -20,6 +20,9 @@ select table_name,
       and t.tgname = 'cloverorder_sync_stamp' and not t.tgisinternal
       and t.tgenabled in ('O', 'A') and p.proname = 'cloverorder_stamp_sync_row'
   ) as stamp_trigger_enabled,
+  exists (select 1 from pg_publication_tables pt
+    where pt.pubname = 'supabase_realtime' and pt.schemaname = 'public'
+      and pt.tablename = targets.table_name) as realtime_published,
   case when table_name = 'pharmacy_orders' then exists (
     select 1 from pg_trigger t
     where t.tgrelid = to_regclass('public.pharmacy_orders')
@@ -40,6 +43,6 @@ select o.id, o.work_date, o.drug_name, o.unit, o.qty, o.status,
        to_jsonb(o)->>'updated_at' as updated_at,
        to_jsonb(o)->>'deleted_at' as deleted_at
 from public.pharmacy_orders o
-where o.room_key = 'clover' and o.work_date = date '2026-12-30'
+where o.room_key = 'clover' and o.work_date::text = '2026-12-30'
   and o.wholesaler = '청원양행'
 order by o.drug_name, o.id;

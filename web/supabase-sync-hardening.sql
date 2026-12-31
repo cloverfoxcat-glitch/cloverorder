@@ -49,6 +49,21 @@ drop trigger if exists cloverorder_order_soft_delete on public.pharmacy_orders;
 create trigger cloverorder_order_soft_delete before delete on public.pharmacy_orders
 for each row execute function public.cloverorder_soft_delete_order();
 
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime'
+      and schemaname = 'public' and tablename = 'pharmacy_orders') then
+      alter publication supabase_realtime add table public.pharmacy_orders;
+    end if;
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime'
+      and schemaname = 'public' and tablename = 'pharmacy_master') then
+      alter publication supabase_realtime add table public.pharmacy_master;
+    end if;
+  end if;
+end;
+$$;
+
 commit;
 -- The app detects deleted_at support. Until this migration is applied it retains
 -- the existing DELETE behavior, so deployment alone does not change the schema.
