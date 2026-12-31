@@ -29,6 +29,8 @@ function shortOrderFailureSummary(detail) {
       text.match(/(신덕|지오팜|티제이팜|백제약품|청원양행)/)?.[1] ||
       '거래처';
   if (/실패사유: 품절\/미취급/.test(text)) return '4곳 품절/미취급';
+  if(supplier==='청원양행'&&/시간\s*(?:이\s*)?초과|타임아웃|timeout/i.test(text))return `${supplier} 로딩 시간초과`;
+  if(supplier==='청원양행'&&/로딩\s*미완료|이전\s*(?:조회\s*)?행.*미갱신/.test(text))return `${supplier} 로딩 미완료`;
   const explicit = text.match(/실패사유:\s*(검색0건|규격불일치|보험코드불일치|코드불일치|재고0품절|재고부족|담기확인실패|담기입력불가)/);
   if (explicit) return `${supplier} ${explicit[1]}`;
   let reason = '담기 확인 필요';

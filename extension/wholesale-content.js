@@ -1177,8 +1177,8 @@
         else if(signature!==last||!stableSince)stableSince=Date.now();
         const stable=!loading&&stableSince&&Date.now()-stableSince>=500;
         const safe=rows.length&&matchChungoneRows(rows,order).item;
-        // An unchanged, exact code+pack row is still a valid result. Never turn it into search-zero-results.
-        if(stable&&safe&&Date.now()-started>=800)return {rows,matched:true};
+        // Exact code+pack still needs a refreshed search cycle; stale rows are not zero results.
+        if(stable&&safe&&(signature!==previous||observer.changed||sawLoading)&&Date.now()-started>=800)return {rows,matched:true};
         if(stable&&(signature!==previous||observer.changed||sawLoading))return {rows,matched:false,empty:hasEmptyProductMessage(rows)};
         last=signature;await sleep(150);
       }
@@ -1448,23 +1448,29 @@
     if(!items.length)return {error:'규격이 일치하는 지오팜 상품을 찾지 못했습니다.'};
     return named;
   }
-  function geoProductCode(row){
-    const input=row?.querySelector?.('input.item_code,input[name="item_code"],input[type="radio"]');
-    const direct=String(input?.value||'').trim();if(direct&&direct!=='on')return direct;
-    const action=String(row?.getAttribute?.('onclick')||'');
-    return action.match(/item_detail_view\s*\(\s*['"]([^'"]+)['"]/i)?.[1]||'';
+  function geoProductCode(row,edi=''){
+    const action=String(row?.getAttribute?.('onclick')||''),input=row?.querySelector?.('input.item_code,input[name="item_code"],input[type="radio"]');
+    const taggedInput=input?.name==='item_code'||/(?:^|\s)item_code(?:\s|$)/.test(String(input?.className||''));
+    const candidates=[{value:row?.getAttribute?.('data-product-code')||row?.getAttribute?.('data-item-code'),explicit:true},{value:action.match(/item_detail_view\s*\(\s*['"]([^'"]+)['"]/i)?.[1],explicit:true},{value:taggedInput?input?.value:'',explicit:false}];
+    for(const candidate of candidates){
+      const value=String(candidate.value||'').trim();if(!value||value==='on'||/^\d{1,4}$/.test(value))continue;
+      // Radio values can be EDI/barcodes. They are not Geo's internal SKU.
+      if(edi&&normalizeInsuranceCode(value)===normalizeInsuranceCode(edi)||/^\d{12,14}$/.test(value)||!candidate.explicit&&/^\d{9}$/.test(value))continue;
+      return value;
+    }
+    return '';
   }
   function matchGeoComparisonRows(items,rows,order){
     if(order.catalogPolicy===1){
       const result=Matcher.comparison.select(items,order,{rawCount:rows.length,pricePending:true}),check={...result.check,supplier:'지오팜',orderId:order.id,term:searchDiagnostics.get(order.id)?.term||'',candidateRowCount:result.item?1:0};
       check.attempts=[...(comparisonAudits.get(order.id)?.attempts||[]),{term:check.term,rawRowCount:rows.length,candidates:check.candidates}].slice(-12);
-      if(result.item){result.item.sourceProductCode=geoProductCode(result.item.row);check.status='failed';check.kind='detail_pending';}
+      if(result.item){result.item.sourceProductCode=geoProductCode(result.item.row,result.item.code||order.code);check.status='failed';check.kind='detail_pending';}
       comparisonAudits.set(order.id,check);return {...result,comparisonCheck:check};
     }
     const exact=Matcher.comparison.validCode(order.code)&&items.some(item=>normalizeInsuranceCode(item.code)===normalizeInsuranceCode(order.code));
     if(exact)order.comparisonCodeEmpty=false;
     else if(!(Number(order.insurancePrice)>0))order.comparisonCodeEmpty=true;
-    const parsed=items.map(item=>({...item,sourceProductCode:geoProductCode(item.row),price:null,orderable:!/품절|주문\s*불가|판매\s*중지|공급\s*중단/.test(textOf(item.row))}));
+    const parsed=items.map(item=>({...item,sourceProductCode:geoProductCode(item.row,item.code||order.code),price:null,orderable:!/품절|주문\s*불가|판매\s*중지|공급\s*중단/.test(textOf(item.row))}));
     const inspected=parsed.map(item=>({item,info:Matcher.comparison.geoInfo(item,order,{provisional:true})}));
     const possible=inspected.filter(({item,info})=>info.matches&&(!exact||normalizeInsuranceCode(item.code)===normalizeInsuranceCode(order.code))),available=possible.filter(({item})=>item.stock!==0&&item.orderable);
     const check={supplier:'지오팜',orderId:order.id,status:'ok',kind:'no_match',term:searchDiagnostics.get(order.id)?.term||'',rawRowCount:rows.length,parsedRowCount:items.length,candidateRowCount:possible.length,
@@ -1495,11 +1501,12 @@
     }
     const read=(key,selectors)=>fields[key]||selectors.map(selector=>textOf(scope?.querySelector?.(selector))).find(Boolean)||'';
     const numeric=value=>{const raw=String(value||'').normalize('NFKC').replace(/[,\s₩￦원]/g,'');return /^\d+(?:\.\d+)?$/.test(raw)?Number(raw):null;};
-    return {name:read('name',['#item_name','[name="item_name"]','[data-product-name]']),productCode:read('productCode',['#item_code','[name="item_code"]']),pack:read('pack',['#item_unit','[name="item_unit"]','[name="item_spec"]']),price:numeric(fields.price),stock:parseSupplierStock(fields.stock),form,priceNode:nodes.price,stockNode:nodes.stock};
+    const rawPack=read('pack',['#item_unit','[name="item_unit"]','[name="item_spec"]']);
+    return {name:read('name',['#item_name','[name="item_name"]','[data-product-name]']),productCode:read('productCode',['#item_code','[name="item_code"]']),rawPack,pack:Matcher.comparison.geoDetailPack(rawPack),price:numeric(fields.price),stock:parseSupplierStock(fields.stock),form,priceNode:nodes.price,stockNode:nodes.stock};
   }
   function geoComparisonSelection(item,snapshot,order){
     return {...item,name:order.name,pack:order.pack,rawPack:order.pack,price:snapshot.price,stock:snapshot.stock,
-      geo:{sourceName:item.name,sourcePack:item.rawPack||item.pack,company:item.company,sourceProductCode:item.sourceProductCode||'',productCode:snapshot.productCode,detailName:snapshot.name,detailPack:snapshot.pack,detailVerified:true}};
+      geo:{sourceName:item.name,sourcePack:item.rawPack||item.pack,company:item.company,sourceProductCode:item.sourceProductCode||'',productCode:snapshot.productCode,detailName:snapshot.name,detailPack:snapshot.pack,rawDetailPack:snapshot.rawPack,detailVerified:true}};
   }
   function recordGeoDetail(order,item,detail){
     const audit=comparisonAudits.get(order.id);if(!audit)return;
@@ -1516,7 +1523,7 @@
       const priceFresh=replaced||snapshot.priceNode!==before.priceNode||snapshot.price!==before.price||didPriceMutate(),stockFresh=replaced||snapshot.stockNode!==before.stockNode||snapshot.stock!==before.stock||didStockMutate();
       const ready=geoDocumentLoaded(doc)&&geoLoadingHidden(document)&&geoLoadingHidden(doc)&&identity&&refreshed&&priceFresh&&stockFresh&&Number.isFinite(snapshot.price)&&snapshot.price>0&&Number.isFinite(snapshot.stock);
       stable=ready&&key===last?stable+1:0;last=key;lastSnapshot=snapshot;lastIdentity=identity;lastRefreshed=refreshed;lastPriceFresh=priceFresh;lastStockFresh=stockFresh;
-      recordGeoDetail(order,item,{clicked:true,detailUpdated:refreshed,identityMatched:identity,priceFresh,stockFresh,detailName:snapshot.name,detailProductCode:snapshot.productCode,detailPack:snapshot.pack,price:snapshot.price,stock:snapshot.stock});
+      recordGeoDetail(order,item,{clicked:true,detailUpdated:refreshed,identityMatched:identity,priceFresh,stockFresh,detailName:snapshot.name,detailProductCode:snapshot.productCode,productCodeCompared:!!item.sourceProductCode,detailPack:snapshot.rawPack||snapshot.pack,normalizedDetailPack:snapshot.pack,price:snapshot.price,stock:snapshot.stock});
       if(ready&&stable>=3)return {doc,...controls,snapshot,selection};
       await sleep(150);
     }

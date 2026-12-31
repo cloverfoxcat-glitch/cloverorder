@@ -20,7 +20,7 @@ function wholesaleMatcher(overrides={}) {
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,matchGeopharmRows,readGeoComparisonDetail,saveGeoComparisonQuote,geoComparisonDetailSnapshot,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,matchGeopharmRows,readGeoComparisonDetail,saveGeoComparisonQuote,geoComparisonDetailSnapshot,searchChungone,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
   return {...context.testMatcher,context,windowHandlers,messages,listeners,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -1262,7 +1262,7 @@ function geoComparisonFixture(){
     globalThis.fields={name:'신규검증정60mg(병)',productCode:'GP-60',pack:'60T',price:'4,840',basis:'99,999',stock:'8'};
     globalThis.panel=makeDetail({name:'이전약품정',productCode:'OLD',pack:'10T',price:'1',stock:'99'});
     globalThis.frame={};globalThis.clicks=0;globalThis.onSelect=()=>{panel=makeDetail(fields);};
-    globalThis.radio={value:'GP-60',click(){clicks++;onSelect();}};
+    globalThis.radio={value:'GP-60',className:'item_code',click(){clicks++;onSelect();}};
     globalThis.cells=['','삼일제약','신규검증정60mg(병) 60T 삼일제약','60T','','99'].map(innerText=>({innerText,querySelector:()=>null}));
     globalThis.row={innerText:cells.map(c=>c.innerText).join(' '),querySelectorAll:()=>cells,querySelector:selector=>selector.includes('input')?radio:null,getAttribute:()=>null};
     geoFrameDocument=()=>panel;query=selector=>selector==='#order_item_view_iframe'?frame:null;
@@ -1448,6 +1448,46 @@ test('단일 KIT 용량 동치는 다른 용량·2KIT·수량 없는 KIT·다중
   for(const changed of [{pack:'6ml'},{pack:'3ML/2KIT'},{pack:'1KIT'},{pack:'3ml×2'},{pack:'3ml+3ml'},{name:'신규검증외용액 10% 3ml'},{name:'신규검증외용액 5% 6ml'},{name:'신규검증외용액 5% 3ml/2KIT'},{name:'신규검증크림 5% 3ml'}])assert.equal(matcher.comparison.select([{...candidate,...changed}],order).item,undefined,JSON.stringify(changed));
   assert.equal(matcher.comparison.select([{...candidate,name:'신규검증외용액 1mg/6ml'}],{...order,name:'신규검증외용액 1mg/3ml'}).item,undefined);
   assert.equal(matcher.comparison.select([{...candidate,name:'신규검증외용액 10% 3ml',code:'655700102'}],{...order,code:'655700102'}).item,undefined);
+});
+
+
+test('지오팜 0.1.79: 내부 제품코드는 EDI/바코드와 분리하고 규격구분 접미사 제거 후 상세 단가·재고 채택',async()=>{
+  const samples=[
+    {requestName:'복합파자임이중정 40mg',sourceName:'복합파자임이중정 500T 부광',code:'8806422005843',edi:'',pack:'500T',company:'부광약품(전',manufacturer:'부광약품',internal:'005617',detailPack:'500T / 일반-비보험',price:108000,stock:12},
+    {requestName:'로세릴네일라카',sourceName:'로세릴네일라카125mg 3ml 갈더마코리아',code:'655700102',edi:'655700102',pack:'3ML/1KIT',company:'갈더마',manufacturer:'갈더마코리아',internal:'029700',detailPack:'3ml / 일반-보험',price:13877,stock:49},
+  ];
+  for(const sample of samples)for(const internalAvailable of [false,true]){
+    const api=geoComparisonFixture();api.context.sample=sample;api.context.internalAvailable=internalAvailable;
+    api.inside(`order={...order,name:sample.requestName,code:sample.code,pack:sample.pack,catalogPolicy:1,preferredContainer:'any',manufacturer:sample.manufacturer};cells[1].innerText=sample.company;cells[2].innerText=sample.sourceName;cells[3].innerText=sample.pack==='500T'?'500T':'3ml';cells[4].innerText=sample.edi;radio.value=internalAvailable?sample.internal:sample.code;fields={name:sample.sourceName,productCode:sample.internal,pack:sample.detailPack,price:String(sample.price),stock:String(sample.stock)};matched=matchGeopharmRows([row],order);item=matched.item;`);
+    assert.ok(api.inside('item'));assert.equal(api.inside('item.sourceProductCode'),internalAvailable?sample.internal:'');
+    const detail=await api.readGeoComparisonDetail(api.inside('item'),api.inside('order'),3000);assert.equal(detail.snapshot.price,sample.price);assert.equal(detail.snapshot.stock,sample.stock);assert.equal(matcher.comparison.pack(detail.snapshot.pack),matcher.comparison.pack(sample.pack));
+    assert.equal(api.inside('comparisonAudits.get(order.id).detail.identityMatched'),true);assert.equal(api.inside('comparisonAudits.get(order.id).detail.productCodeCompared'),internalAvailable);
+    api.context.detail=detail;api.inside(`globalThis.message={quoteOnly:true,supplier:'지오팜'},quotes=[];saveGeoComparisonQuote(message,order,item,detail,quotes);`);assert.equal(api.inside('quotes[0].price'),sample.price);
+  }
+  assert.equal(matcher.comparison.geoDetailPack('500T/B'),'500T/B');assert.equal(matcher.comparison.geoDetailPack('3ML/1KIT'),'3ML/1KIT');
+  const unknown={...catalogBottle,name:'신규복합검증정',pack:'500T',price:108000,stock:12},soldPtp={...catalogBottle,name:'신규복합검증정(P)',pack:'500T/P',stock:0};
+  const bg=await catalogCompareFixture({'신덕':[catalogBottle,soldPtp],'지오팜':[unknown]},{preferredContainer:'any'});await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);const done=bg.state().jobs[0].compareOrders[0];assert.equal(done.status,'carted');assert.equal(done.priceComparison.offers.length,2);assert.equal(done.comparisonDiagnostics.find(check=>check.supplier==='지오팜').candidates[0].container,'');
+  const unset=await catalogCompareFixture({'신덕':[catalogBottle,soldPtp],'지오팜':[unknown]});await unset.compareSupplierPrices('job',unset.state().jobs[0].compareOrders[0]);assert.equal(unset.state().jobs[0].compareOrders[0].failureKind,'container_required');assert.doesNotMatch(unset.state().jobs[0].compareOrders[0].message,/복수/);
+});
+
+test('공통 제조사 0.1.79: 법인/접미사 정리와 2글자 이상 prefix 허용, 동일 코드의 타사 행은 계속 제외',()=>{
+  const order={name:'신규검증외용액',code:'655700102',pack:'3ml',quantity:1,catalogPolicy:1,preferredContainer:'any',manufacturer:'㈜갈더마코리아'};
+  const row={name:'신규검증외용액 3ml',code:order.code,pack:'3ml',stock:10,price:13877};
+  for(const company of ['갈더','갈더마','갈더마코리아','주식회사 갈더마코리아','갈더마코리아(주)'])assert.equal(matcher.comparison.select([{...row,company}],order).check.kind,'offer',company);
+  for(const company of ['제이더블유신약','갈'])assert.equal(matcher.comparison.select([{...row,company}],order).item,undefined,company);
+  const mixed=matcher.comparison.select([{...row,company:'제이더블유신약',stock:0},{...row,company:'갈더',stock:10}],order);assert.equal(mixed.item.company,'갈더');assert.equal(mixed.check.candidates[0].excludedReason,'제조사 불일치');
+  assert.equal(matcher.comparison.select([{...row,code:'',company:'갈더',name:'신규검증외용액 3ml 갈더마코리아'}],{...order,code:''}).check.kind,'offer');
+});
+
+test('청원 0.1.79: 이전 정확 행도 새 갱신 증거 전 대기하고 검색 재조회는 한 번만 허용',async()=>{
+  for(const recover of [false,true]){
+    const api=wholesaleMatcher({...fastClock(),MutationObserver:class {observe(){} disconnect(){}}});api.context.recover=recover;
+    api.inside(`globalThis.clicks=0;globalThis.field={value:''},button={click(){clicks++;}},oldRow={innerText:'이전 정확 행'};document.body={};visible=()=>true;query=s=>s==='#search_form .search-button'?button:field;setField=(el,v)=>el.value=v;chungoneSearchTable=()=>({});chungoneRows=()=>[oldRow];chungoneSignature=()=>recover&&clicks===2?'새 검색 갱신':'이전 정확 행';matchChungoneRows=()=>({item:{}});vendorPageLoading=()=>false;`);
+    const order={id:'chungone',name:'신규검증정',code:'123456789',pack:'30T',quantity:1};
+    const search=()=>api.searchOrderRows(order,term=>api.searchChungone(term,order,true),rows=>({item:rows[0]}),{terms:[order.code],exactTerms:true,maxSearchRetries:1});
+    if(recover){const result=await search();assert.equal(result.result.rows.length,1);}else await assert.rejects(search(),/로딩 시간이 초과/);
+    assert.equal(api.inside('clicks'),2);assert.ok(api.inside('Date.now()')>=22500);
+  }
 });
 
 async function main(){

@@ -156,11 +156,11 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   }
   const needsUpgrade = ready.filter(order => orderNeedsLowestPriceCompare(order) && state.extensionCommonComparisonProtocol !== 1);
   if (needsUpgrade.length) {
-    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.78가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
+    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.79가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
     saveOrders(needsUpgrade.map(order => order.id));
     ready = ready.filter(order => !needsUpgrade.includes(order));
     refreshOrders();
-    if (!ready.length) return toast('최저가 비교용 확장 0.1.78를 적용해주세요.');
+    if (!ready.length) return toast('최저가 비교용 확장 0.1.79를 적용해주세요.');
   }
   if (!preserveStockOffers) {
     let changed = false;
@@ -1259,7 +1259,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'common-four-compare-0.1.78',
+    webBuild: 'common-four-compare-0.1.79',
     comparisonDiagnostics: sanitizeCartDiagnostic(comparisonDiagnosticsFor(order)),
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',

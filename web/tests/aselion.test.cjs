@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.78')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.79')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1167,4 +1167,13 @@ test('0.1.77 기본 용기는 품목+포장 수량별 보존·전달하며 미�
   `);
   await run('sendCartOrders(state.orders)');assert.deepEqual(json('sentScope.orders.map(o=>o.preferredContainer)'),['ptp','any','bottle','']);assert.equal(run('sentScope.orders.some(o=>o.allowUniqueContainer)'),false);
   assert.equal(run("packSettingsFor(state.master[0],'30T').defaultContainer"),'ptp');assert.equal(run("packSettingsFor(state.master[0],'300T').defaultContainer"),'any');
+});
+
+
+test('청원 0.1.79 카드 요약은 시간초과/미완료를 이전 검색0건 문구보다 우선하고 정상 0건은 유지',()=>{
+  const {run}=app();
+  const errors=['[청원양행] 시간초과 · 상품조회 결과 로딩 시간이 초과되었습니다. 이전 행을 검색 0건으로 처리하지 않았습니다.','[청원양행] 실패사유: 검색0건 · 실제 원인: 상품조회 결과 로딩 시간초과','[청원양행] 타임아웃 · 검색건수: 0'];
+  for(const error of errors)assert.equal(run(`shortOrderFailureSummary(${JSON.stringify(error)})`),'청원양행 로딩 시간초과');
+  assert.equal(run(`shortOrderFailureSummary('[청원양행] 로딩 미완료 · 이전 조회 행 미갱신')`),'청원양행 로딩 미완료');
+  assert.equal(run(`shortOrderFailureSummary('[청원양행] 실패사유: 검색0건')`),'청원양행 검색0건');
 });
