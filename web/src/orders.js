@@ -26,28 +26,30 @@ function orderCanEnterCart(order) {
   return !!(
     !order.matchNeedsReview &&
     String(order.pack || '').trim() &&
-    (order.lowestPriceCompare ||
+    (orderNeedsLowestPriceCompare(order) ||
       ORDER_SUPPLIERS.includes(normalizeOrderSupplier(order.supplier))) &&
     Number.isInteger(Number(order.quantity)) &&
     Number(order.quantity) > 0
   );
 }
 
+function orderInsurancePrice(order) {
+  const entry = unitPriceFor(order?.code, order?.pack);
+  return entry && Number.isFinite(Number(entry.price)) ? Number(entry.price) : null;
+}
+
 function orderNeedsLowestPriceCompare(order) {
-  if (normalizeOrderSupplier(order?.supplier) === EXCLUSIVE_SUPPLIER) return false;
   if (order?.lowestPriceCompare || order?.orderType === 'lowest_price') return true;
-  if (order?.supplierManuallySelected) return false;
-  const byId = state.master.find((item) => item.id === order?.productId),
+  const byId = state.master.find(item => item.id === order?.productId),
     code = productCodeKey(order?.code),
-    product = !code || productCodeKey(byId?.code) === code ? byId
-      : state.master.find(item => productCodeKey(item.code) === code),
+    product = !code || productCodeKey(byId?.code) === code ? byId : state.master.find(item => productCodeKey(item.code) === code),
     scoped = packSettingsFor(product, order?.pack),
-    explicit = scoped ? scoped.lowestPriceCompare || scoped.orderType === 'lowest_price'
-      : product?.lowestPriceCompare || product?.orderType === 'lowest_price';
+    explicit = scoped ? scoped.lowestPriceCompare || scoped.orderType === 'lowest_price' : product?.lowestPriceCompare || product?.orderType === 'lowest_price';
   if (explicit) return true;
-  const digits = insuranceCodeDigits(order?.code || product?.code);
-  if (/^\d{6,}$/.test(digits)) return false;
-  return !orderPrice(order);
+  const rawCode = String(order?.code || product?.code || '').normalize('NFKC').replace(/[\s-]/g,''),
+    validCode = /^\d{9}$/.test(rawCode) && !/^0+$/.test(rawCode),
+    insurancePrice = orderInsurancePrice({ ...order, code: order?.code || product?.code || '' });
+  return !validCode || insurancePrice === null || insurancePrice <= 0;
 }
 
 function isGloballyOutOfStock(order) {

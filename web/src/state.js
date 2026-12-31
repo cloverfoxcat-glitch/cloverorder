@@ -76,7 +76,7 @@ const ORDER_TYPES = {
   unclassified: '미분류',
   auto: '자동(3초ERP)',
   manual: '수동(거래처 담기)',
-  lowest_price: '일반약(최저가 비교)',
+  lowest_price: '거래처 4곳 최저가 비교',
 };
 
 const ORDER_SUPPLIERS = ['신덕', '티제이팜', '백제약품', '청원양행', '지오팜'];
@@ -164,6 +164,7 @@ const state = {
   extensionBridgeVersion: '',
   extensionDiagnosticProtocol: 0,
   extensionEvidenceProtocol: 0,
+  extensionCommonComparisonProtocol: 0,
   extensionLastSeen: 0,
   cartRecheckInFlight: false,
   cartRecheckLastAt: 0,

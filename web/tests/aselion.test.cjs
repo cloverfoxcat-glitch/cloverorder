@@ -26,7 +26,7 @@ function app(initialEntries = []) {
   run(`
     saveMaster=()=>{}; persistUnitPrices=()=>{};
     state.master=[normalizeProduct({id:'aselion',name:'아셀리온캡슐 100mg',code:'693902650',packs:['100C','30C','300C'],supplier:'신덕'})];
-    state.extensionEvidenceProtocol=1;
+    state.extensionEvidenceProtocol=1;state.extensionCommonComparisonProtocol=1;
     state.orders=['30C','300C'].map((pack,index)=>({id:'order-'+index,productId:'aselion',code:'693902650',name:'아셀리온캡슐 100mg',pack,customPack:pack,quantity:1,supplier:'신덕',orderType:'manual',status:'확정',workDate:todayLocal(),updatedAt:new Date().toISOString()}));
   `);
   return { context, run, json, element, storage };
@@ -714,8 +714,10 @@ test('후시메드처럼 코드 있는 일반약의 명시적 최저가 설정�
   assert.deepEqual(json('sent.orders.map(order=>[order.code,order.pack,order.lowestPriceCompare])'),[['643600832','10g',true]]);
 });
 
-test('일반약 코드만으로 비교를 자동 활성화하지 않고 명시 설정·규격별 비교만 적용',()=>{
+test('유효 코드가 있어도 보험가가 없으면 자동 비교하고 양수 보험가의 급여약은 유지',()=>{
   const {run}=app();
+  assert.equal(run("orderNeedsLowestPriceCompare({...state.orders[0],code:'643600832',lowestPriceCompare:false,orderType:'manual'})"),true);
+  run("state.unitPrices['643600832|30C']={price:1000,date:todayLocal(),source:'수동'};");
   assert.equal(run("orderNeedsLowestPriceCompare({...state.orders[0],code:'643600832',lowestPriceCompare:false,orderType:'manual'})"),false);
   assert.equal(run("orderNeedsLowestPriceCompare({...state.orders[0],code:'643600832',lowestPriceCompare:true,orderType:'lowest_price'})"),true);
 });
@@ -727,12 +729,12 @@ test('TJP 검색 응답 미확인은 담기 확인 필요로 표시하지 않고
   assert.equal(run(`errorResolutionKind({extensionMessage:${JSON.stringify(detail)}})`),'search');
 });
 
-test('숫자 코드의 규격별 일반약 비교 설정은 보존하되 다른 규격·수동 거래처에는 확대하지 않음',()=>{
+test('규격별 명시 비교 설정과 보험가 없는 다른 규격의 자동 비교를 함께 유지',()=>{
   const {run}=app();
   run(`state.master=[normalizeProduct({id:'otc',name:'후시메드연고',code:'643600832',packs:['10g','5g'],orderType:'manual',packSettings:{'10g':{orderType:'lowest_price',lowestPriceCompare:true},'5g':{orderType:'manual',lowestPriceCompare:false}}})];`);
   assert.equal(run("orderNeedsLowestPriceCompare({productId:'otc',code:'643600832',pack:'10g',supplier:'티제이팜'})"),true);
-  assert.equal(run("orderNeedsLowestPriceCompare({productId:'otc',code:'643600832',pack:'5g',supplier:'티제이팜'})"),false);
-  assert.equal(run("orderNeedsLowestPriceCompare({productId:'otc',code:'643600832',pack:'10g',supplier:'청원양행',lowestPriceCompare:true})"),false);
+  assert.equal(run("orderNeedsLowestPriceCompare({productId:'otc',code:'643600832',pack:'5g',supplier:'티제이팜'})"),true);
+  assert.equal(run("orderNeedsLowestPriceCompare({productId:'otc',code:'643600832',pack:'10g',supplier:'청원양행',lowestPriceCompare:true})"),true);
 });
 
 test('일반약 검색 오류 재시도는 비교 모드를 유지하고 명시 거래처 변경은 단일 담기로 전환',async()=>{
@@ -757,7 +759,7 @@ function otcApp() {
   fixture.run(`
     state.orders=[{...state.orders[0],productId:'husimed',code:'',name:'후시메드연고 10g',pack:'10g',customPack:'10g',quantity:2,supplier:'신덕',lowestPriceCompare:true}];
     markCartRequests(state.orders);
-    globalThis.comparison={winner:'백제약품',price:3200,code:'',pack:'10g',date:todayLocal(),offers:[{supplier:'백제약품',price:3200}]};
+    globalThis.comparison={protocol:1,successCount:4,failureCount:0,winner:'백제약품',price:3200,code:'',pack:'10g',date:todayLocal(),offers:[{supplier:'백제약품',price:3200}]};
     globalThis.statusMessage={source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',orderId:'order-0',supplier:'백제약품',comparisonComplete:true,priceComparison:comparison,executionVersion:'0.1.63',cartProof:{kind:'quantity_delta',code:'',pack:'10g',quantity:2},message:'최저가 거래처 확인'};
     globalThis.sendStatus=extra=>extensionMessage({source:window,origin:window.location.origin,data:{...statusMessage,...extra}});
   `);
@@ -838,6 +840,7 @@ test('신덕 저장 실패 36건은 사용자가 담기를 누르면 한 번만 
   const {run,json}=app();
   run(`
     state.orders=Array.from({length:36},(_,i)=>({...state.orders[0],id:'blocked-'+i,productId:'product-'+i,name:i===0?'트라젠타DUO':'올메텍',code:String(693900080+i),pack:'30T',quantity:1,supplier:'신덕',lowestPriceCompare:false,status:'거래처 확인 필요',extensionMessage:'담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다.',supplierFailures:{신덕:{kind:'unknown'}}}));
+    for(const order of state.orders)state.unitPrices[normalizeUnitPriceKey(order.code,order.pack)]={price:1000,date:todayLocal(),source:'수동'};
     ensureExtensionConnection=async()=>true;globalThis.payloads=[];window.postMessage=m=>payloads.push(m);
   `);
   await run(`sendCartOrders(state.orders,'신덕')`);
@@ -1080,4 +1083,40 @@ test('서버 재동기화: 조회 실패 시 기존 주문·미전송 큐·캐�
   assert.deepEqual(json('loadOrderOutboxState(state.syncConfig.roomKey)'),previous);
   assert.equal(storage.has('cloverorder.server-resync-backup.v1:clover'),false);
   assert.equal(run('state.syncReady'),false);
+});
+
+test('공통 비교 분류·전달: 팔팔정·액티피드정·신규 품목은 이름 예외 없이 자동, 급여약은 일반 경로',async()=>{
+  const {run,json}=app();
+  run(`state.master=[];state.orders=[
+    {id:'rx-uninsured',name:'팔팔정 50mg',code:'',pack:'4T'},
+    {id:'otc-zero',name:'액티피드정',code:'643600001',pack:'1000T'},
+    {id:'new-uncoded',name:'신규검증정 7.5mg',code:'INVALID',pack:'12정'},
+    {id:'insured',name:'급여검증정 10mg',code:'123456789',pack:'30T'}
+  ].map(o=>({...o,quantity:1,supplier:'신덕',orderType:'manual',lowestPriceCompare:false,supplierManuallySelected:true,status:'확정',workDate:todayLocal()}));
+  state.unitPrices[normalizeUnitPriceKey('643600001','1000T')]={price:0,date:todayLocal(),source:'수동'};
+  state.unitPrices[normalizeUnitPriceKey('123456789','30T')]={price:1000,date:todayLocal(),source:'수동'};
+  ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.commonPayload=m;`);
+  assert.deepEqual(json('state.orders.map(orderNeedsLowestPriceCompare)'),[true,true,true,false]);
+  await run('sendCartOrders(state.orders)');
+  assert.deepEqual(json('commonPayload.orders.map(o=>[o.id,o.lowestPriceCompare,o.insurancePrice])'),[['rx-uninsured',true,null],['otc-zero',true,0],['new-uncoded',true,null],['insured',false,1000]]);
+  run(`state.master=[normalizeProduct({id:'insured-master',code:'123456789',name:'급여검증정 10mg',packs:['30T'],lowestPriceCompare:true})];`);
+  assert.equal(run(`orderNeedsLowestPriceCompare({...state.orders[3],productId:'insured-master'})`),true);
+});
+
+test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지 않음',async()=>{
+  const {run,json}=app();
+  run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
+  await run('sendCartOrders(state.orders)');
+  assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.72')`),true);
+});
+
+test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
+  const {run}=otcApp();
+  run(`sendStatus({status:'searching'});globalThis.savedRow=orderToRow(state.orders[0]);state.orders=[remoteOrder(savedRow,new Map())];`);
+  assert.equal(run('orderPrice(state.orders[0]).price'),3200);
+  assert.equal(run('unitPriceFor(state.orders[0].code,state.orders[0].pack)'),null);
+  assert.equal(run('orderNeedsLowestPriceCompare(state.orders[0])'),true);
+  run(`rememberComparisonPrice(state.orders[0],null);state.orders[0].priceComparison=null;`);
+  assert.equal(run('orderPrice(state.orders[0])'),null);
 });

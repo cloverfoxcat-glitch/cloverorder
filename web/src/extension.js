@@ -152,6 +152,14 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
     if (recovery.recovered) return toast(`이미 담긴 ${recovery.recovered}건을 완료로 반영했습니다. 남은 대기 ${orders.filter(isPendingOrder).length}건입니다.`);
     return blockedCartOrdersNotice(orders);
   }
+  const needsUpgrade = ready.filter(order => orderNeedsLowestPriceCompare(order) && state.extensionCommonComparisonProtocol !== 1);
+  if (needsUpgrade.length) {
+    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.72가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
+    saveOrders(needsUpgrade.map(order => order.id));
+    ready = ready.filter(order => !needsUpgrade.includes(order));
+    refreshOrders();
+    if (!ready.length) return toast('최저가 비교용 확장 0.1.72를 적용해주세요.');
+  }
   if (!preserveStockOffers) {
     let changed = false;
     for (const order of ready) {
@@ -181,16 +189,9 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
         pack = normalizeOrderPack(order.pack),
         supplier = normalizeOrderSupplier(order.supplier);
       if (code && insuranceCodeDigits(order.code) !== insuranceCodeDigits(code)) order.code = code;
-      if (supplier === EXCLUSIVE_SUPPLIER && order.lowestPriceCompare) {
-        order.lowestPriceCompare = false;
-        if (order.orderType === 'lowest_price') order.orderType = 'unclassified';
-      }
-      const lowestPriceCompare = order.supplierManuallySelected
-        ? !!order.lowestPriceCompare
-        : orderNeedsLowestPriceCompare({ ...order, code });
+      const lowestPriceCompare = orderNeedsLowestPriceCompare({ ...order, code });
       if (lowestPriceCompare && !order.lowestPriceCompare) {
-        order.lowestPriceCompare = true;
-        order.orderType = 'lowest_price';
+        order.commonComparison = true;
         order.updatedAt = new Date().toISOString();
       }
       const mapping =
@@ -206,6 +207,8 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
         packs: product?.packs || [],
         quantity: Number(order.retryQuantity) || order.quantity,
         lowestPriceCompare,
+        commonComparison: lowestPriceCompare,
+        insurancePrice: orderInsurancePrice({ ...order, code }),
         supplier,
         fixedSupplier: !!order.fixedSupplier,
         manualSupplierSelection: !!order.supplierManuallySelected,
@@ -631,6 +634,7 @@ function extensionMessage(event) {
     state.extensionBridgeVersion = String(data.bridgeVersion || '확인 불가');
     state.extensionDiagnosticProtocol = Number(data.cartDiagnosticProtocol) || 0;
     state.extensionEvidenceProtocol = Number(data.cartEvidenceProtocol) || 0;
+    state.extensionCommonComparisonProtocol = Number(data.commonComparisonProtocol) || 0;
     state.extensionQueueProtocol = Number(data.queueStateProtocol) || 0;
     state.extensionLastSeen = Date.now();
     if (!wasConnected) updateBottomBar();
@@ -784,16 +788,18 @@ function extensionMessage(event) {
       }
     }
     order.extensionMessage = String(data.message || '');
+    if (request.lowestPriceCompare && Array.isArray(data.comparisonDiagnostics)) order.comparisonDiagnostics = data.comparisonDiagnostics;
     if (request.lowestPriceCompare && data.comparisonComplete === true) {
       const comparison = data.priceComparison;
       const valid =
-        comparison &&
+        comparison && comparison.protocol === 1 && comparison.successCount === 4 && comparison.failureCount === 0 &&
         FALLBACK_SUPPLIERS.includes(current) &&
         comparison.winner === current &&
         Number.isFinite(comparison.price) && comparison.price > 0 &&
         insuranceCodeDigits(comparison.code) === insuranceCodeDigits(order.code) &&
         normalizeOrderPack(comparison.pack) === normalizeOrderPack(order.pack);
       order.priceComparison = valid ? comparison : null;
+      rememberComparisonPrice(order, order.priceComparison);
       if (valid) {
         order.supplier = current;
         const requests = loadPendingCartRequests();
@@ -1224,7 +1230,8 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'server-resync-0.1.71.2',
+    webBuild: 'common-four-compare-0.1.72',
+    comparisonDiagnostics: sanitizeCartDiagnostic(order.comparisonDiagnostics || []),
     extensionVersion: state.extensionVersion || '미연결',
     bridgeVersion: state.extensionBridgeVersion || '확인 불가',
     attemptVersion: order.extensionAttemptVersion || '미기록 · 현재 실행 버전과 별개',
@@ -1245,7 +1252,8 @@ async function inspectPendingCart(id, copy) {
   if (status) status.textContent = '장바구니와 저장된 완료 결과를 읽는 중…';
   let result;
   try {
-    result = await requestCartDiagnostic(expected);
+    result = order.comparisonDiagnostics?.length && /실패사유: (?:비교보류|품절\/미취급)/.test(order.extensionMessage || '')
+      ? { ok: true, reason: '4곳 비교 단계에서 담기를 보류했습니다. 거래처별 후보·실패 진단을 확인하세요.' } : await requestCartDiagnostic(expected);
   } catch (error) {
     result = { ok: false, reason: diagnosticSafeText(error?.message || '진단 실패') };
   }
@@ -1289,7 +1297,8 @@ async function copyFailedCartDiagnostics() {
     for (const order of failed) {
       const expected = cartDiagnosticOrder(order);
       let result = { ok: false, reason: connected ? '이 거래처는 읽기 진단 대상이 아닙니다.' : '확장 연결 응답을 받지 못했습니다.' };
-      if (connected && ['신덕','백제약품','청원양행'].includes(expected.supplier)) {
+      if (order.comparisonDiagnostics?.length && /실패사유: (?:비교보류|품절\/미취급)/.test(order.extensionMessage || '')) result = { ok: true, reason: '4곳 비교 단계 진단' };
+      else if (connected && ['신덕','백제약품','청원양행'].includes(expected.supplier)) {
         try { result = await requestCartDiagnostic(expected); }
         catch { result = { ok: false, reason: '진단 응답을 받지 못했습니다.' }; }
       }

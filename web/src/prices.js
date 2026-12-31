@@ -77,8 +77,23 @@ function unitPriceFor(code, pack) {
   return (key && state.unitPrices[key]) || null;
 }
 
+// Comparison quotes are not insurance prices. Keep their local receipt separate
+// so a server snapshot cannot erase the selected price or disable future comparisons.
+function rememberComparisonPrice(order, comparison) {
+  const key = `cloverorder.comparison-prices.v1:${state.syncConfig.roomKey}`;
+  try {
+    const stored = JSON.parse(localStorage.getItem(key) || '{}');
+    if (comparison) stored[order.id] = comparison; else delete stored[order.id];
+    localStorage.setItem(key, JSON.stringify(stored));
+  } catch { console.warn('비교 단가 보관 실패'); }
+}
+function storedComparisonPrice(order) {
+  try { return JSON.parse(localStorage.getItem(`cloverorder.comparison-prices.v1:${state.syncConfig.roomKey}`) || '{}')[order.id] || null; }
+  catch { return null; }
+}
+
 function orderPrice(order) {
-  const comparison = order.priceComparison;
+  const comparison = order.priceComparison || (orderNeedsLowestPriceCompare(order) ? storedComparisonPrice(order) : null);
   if (
     comparison && comparison.winner === normalizeOrderSupplier(order.supplier) &&
     Number.isFinite(comparison.price) && comparison.price > 0 &&
