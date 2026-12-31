@@ -103,8 +103,15 @@ function scheduleUiFlush(delay = 500) {
       if (event.kind === 'master') applyMasterEventNow(event.payload);
       else if (event.kind === 'orders') applyOrderEventNow(event.payload);
       else if (event.kind === 'masterRows') replaceMasterRows(event.rows, event.localChangesAfter);
-      else if (event.kind === 'orderRows' && event.generation === state.orderSnapshotGeneration)
-        replaceOrderRows(event.rows, event.localChangesAfter);
+      else if (event.kind === 'orderRows') {
+        if (event.generation === state.orderSnapshotGeneration) {
+          replaceOrderRows(event.rows, event.localChangesAfter);
+          state.syncSnapshotReady = true;
+        } else {
+          state.syncSnapshotReady = false;
+          requestSyncResync();
+        }
+      }
     }
     if (pending.some((event) => event.kind === 'masterRows')) flushPendingMasterSync();
     if (state.pendingMasterRender) {

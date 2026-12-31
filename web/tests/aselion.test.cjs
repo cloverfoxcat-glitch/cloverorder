@@ -1041,6 +1041,8 @@ test('서버 재동기화: 구독만 성공해도 조회 오류·끊긴 소켓·
   assert.equal(run('state.syncReady'),false);
   run(`state.syncChannel.state='joined';state.syncPendingOrders.add('pending');syncStatus();`);
   assert.equal(run('state.syncReady'),false);assert.match(element('local-badge-text').textContent,/전송 대기/);
+  run(`state.syncPendingOrders.clear();state.deferredRemoteEvents=[{kind:'orderRows'}];syncStatus();`);
+  assert.equal(run('state.syncReady'),false);assert.match(element('local-badge-text').textContent,/반영 대기/);
 });
 
 test('서버 재동기화: 다른 창의 최신 outbox 수량·신규 품목을 옛 메모리로 덮지 않음',async()=>{

@@ -999,7 +999,9 @@ async function performSyncNow({ serverOnly = false } = {}) {
       const settingsRow = masters.find(isSupplierSettingsRow);
       if (settingsRow) applySupplierSettingsPayload(decodeSupplierSettingsRow(settingsRow), settingsRow.updated_at);
     } else await reconcileSupplierSettingsRow(masters.find(isSupplierSettingsRow) || null);
-    if (!serverOnly && (state.composing || Date.now() < state.compositionQuietUntil)) {
+    let orderSnapshotApplied = false;
+    const deferredSnapshot = !serverOnly && (state.composing || Date.now() < state.compositionQuietUntil);
+    if (deferredSnapshot) {
       state.deferredRemoteEvents.push(
         { kind: 'masterRows', rows: masters, localChangesAfter },
         {
@@ -1012,8 +1014,10 @@ async function performSyncNow({ serverOnly = false } = {}) {
       scheduleUiFlush(500);
     } else {
       replaceMasterRows(masters, localChangesAfter, { serverOnly });
-      if (serverOnly || orderGeneration === state.orderSnapshotGeneration)
+      if (serverOnly || orderGeneration === state.orderSnapshotGeneration) {
         replaceOrderRows(screenOrderRows, localChangesAfter, { serverOnly });
+        orderSnapshotApplied = true;
+      }
       if (monthOrders !== null) {
         const orderById = new Map(state.orders.map((order) => [order.id, order])),
           productById = buildMasterIndex().byId;
@@ -1028,7 +1032,8 @@ async function performSyncNow({ serverOnly = false } = {}) {
     }
     cacheOrders();
     await ensureRealtimeChannel(client, config.roomKey);
-    state.syncSnapshotReady = true;
+    state.syncSnapshotReady = orderSnapshotApplied || deferredSnapshot;
+    if (!orderSnapshotApplied && !deferredSnapshot) requestSyncResync();
     state.syncLastSnapshotAt = new Date().toISOString();
     if (!state.syncPendingOrders.size && !state.syncPendingMasters.size && !state.syncPendingDeletes.size && !loadPendingOrderUpserts(config.roomKey).length) state.syncDataError = '';
     if (serverOnly) persistServerCachesNow();
