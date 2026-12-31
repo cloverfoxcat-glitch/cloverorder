@@ -6248,8 +6248,8 @@ main > .tabs {
   resize: vertical;
 }
 
-.failed-diagnostics-actions { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
-.failed-diagnostics-actions .button { min-height: 30px; padding: 5px 10px; font-size: 11px; }
+.tabs .failed-diagnostics-actions { display: flex; flex: 1 0 148px; justify-content: center; margin: 0; }
+.failed-diagnostics-actions .button { width: 148px; min-height: 30px; padding: 5px 10px; font-size: 11px; white-space: nowrap; }
 
 #sync-from-server {
   width: 100%;
