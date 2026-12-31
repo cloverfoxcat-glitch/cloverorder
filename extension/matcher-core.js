@@ -190,12 +190,56 @@
       const actual=name(item.name,item.pack);
       return actual.length>=2&&[order.name,...(order.aliases||[])].some(value=>name(value,order.pack)===actual);
     };
+    // Geo's list appends manufacturer/package labels and can omit strength.
+    // Keep this adapter evidence separate from every other supplier's matching.
+    const geoInfo=(item,order,{provisional=false}={})=>{
+      const clean=(value,unit,company)=>{
+        let text=String(value||'').normalize('NFKC').trim().replace(/^\*+/,'');
+        const full=String(company||'').normalize('NFKC').split(/[([]/,1)[0].trim(),stem=full.replace(/(?:제약|약품)(?:주식회사|㈜)?$/,'');
+        for(const label of [...new Set([full,stem])].filter(label=>label.length>=2)){
+          if(text.endsWith(' '+label))text=text.slice(0,-label.length).trim();
+        }
+        const container=[...text.matchAll(/[([]\s*(병|b|ptp|p)\s*[)\]]/gi)].map(m=>/^(병|b)$/i.test(m[1])?'bottle':'ptp');
+        const unitText=String(unit||'').normalize('NFKC');
+        if(/병|bottles?|btls?|\/b\b/i.test(unitText))container.push('bottle');
+        if(/ptp|blister|\/p\b/i.test(unitText))container.push('ptp');
+        text=text.replace(/[([]\s*(병|b|ptp|p)\s*[)\]]/gi,'').trim();
+        const unitKey=pack(unitText.replace(/\/[bp]\b/gi,'')).split('|')[0];
+        const suffix=text.match(/\d+(?:\.\d+)?\s*(?:tablets?|tabs?|t|정|capsules?|caps?|c|캡슐|ml|g|회|doses?)\s*$/i)?.[0];
+        if(suffix&&pack(suffix)===unitKey)text=text.slice(0,-suffix.length).trim();
+        const dose=strength(text),base=name(text.replace(/\d+(?:\.\d+)?\s*(?:ug|mcg|µg|μg|mg|kg|g|ml|l|iu|%|meq)(?![a-z])/gi,''),'');
+        return {base,strength:dose,pack:unitKey,container:[...new Set(container)].sort().join('|')};
+      };
+      const actual=clean(item.name,item.rawPack||item.pack,item.company),wanted=clean(order.name,order.pack,''),
+        exactCode=validCode(order.code)&&normalizeCode(item.code)===normalizeCode(order.code),
+        nameAllowed=!validCode(order.code)||order.comparisonCodeEmpty===true||!(Number(order.insurancePrice)>0),
+        strengthMissing=!!wanted.strength&&!actual.strength&&!exactCode;
+      let reason='';
+      if(!wanted.pack||actual.pack!==wanted.pack)reason='해당 규격 없음';
+      else if(actual.container.includes('|')||wanted.container&&actual.container!==wanted.container)reason='요청 용기 불일치 또는 용기 미확인';
+      else if(!exactCode&&(!nameAllowed||!actual.base||actual.base!==wanted.base))reason='품명·제형·복합제 불일치';
+      else if(wanted.strength&&actual.strength&&wanted.strength!==actual.strength)reason='함량 불일치';
+      else if(strengthMissing&&!provisional)reason='후보 확인 필요: 함량 미확인';
+      return {...actual,wanted,exactCode,strengthMissing,matches:!reason,reason};
+    };
+    const geoIdentity=(item,order)=>{
+      const evidence=item.geo;if(!evidence?.detailVerified||pack(item.pack)!==pack(order.pack)||name(item.name,item.pack)!==name(order.name,order.pack))return false;
+      const source=geoInfo({name:evidence.sourceName,pack:evidence.sourcePack,company:evidence.company,code:item.code},order,{provisional:true}),
+        detail=geoInfo({name:evidence.detailName,pack:evidence.detailPack,company:evidence.company,code:item.code},order,{provisional:true});
+      if(!source.matches||!detail.matches||source.base!==detail.base||source.pack!==detail.pack)return false;
+      if(source.container&&detail.container&&source.container!==detail.container)return false;
+      if(source.strength&&detail.strength&&source.strength!==detail.strength)return false;
+      if(source.strengthMissing&&detail.strengthMissing)return false;
+      if(evidence.sourceProductCode&&evidence.sourceProductCode!==evidence.productCode)return false;
+      return true;
+    };
     const identity=(item,order)=>{
+      if(item.geo)return geoIdentity(item,order);
       if(!pack(order.pack)||pack(item.pack)!==pack(order.pack))return false;
       return validCode(order.code)&&normalizeCode(item.code)===normalizeCode(order.code) ||
         ((!validCode(order.code)||order.comparisonCodeEmpty===true)&&sameName(item,order));
     };
-    const summary=item=>({company:String(item.company||'').slice(0,100),name:String(item.name||'').slice(0,120),code:String(item.code||'').slice(0,20),pack:String(item.pack||'').slice(0,60),price:Number.isFinite(item.price)?item.price:null,stock:Number.isFinite(item.stock)?item.stock:null,orderable:item.orderable!==false});
+    const summary=item=>({company:String(item.company||'').slice(0,100),name:String(item.name||'').slice(0,120),code:String(item.code||'').slice(0,20),pack:String(item.pack||'').slice(0,60),price:Number.isFinite(item.price)?item.price:null,stock:Number.isFinite(item.stock)?item.stock:null,orderable:item.orderable!==false,...(item.geo?{geo:item.geo}:{})});
     function select(items,order,{rawCount=items.length,pricePending=false}={}) {
       const parsed=items.map(item=>({...item,pack:packageSpec(item.pack,item.name)})).filter(item=>String(item.name||'').trim()&&String(item.pack||'').trim());
       const check={status:'ok',kind:'no_match',rawRowCount:rawCount,parsedRowCount:parsed.length,candidates:items.slice(0,40).map(summary)};
@@ -221,16 +265,23 @@
       const item=eligible[0],selection={...summary(item),codeLookupEmpty:order.comparisonCodeEmpty===true};
       if(order.comparisonSelection){
         const expected=order.comparisonSelection;
+        if(expected.geo&&(!item.geo||expected.geo.productCode!==item.geo.productCode||expected.geo.sourceProductCode!==item.geo.sourceProductCode))return {error:'지오팜 선정 후 제품코드 변경: 재비교 필요',check:{...check,status:'failed',kind:'quote_changed'}};
         if(normalizeCode(expected.code)!==normalizeCode(item.code)||name(expected.name,expected.pack)!==name(item.name,item.pack)||pack(expected.pack)!==pack(item.pack)||(!pricePending&&expected.price!==item.price))return {error:'최저가 선정 후 상품·규격·단가 변경: 재비교 필요',check:{...check,status:'failed',kind:'quote_changed'}};
       }
       return {item,method:'공통 비교 전용 정확 매칭',check:{...check,kind:'offer',selection}};
     }
     function cartOrder(order){
       const selected=order.commonComparison&&order.comparisonComplete===true&&order.comparisonSelection;
-      return selected?{...order,name:name(selected.name,selected.pack),aliases:[],code:selected.code||'',pack:pack(order.pack),selectionVerified:true}:order;
+      return selected?{...order,name:name(selected.geo?order.name:selected.name,selected.pack),aliases:[],code:selected.code||'',pack:pack(order.pack),selectionVerified:true}:order;
     }
     function cartRow(row,order){
       if(!order.commonComparison)return row;
+      const selected=order.comparisonSelection;
+      if(selected?.geo){
+        const actual=geoInfo({...row,rawPack:row.pack,company:selected.geo.company},order,{provisional:true}),source=geoInfo({name:selected.geo.sourceName,pack:selected.geo.sourcePack,company:selected.geo.company,code:selected.code},order,{provisional:true});
+        const same=geoIdentity(selected,order)&&actual.matches&&actual.base===source.base&&actual.pack===source.pack&&actual.container===source.container&&(!actual.strength||!source.strength||actual.strength===source.strength);
+        return {...row,name:same?name(order.name,order.pack):row.name,pack:same?pack(order.pack):'unverified-geo-package'};
+      }
       const raw=String(row.rawPack||''),forms=[/ptp|blister|블리스터/i.test(raw)?'ptp':'',/bottles?|btls?|병/i.test(raw)?'bottle':''].filter(Boolean).join(' ');
       // Cart name/spec columns may be combined. Keep the parsed quantity, but
       // carry explicit container evidence into the comparison-only proof.
@@ -244,7 +295,7 @@
       const transform=snapshot=>({...snapshot,rows:(snapshot?.rows||[]).map(row=>cartRow(row,order))});
       return confirmsCartSnapshotAdd(transform(before),transform(after),cartOrder(order));
     }
-    return {validCode,pack,packageSpec,name,strength,sameName,identity,summary,select,cartOrder,rowIdentity,confirms};
+    return {validCode,pack,packageSpec,name,strength,sameName,identity,summary,select,cartOrder,rowIdentity,confirms,geoInfo,geoIdentity};
   })();
   return { comparison, FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, withCartSelection, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
 });

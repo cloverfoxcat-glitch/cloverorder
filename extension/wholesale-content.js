@@ -256,6 +256,10 @@
   function comparisonMatch(items,order,supplier,{pricePending=false,rawRows=null}={}) {
     if(Matcher.comparison.validCode(order.code)&&items.some(item=>normalizeInsuranceCode(item.code)===normalizeInsuranceCode(order.code)))order.comparisonCodeEmpty=false;
     const parsed=items.map(comparisonItem),result=Matcher.comparison.select(parsed,order,{rawCount:rawRows?.length??items.length,pricePending});
+    if(supplier==='티제이팜'&&!result.item&&result.check.status==='ok'&&parsed.some(item=>Matcher.comparison.geoInfo(item,order,{provisional:true}).matches)){
+      result.error='후보 확인 필요: 동일 포장 행의 함량·용기 표기를 확정하지 못했습니다. 반복 검색을 중단합니다.';
+      result.check={...result.check,status:'failed',kind:'candidate_unverified',reason:result.error};
+    }
     const check={...result.check,supplier,orderId:order.id,structure:(rawRows||items.map(item=>item.row)).slice(0,12).map(row=>({tag:row?.tagName||'TR',className:String(row?.className||'').slice(0,80),columns:[...(row?.querySelectorAll?.(':scope > td')||[])].map((cell,index)=>({index,className:String(cell.className||'').slice(0,60)}))}))};
     check.attempts=[...(comparisonAudits.get(order.id)?.attempts||[]),{term:searchDiagnostics.get(order.id)?.term||'',rawRowCount:check.rawRowCount,candidates:check.candidates}].slice(-12);
     comparisonAudits.set(order.id,check);
@@ -1424,7 +1428,7 @@
   function matchGeopharmRows(rows,order) {
     const allItems=rows.map(row=>{const cells=[...row.querySelectorAll('td')];const link=cells[2]?.querySelector('a');const name=String(link?.getAttribute('title')||textOf(link)||textOf(cells[2])).trim(),pack=preferredPackSpecification(textOf(cells[3]),name);return {row,company:textOf(cells[1]),name,pack,...(order.commonComparison?{rawPack:textOf(cells[3])}:{}),code:normalizeInsuranceCode(textOf(cells[4])),stock:parseSupplierStock(textOf(cells[5]))};})
       .filter(item=>geoElementVisible(item.row));
-    if(order.commonComparison)return comparisonMatch(allItems,order,'지오팜',{pricePending:true,rawRows:rows});
+    if(order.commonComparison)return matchGeoComparisonRows(allItems,rows,order);
     const saved=savedMatchForOrder(allItems,order);if(saved)return {item:saved,method:'저장된 도매상 매칭',outOfStock:saved.stock===0};
     const code=normalizeInsuranceCode(order.code),safeItems=allItems.filter(item=>Matcher.insuranceCompatible(code,item.code));
     const codeRows=code?safeItems.filter(item=>item.code===code):[];
@@ -1438,6 +1442,90 @@
     if(items.length>1)console.info('[CloverOrder Match]','지오팜','ambiguous-safe-rows',`재고 0 제외 후 상품명·함량·규격 후보 ${(available.length?available:items).length}행`);
     if(!items.length)return {error:'규격이 일치하는 지오팜 상품을 찾지 못했습니다.'};
     return named;
+  }
+  function geoProductCode(row){
+    const input=row?.querySelector?.('input.item_code,input[name="item_code"],input[type="radio"]');
+    const direct=String(input?.value||'').trim();if(direct&&direct!=='on')return direct;
+    const action=String(row?.getAttribute?.('onclick')||'');
+    return action.match(/item_detail_view\s*\(\s*['"]([^'"]+)['"]/i)?.[1]||'';
+  }
+  function matchGeoComparisonRows(items,rows,order){
+    const exact=Matcher.comparison.validCode(order.code)&&items.some(item=>normalizeInsuranceCode(item.code)===normalizeInsuranceCode(order.code));
+    if(exact)order.comparisonCodeEmpty=false;
+    else if(!(Number(order.insurancePrice)>0))order.comparisonCodeEmpty=true;
+    const parsed=items.map(item=>({...item,sourceProductCode:geoProductCode(item.row),price:null,orderable:!/품절|주문\s*불가|판매\s*중지|공급\s*중단/.test(textOf(item.row))}));
+    const inspected=parsed.map(item=>({item,info:Matcher.comparison.geoInfo(item,order,{provisional:true})}));
+    const possible=inspected.filter(({item,info})=>info.matches&&(!exact||normalizeInsuranceCode(item.code)===normalizeInsuranceCode(order.code))),available=possible.filter(({item})=>item.stock!==0&&item.orderable);
+    const check={supplier:'지오팜',orderId:order.id,status:'ok',kind:'no_match',term:searchDiagnostics.get(order.id)?.term||'',rawRowCount:rows.length,parsedRowCount:items.length,candidateRowCount:possible.length,
+      candidates:inspected.map(({item,info})=>({...Matcher.comparison.summary(item),sourceProductCode:item.sourceProductCode,container:info.container,excludedReason:info.reason||(!item.orderable||item.stock===0?'재고0/주문불가':''),clicked:false,detailUpdated:false})).slice(0,40)};
+    check.attempts=[...(comparisonAudits.get(order.id)?.attempts||[]),{term:check.term,rawRowCount:check.rawRowCount,candidates:check.candidates}].slice(-12);
+    let error='품명·제형·포장규격 일치 행 없음',item=null;
+    if(rows.length&&!items.length){check.status='failed';check.kind='read_failed';error='읽기 실패: 지오팜 상품 행을 파싱하지 못했습니다.';}
+    else if(available.length>1){check.status='failed';check.kind='ambiguous';error='후보 확인 필요: 지오팜 동일 규격 후보가 여러 개입니다.';}
+    else if(available.length===1){item=available[0].item;check.status='failed';check.kind='detail_pending';error='지오팜 상세 검증 대기';}
+    else if(possible.length){check.kind='out_of_stock';error='재고0품절: 동일 규격 후보 재고 없음';}
+    else if(inspected.some(({info})=>info.base===info.wanted.base)){check.kind='pack_unavailable';error='해당 규격 없음';}
+    check.reason=error;comparisonAudits.set(order.id,check);
+    return {item,error:item?undefined:error,method:'지오팜 공통 비교 · 상세 확인 필요',comparisonCheck:check};
+  }
+  function geoComparisonDetailSnapshot(doc){
+    const form=doc?.querySelector?.('#item_form'),scope=form||doc;
+    const fields={},nodes={};
+    const labels={name:/^(?:제품명|상품명|품명)$/,productCode:/^(?:제품코드|상품코드)$/,pack:/^(?:규격구분|포장규격|규격)$/,price:/^단가$/,stock:/^(?:재고수량|현재고|재고)$/};
+    for(const row of scope?.querySelectorAll?.('tr')||[]){
+      const cells=[...row.querySelectorAll(':scope > th,:scope > td')];
+      for(let index=0;index<cells.length-1;index++){
+        const key=Object.keys(labels).find(key=>labels[key].test(textOf(cells[index]).replace(/\s/g,'')));
+        if(!key)continue;
+        const cell=cells[index+1],input=cell.querySelector?.('input,select,textarea');
+        nodes[key]=input||cell;
+        fields[key]=String(input?.tagName==='SELECT'?input.selectedOptions?.[0]?.textContent||valueOf(input):input?valueOf(input):textOf(cell)).trim();
+      }
+    }
+    const read=(key,selectors)=>fields[key]||selectors.map(selector=>textOf(scope?.querySelector?.(selector))).find(Boolean)||'';
+    const numeric=value=>{const raw=String(value||'').normalize('NFKC').replace(/[,\s₩￦원]/g,'');return /^\d+(?:\.\d+)?$/.test(raw)?Number(raw):null;};
+    return {name:read('name',['#item_name','[name="item_name"]','[data-product-name]']),productCode:read('productCode',['#item_code','[name="item_code"]']),pack:read('pack',['#item_unit','[name="item_unit"]','[name="item_spec"]']),price:numeric(fields.price),stock:parseSupplierStock(fields.stock),form,priceNode:nodes.price,stockNode:nodes.stock};
+  }
+  function geoComparisonSelection(item,snapshot,order){
+    return {...item,name:order.name,pack:order.pack,rawPack:order.pack,price:snapshot.price,stock:snapshot.stock,
+      geo:{sourceName:item.name,sourcePack:item.rawPack||item.pack,company:item.company,sourceProductCode:item.sourceProductCode||'',productCode:snapshot.productCode,detailName:snapshot.name,detailPack:snapshot.pack,detailVerified:true}};
+  }
+  function recordGeoDetail(order,item,detail){
+    const audit=comparisonAudits.get(order.id);if(!audit)return;
+    audit.detail={...audit.detail,...detail};
+    audit.candidates=(audit.candidates||[]).map(candidate=>candidate.name===item.name&&candidate.pack===item.pack?{...candidate,...detail}:candidate);
+  }
+  async function waitForGeoComparisonDetail(frame,item,order,before,{didMutate=()=>false,didPriceMutate=()=>false,didStockMutate=()=>false,timeoutMs=30000}={}){
+    const deadline=Date.now()+timeoutMs;let stable=0,last='',lastSnapshot=null,lastIdentity=false,lastRefreshed=false,lastPriceFresh=false,lastStockFresh=false;
+    const signature=snapshot=>JSON.stringify([snapshot.name,snapshot.productCode,snapshot.pack,snapshot.price,snapshot.stock]);
+    while(Date.now()<deadline){
+      const doc=geoFrameDocument(frame),snapshot=geoComparisonDetailSnapshot(doc),selection=geoComparisonSelection(item,snapshot,order),key=signature(snapshot),controls=geoDetailControls(doc);
+      const identity=Matcher.comparison.geoIdentity(selection,order),refreshed=doc!==before.doc||key!==before.signature||didMutate();
+      const replaced=doc!==before.doc||snapshot.form!==before.form;
+      const priceFresh=replaced||snapshot.priceNode!==before.priceNode||snapshot.price!==before.price||didPriceMutate(),stockFresh=replaced||snapshot.stockNode!==before.stockNode||snapshot.stock!==before.stock||didStockMutate();
+      const ready=geoDocumentLoaded(doc)&&geoLoadingHidden(document)&&geoLoadingHidden(doc)&&identity&&refreshed&&priceFresh&&stockFresh&&Number.isFinite(snapshot.price)&&snapshot.price>0&&Number.isFinite(snapshot.stock);
+      stable=ready&&key===last?stable+1:0;last=key;lastSnapshot=snapshot;lastIdentity=identity;lastRefreshed=refreshed;lastPriceFresh=priceFresh;lastStockFresh=stockFresh;
+      recordGeoDetail(order,item,{clicked:true,detailUpdated:refreshed,identityMatched:identity,priceFresh,stockFresh,detailName:snapshot.name,detailProductCode:snapshot.productCode,detailPack:snapshot.pack,price:snapshot.price,stock:snapshot.stock});
+      if(ready&&stable>=3)return {doc,...controls,snapshot,selection};
+      await sleep(150);
+    }
+    const reason=!lastIdentity||!lastRefreshed?'상세 패널 미갱신 또는 선택 품목·규격·제품코드 불일치':!lastPriceFresh||!lastStockFresh?'선택 품목의 단가·재고 갱신 미확인':!Number.isFinite(lastSnapshot?.price)||lastSnapshot.price<=0?'단가 미확인':'재고수량 미확인';
+    const audit=comparisonAudits.get(order.id);if(audit)Object.assign(audit,{status:'failed',kind:'detail_unverified',reason:'지오팜 조회 실패: '+reason});
+    recordGeoDetail(order,item,{excludedReason:reason});
+    throw new Error('지오팜 조회 실패: '+reason+' · 비교 보류');
+  }
+  async function readGeoComparisonDetail(item,order,timeoutMs=30000){
+    const frame=query('#order_item_view_iframe');if(!frame)throw new Error('지오팜 조회 실패: 상품상세 창 없음 · 비교 보류');
+    const doc=geoFrameDocument(frame),snapshot=geoComparisonDetailSnapshot(doc),before={doc,form:snapshot.form,priceNode:snapshot.priceNode,stockNode:snapshot.stockNode,price:snapshot.price,stock:snapshot.stock,signature:JSON.stringify([snapshot.name,snapshot.productCode,snapshot.pack,snapshot.price,snapshot.stock])};
+    const observer=observeMutations(snapshot.form||doc?.body),priceObserver=observeMutations(snapshot.priceNode),stockObserver=observeMutations(snapshot.stockNode),target=item.row.querySelector('input[type="radio"]')||item.row.querySelector('input.item_code:not([type="hidden"])')||item.row.querySelector('a')||item.row;
+    try{recordGeoDetail(order,item,{clicked:true,detailUpdated:false});target.click();return await waitForGeoComparisonDetail(frame,item,order,before,{didMutate:()=>observer.changed,didPriceMutate:()=>priceObserver.changed,didStockMutate:()=>stockObserver.changed,timeoutMs});}
+    finally{observer.disconnect();priceObserver.disconnect();stockObserver.disconnect();}
+  }
+  function saveGeoComparisonQuote(message,order,item,detail,quotes){
+    const selected={...detail.selection,orderable:item.orderable!==false&&detail.add?.disabled!==true},result=Matcher.comparison.select([selected],order,{rawCount:1}),audit=comparisonAudits.get(order.id);
+    const check={...audit,status:result.check.status,kind:result.check.kind,reason:result.error||''};
+    if(result.item){const selection={...Matcher.comparison.summary(selected),codeLookupEmpty:order.comparisonCodeEmpty===true};check.selection=selection;quotes.push({supplier:'지오팜',price:selection.price,stockAvailable:selection.stock,selection});}
+    saveComparisonCheck(message,order,check);return result;
   }
   async function runGeopharmQueue(message) {
     const quotes=[];
@@ -1454,23 +1542,32 @@
           const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);setField(nameField,safeTerm);
           const observer=observeMutations(beforeDoc?.body);submit.click();let result;try{result=await waitForGeoList(listFrame,beforeDoc,beforeSignature,()=>observer.changed);}finally{observer.disconnect();}
           return result;
-        },matchGeopharmRows,{valid:term=>validGeopharmName(term)||term===codeTerm});
+        },matchGeopharmRows,{valid:term=>validGeopharmName(term)||term===codeTerm,...(order.commonComparison?{exactTerms:true,terms:[...(Matcher.comparison.validCode(order.code)?[codeTerm]:[]),Matcher.searchStages(order).noDose[0]||Matcher.sanitize(order.name)]}:{})});
         let result=searched.result;const searchTerm=searched.term,matched=searched.matched;
         searchDiagnostics.set(order.id,{supplier:'지오팜',term:searchTerm||'미실행',count:Number(result?.rows?.length||0)});
         if(!result?.rows.length){await report(message,order,'manual_review',searchFailureText('지오팜',searched,`검색0건${normalizeInsuranceCode(order.code)?'':' · 앱 보험코드 없음'}`),[]);continue;}
         if(!matched.item){await report(message,order,'manual_review',searchFailureText('지오팜',searched,`${matchingFailureReason(matched)} · ${matched.error||'일치 행 없음'}`),reviewCandidates('geopharm',result.rows));continue;}
         if(matched.outOfStock){await report(message,order,'failed',searchFailureText('지오팜',searched,'재고0품절 · 보험코드·규격 일치 행의 재고가 0'));continue;}
-        const stockShortage=!message.quoteOnly&&insufficientStockReason('지오팜',matched.item,order);if(stockShortage){await report(message,order,'failed',searchFailureText('지오팜',searched,`재고부족 · ${stockShortage}`),[],matched.item.stock);continue;}
+        const stockShortage=!order.commonComparison&&!message.quoteOnly&&insufficientStockReason('지오팜',matched.item,order);if(stockShortage){await report(message,order,'failed',searchFailureText('지오팜',searched,`재고부족 · ${stockShortage}`),[],matched.item.stock);continue;}
         const detailFrame=query('#order_item_view_iframe');
         if(!detailFrame)throw new Error('#order_item_view_iframe 상품상세 창을 찾지 못했습니다.');
+        if(order.commonComparison){
+          const detail=await readGeoComparisonDetail(matched.item,order);
+          if(message.quoteOnly){saveGeoComparisonQuote(message,order,matched.item,detail,quotes);continue;}
+          const verified=Matcher.comparison.select([detail.selection],order,{rawCount:1});
+          if(!verified.item)throw new Error('지오팜 재검증 실패: '+verified.error);
+          if(!detail.quantity||!detail.add||detail.add.disabled)throw new Error('지오팜 장바구니 입력 컨트롤 확인 필요');
+          setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot();await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add);detail.add.click();
+          const cartAfter=await waitForGeoCartCompletion(order,cartBefore);if(!cartAfter)throw new Error('지오팜 장바구니 반영 확인 실패: 요청 수량 증가 미확인');
+          await report(message,order,'carted','지오팜 검증한 상세 품목·규격의 장바구니 수량 증가 확인',[],undefined,{before:cartBefore,after:cartAfter,selectionVerified:true});continue;
+        }
         const beforeDetail=geoFrameDocument(detailFrame),beforeDetailSignature=geoDetailSignature(beforeDetail);
         const clickTarget=matched.item.row.querySelector('input.item_code')||matched.item.row;
         const openDetail=async()=>{clickTarget.click();return await waitForGeoDetail(detailFrame,beforeDetail,beforeDetailSignature);};
         let detail;
         try{detail=await openDetail();}
         catch(error){if(!Matcher.transientSearchFailure(error))throw error;activeDialogCapture=null;await sleep(1500);rearmDialogCapture(order);detail=await openDetail();}
-        if(message.quoteOnly){if(order.commonComparison){if(detail.add.disabled)matched.item.orderable=false;captureComparisonQuote(message,order,matched.item,quotes,detail.form);}else if(quoteEligible(matched.item,order)){const price=extractUnitPrice(detail.form);quotes.push({supplier:'지오팜',price:Number.isFinite(price)&&price>0?price:null,stockAvailable:matched.item.stock});}continue;}
-        if(order.commonComparison){const verified=Matcher.comparison.select([{...matched.item,pack:comparisonPack(matched.item.rawPack||matched.item.pack,matched.item.name),price:comparisonPrice(detail.form),orderable:!detail.add.disabled}],order,{rawCount:1});if(!verified.item)throw new Error(verified.error);}
+        if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(detail.form);quotes.push({supplier:'지오팜',price:Number.isFinite(price)&&price>0?price:null,stockAvailable:matched.item.stock});}continue;}
         if(detail.add.disabled)throw new Error('#btn_add_cart가 비활성화되어 있어 주문담기를 진행할 수 없습니다.');
         setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot();await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add);detail.add.click();
         const cartAfter=await waitForGeoCartCompletion(order,cartBefore);if(!cartAfter)throw new Error('지오팜 장바구니 반영 확인 실패: 같은 상품·규격의 요청 수량 증가를 확인하지 못했습니다. 중복 방지를 위해 대기 상태를 유지합니다.');

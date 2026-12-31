@@ -20,7 +20,7 @@ function wholesaleMatcher(overrides={}) {
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,matchGeopharmRows,readGeoComparisonDetail,saveGeoComparisonQuote,geoComparisonDetailSnapshot,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
   return {...context.testMatcher,context,windowHandlers,messages,listeners,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -1245,6 +1245,91 @@ test('공통 백제: 비보험코드는 기본 품명으로 검색·미반응 1�
   const bg=backgroundMatcher();bg.context.held={...order,supplier:'',confirmationPending:true};
   assert.equal(bg.evaluate('safeOrder(held)'),null);
   assert.equal(bg.evaluate('!!safeOrder({...held,confirmationPending:false})'),true);
+});
+
+
+function geoComparisonFixture(){
+  const api=wholesaleMatcher({...fastClock(),MutationObserver:class {observe(){} disconnect(){}}});
+  api.inside(`
+    visible=geoElementVisible=()=>true;geoDocumentLoaded=geoLoadingHidden=()=>true;
+    globalThis.order={id:'otc',name:'신규검증정',code:'',pack:'60T',quantity:1,commonComparison:true,insurancePrice:0};
+    globalThis.makeDetail=fields=>{
+      const labels={name:'제품명',productCode:'제품코드',pack:'규격구분',price:'단 가',basis:'기준가',stock:'재고수량'};
+      const rows=Object.entries(labels).map(([key,label])=>{const cells=[{innerText:label},{get innerText(){return String(fields[key]??'');},querySelector:()=>null}];return {querySelectorAll:()=>cells};});
+      const quantity={value:1},add={disabled:false},form={querySelectorAll:selector=>selector==='tr'?rows:[],querySelector:()=>null};
+      return {body:{},querySelector:selector=>selector==='#item_form'?form:selector.includes('item_order_count')?quantity:selector==='#btn_add_cart'?add:null};
+    };
+    globalThis.fields={name:'신규검증정60mg(병)',productCode:'GP-60',pack:'60T',price:'4,840',basis:'99,999',stock:'8'};
+    globalThis.panel=makeDetail({name:'이전약품정',productCode:'OLD',pack:'10T',price:'1',stock:'99'});
+    globalThis.frame={};globalThis.clicks=0;globalThis.onSelect=()=>{panel=makeDetail(fields);};
+    globalThis.radio={value:'GP-60',click(){clicks++;onSelect();}};
+    globalThis.cells=['','삼일제약','신규검증정60mg(병) 60T 삼일제약','60T','','99'].map(innerText=>({innerText,querySelector:()=>null}));
+    globalThis.row={innerText:cells.map(c=>c.innerText).join(' '),querySelectorAll:()=>cells,querySelector:selector=>selector.includes('input')?radio:null,getAttribute:()=>null};
+    geoFrameDocument=()=>panel;query=selector=>selector==='#order_item_view_iframe'?frame:null;
+    searchDiagnostics.set(order.id,{supplier:'지오팜',term:'신규검증정'});
+    globalThis.matched=matchGeopharmRows([row],order);globalThis.item=matched.item;
+  `);
+  return api;
+}
+
+test('지오팜 공통: 왼쪽 단가 없음·EDI 공란·부가 표기 후보를 클릭하고 상세 단가 4840/재고를 읽어 백제 5000보다 우선',async()=>{
+  const api=geoComparisonFixture();
+  assert.equal(api.inside('!!item'),true);assert.equal(api.inside('item.code'),'');assert.equal(api.inside('item.price'),null);
+  const detail=await api.readGeoComparisonDetail(api.inside('item'),api.inside('order'));
+  assert.equal(detail.snapshot.price,4840);assert.equal(detail.snapshot.stock,8);assert.equal(api.inside('clicks'),1);
+  api.context.detail=detail;api.inside(`globalThis.message={quoteOnly:true,supplier:'지오팜'},quotes=[];saveGeoComparisonQuote(message,order,item,detail,quotes);`);
+  const result=JSON.parse(api.inside('JSON.stringify({quotes,comparisonChecks:message.comparisonChecks})'));
+  assert.equal(result.comparisonChecks[0].detail.identityMatched,true);assert.equal(result.comparisonChecks[0].candidateRowCount,1);
+  assert.equal(result.quotes[0].price,4840);assert.equal(result.quotes[0].stockAvailable,8);
+  const order=JSON.parse(api.inside('JSON.stringify(order)')),selection=result.quotes[0].selection;
+  assert.equal(matcher.comparison.identity(selection,order),true);
+  assert.equal(matcher.comparison.identity({...selection,pack:'10T'},order),false);
+  assert.equal(api.inside('matchGeopharmRows([row,row],order).comparisonCheck.kind'),'ambiguous');
+  assert.equal(matcher.comparison.confirms({rows:[]},{rows:[{name:'신규검증정60mg(병) 60T 삼일제약',pack:'60T',rawPack:'신규검증정60mg(병) 60T 삼일제약',code:'',quantity:1}]},{...order,comparisonComplete:true,comparisonSelection:selection}),true);
+  const bg=await compareFixture({'백제약품':[offer(5000)]});bg.context.geoResult=result;
+  await bg.evaluate(`(async()=>{const s=await readState();Object.assign(s.jobs[0].compareOrders[0],${JSON.stringify(order)});await writeState(s);})()`);
+  bg.evaluate(`const original=processGroup;processGroup=async(jobId,groupId)=>{const s=await readState(),g=s.jobs[0].groups.find(g=>g.id===groupId);if(g.quoteOnly&&g.supplier==='지오팜'){calls.push({supplier:g.supplier,quoteOnly:true});return geoResult;}return original(jobId,groupId);};`);
+  await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);
+  const finished=bg.state().jobs[0].compareOrders[0];assert.equal(finished.status,'carted');assert.equal(finished.supplier,'지오팜');assert.equal(finished.priceComparison.price,4840);
+  for(const change of [{pack:'10T'},{pack:'90ml'},{pack:'500ml'},{name:'신규검증캡슐60mg(병) 60T 삼일제약'},{name:'복합신규검증정60mg(병) 60T 삼일제약'}])assert.equal(matcher.comparison.geoInfo({name:'신규검증정60mg(병) 60T 삼일제약',pack:'60T',company:'삼일제약',...change},order).matches,false);
+  assert.equal(matcher.comparison.geoInfo({name:'신규검증정60mg(PTP) 60T 삼일제약',pack:'60T',company:'삼일제약'},{...order,pack:'60T 병'}).matches,false);
+});
+
+test('지오팜 공통: 동일 규격 후보의 상세 미갱신은 미취급 대신 조회 실패로 기록하고 다른 거래처 담기 보류',async()=>{
+  const api=geoComparisonFixture();api.inside('onSelect=()=>{}');
+  await assert.rejects(api.readGeoComparisonDetail(api.inside('item'),api.inside('order'),1500),/조회 실패.*상세 패널 미갱신/);
+  const check=JSON.parse(api.inside('JSON.stringify(comparisonAudits.get(order.id))'));
+  assert.equal(check.status,'failed');assert.equal(check.kind,'detail_unverified');assert.equal(check.detail.clicked,true);
+  assert.equal(check.detail.detailUpdated,false);assert.equal(check.detail.identityMatched,false);assert.ok(check.candidates[0].excludedReason);
+  const bg=await compareFixture({'신덕':[offer(6000)],'티제이팜':[offer(7000)],'백제약품':[offer(5000)]});bg.context.geoCheck=check;
+  bg.evaluate(`const original=processGroup;processGroup=async(jobId,groupId)=>{const s=await readState(),g=s.jobs[0].groups.find(g=>g.id===groupId);if(g.quoteOnly&&g.supplier==='지오팜')return {quotes:[],comparisonChecks:[{...geoCheck,orderId:g.orders[0].id}]};return original(jobId,groupId);};`);
+  await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);
+  const finished=bg.state().jobs[0].compareOrders[0];assert.equal(finished.status,'manual_review');assert.match(finished.message,/성공 3 \/ 실패 1/);assert.equal(bg.evaluate('calls.filter(c=>!c.quoteOnly).length'),0);
+  assert.equal(finished.comparisonDiagnostics.find(c=>c.supplier==='백제약품').candidates[0].price,5000);
+});
+
+test('지오팜 공통: 이전 행 단가는 제품코드·품명·규격이 갱신되기 전 채택 금지, TJP 함량 누락 후보는 반복 검색 중단',async()=>{
+  for(const changed of [{productCode:'OLD'},{name:'다른약품정60mg(병)'},{pack:'10T'}]){
+    const api=geoComparisonFixture();api.context.changed=changed;api.inside('fields={...fields,...changed,price:1}');
+    await assert.rejects(api.readGeoComparisonDetail(api.inside('item'),api.inside('order'),1500),/조회 실패/);
+    assert.equal(api.inside('comparisonAudits.get(order.id).detail.identityMatched'),false);
+    assert.equal(api.inside('comparisonAudits.get(order.id).status'),'failed');
+  }
+  const delayed=geoComparisonFixture();delayed.inside(`
+    globalThis.liveFields={name:'이전약품정',productCode:'OLD',pack:'10T',price:'1',stock:'99'};panel=makeDetail(liveFields);globalThis.updateAt=Infinity;
+    onSelect=()=>{Object.assign(liveFields,{name:fields.name,productCode:fields.productCode,pack:fields.pack});updateAt=Date.now()+1200;};
+    geoFrameDocument=()=>{if(Date.now()>=updateAt)Object.assign(liveFields,{price:fields.price,stock:fields.stock});return panel;};
+  `);
+  const start=delayed.inside('Date.now()'),fresh=await delayed.readGeoComparisonDetail(delayed.inside('item'),delayed.inside('order'),3000);
+  assert.equal(fresh.snapshot.price,4840);assert.equal(fresh.snapshot.stock,8);assert.ok(delayed.inside('Date.now()')-start>=1200);
+  const api=geoComparisonFixture();api.inside(`
+    comparisonPrice=()=>106940;
+    globalThis.tjpOrder={id:'tjp',name:'신규복합검증정 40mg',code:'8801234567890',pack:'500T',quantity:1,commonComparison:true};
+    globalThis.searches=0;
+  `);
+  const result=await api.searchOrderRows(api.inside('tjpOrder'),async()=>{api.inside('searches++');return {rows:[{}]};},()=>api.inside(`comparisonMatch([{name:'신규복합검증정(B)',rawPack:'500T',pack:'500T',stock:16,company:'제약사'}],tjpOrder,'티제이팜')`));
+  assert.equal(api.inside('searches'),1);assert.equal(result.matched.comparisonCheck.kind,'candidate_unverified');assert.match(result.matched.error,/후보 확인 필요/);
+  assert.equal(result.matched.comparisonCheck.candidates[0].price,106940);
 });
 
 async function main(){
