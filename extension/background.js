@@ -849,7 +849,7 @@ async function compareSupplierPrices(jobId,order) {
     const raw=(result?.comparisonChecks||[]).find(check=>check.orderId===order.id),
       reason=raw?.reason||(result?.diagnostics||[]).find(item=>item.status!=='searching')?.message||'조회·파싱 응답 미확인',
       check=raw?{...raw,supplier}:{supplier,orderId:order.id,status:'failed',kind:'query_failed',reason:diagnosticText(reason),candidates:[]};
-    if(check.status==='ok'&&!['offer','empty','no_match','out_of_stock','invalid_price'].includes(check.kind)){check.status='failed';check.reason='읽기 실패: 조회 완료 상태를 검증하지 못했습니다.';}
+    if(check.status==='ok'&&!['offer','empty','no_match','pack_unavailable','out_of_stock','invalid_price'].includes(check.kind)){check.status='failed';check.reason='읽기 실패: 조회 완료 상태를 검증하지 못했습니다.';}
     const candidates=(result?.quotes||[]).filter(quote=>{
       const selection=quote?.selection;
       return selection&&Number.isFinite(quote.price)&&quote.price>0&&Number.isFinite(quote.stockAvailable)&&quote.stockAvailable>=order.quantity&&quote.price===selection.price&&selection.stock===quote.stockAvailable&&selection.orderable!==false&&Matcher.comparison.identity(selection,{...order,comparisonCodeEmpty:selection.codeLookupEmpty===true});

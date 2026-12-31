@@ -159,23 +159,29 @@
       const raw=String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
       if(!raw)return '';
       if(/[×*]/.test(raw))return raw;
-      const match=raw.match(/^(?:(\d+(?:\.\d+)?(?:ug|mcg|µg|μg|mg|g|ml|%)?)\/)?(\d+(?:\.\d+)?)(tablets?|tabs?|t|tb|정제병|정병|정제|정|capsules?|caps?|c|cb|캡슐제병|캡슐병|캡슐제|캡슐|캡|doses?|회|ml|g|mg|ea|개|병|v|s|a|p|포|매)$/i);
+      const container=raw.match(/^(\d+(?:\.\d+)?)(?:bottles?|btls?|병)$/);
+      if(container)return `${Number(container[1])}bottle`;
+      const ptp=/ptp|blister|블리스터/.test(raw),bottle=/bottles?|btls?|병/.test(raw);
+      if(ptp&&bottle)return raw;
+      const form=ptp?'ptp':bottle?'bottle':'';
+      const base=raw.replace(/ptp|blisters?|블리스터|bottles?|btls?|병/g,'').replace(/[()[\]{}]/g,'').replace(/^[|/,:_-]+|[|/,:_-]+$/g,'');
+      const match=base.match(/^(?:(\d+(?:\.\d+)?(?:ug|mcg|µg|μg|mg|g|ml|%)?)\/)?(\d+(?:\.\d+)?)(tablets?|tabs?|t|tb|정제|정|capsules?|caps?|c|cb|캡슐제|캡슐|캡|doses?|회|ml|g|mg|ea|개|v|s|a|p|포|매)$/i);
       if(!match)return raw;
-      const unit=match[3],alias=/^(?:tablets?|tabs?|t|tb|정제병|정병|정제|정)$/.test(unit)?'t':/^(?:capsules?|caps?|c|cb|캡슐제병|캡슐병|캡슐제|캡슐|캡)$/.test(unit)?'c':/^(?:doses?|회)$/.test(unit)?'dose':unit==='개'?'ea':unit;
-      return `${Number(match[2])}${alias}`;
+      const unit=match[3],alias=/^(?:tablets?|tabs?|t|tb|정제|정)$/.test(unit)?'t':/^(?:capsules?|caps?|c|cb|캡슐제|캡슐|캡)$/.test(unit)?'c':/^(?:doses?|회)$/.test(unit)?'dose':unit==='개'?'ea':unit;
+      return `${Number(match[2])}${alias}${form?'|'+form:''}`;
     };
     const packageSpec=(raw,productName)=>{
       if(/^(?:1\s*)?(?:ea|개|통|병|tube|튜브)$/i.test(String(raw||'').trim())){
         const token=String(productName||'').match(/\d+(?:\.\d+)?\s*(?:tablets?|tabs?|t|정제|정|capsules?|caps?|c|캡슐|doses?|회|mg|g|ml|ea|개|병|v|s|a|p|포|매)\s*[)\]]?\s*$/i)?.[0];
-        if(token)return token.replace(/[)\]]/g,'').trim();
+        if(token)return token.replace(/[)\]]/g,'').trim()+(/병/.test(String(raw))?' 병':'');
       }
       return raw;
     };
     const strength=value=>[...String(value||'').normalize('NFKC').toLowerCase().replace(/[µμ]g/g,'ug').matchAll(/\d+(?:\.\d+)?\s*(?:ug|mcg|mg|kg|g|ml|l|iu|%|meq)(?![a-z])/g)].map(m=>m[0].replace(/\s+/g,'').replace(/^\d+(?:\.\d+)?/,n=>String(Number(n)))).sort().join('|');
     const name=(value,unit)=>{
       let text=String(value||'').normalize('NFKC').toLowerCase().replace(/[µμ]g/g,'ug').replace(/(?:\*향|\/퇴장)\s*$/,'');
-      text=text.replace(/[([]([^()\[\]]+)[)\]]/g,(token,inside)=>pack(inside)===pack(unit)?'':token);
-      text=text.replace(/\s*[([]?\s*\d+(?:\.\d+)?\s*(?:tablets?|tabs?|t|tb|정제병|정병|정제|정|capsules?|caps?|c|cb|캡슐제병|캡슐병|캡슐제|캡슐|캡|doses?|회|ml|mg|g|ea|개|병|v|s|a|p|포|매)\s*[)\]]?\s*$/i,token=>pack(token.replace(/[()[\]]/g,''))===pack(unit)?'':token);
+      text=text.replace(/[([]([^()\[\]]+)[)\]]/g,(token,inside)=>pack(inside)===pack(unit)||pack(inside)===pack(unit).split('|')[0]?'':token);
+      text=text.replace(/\s*[([]?\s*\d+(?:\.\d+)?\s*(?:tablets?|tabs?|t|tb|정제병|정병|정제|정|capsules?|caps?|c|cb|캡슐제병|캡슐병|캡슐제|캡슐|캡|doses?|회|ml|mg|g|ea|개|병|v|s|a|p|포|매)\s*[)\]]?\s*$/i,token=>pack(token.replace(/[()[\]]/g,''))===pack(unit)||pack(token.replace(/[()[\]]/g,''))===pack(unit).split('|')[0]?'':token);
       return text.replace(/(?:\*향|\/퇴장)\s*$/,'').replace(/mcg/g,'ug').replace(/(\d+(?:\.\d+)?)\s*(ug|mg|g|ml|iu|%)/g,(_,number,unit)=>`${Number(number)}${unit}`).replace(/[^\p{L}\p{N}.%/]/gu,'').replace(/정제$/,'정');
     };
     const sameName=(item,order)=>{
@@ -200,7 +206,10 @@
       // A valid requested code is always preferred over a name fallback.
       const exact=matching.filter(item=>validCode(order.code)&&normalizeCode(item.code)===normalizeCode(order.code));
       if(exact.length)matching=exact;
-      if(!matching.length)return {error:'품명·함량·제형·요청 포장규격 일치 행 없음',check};
+      if(!matching.length){
+        const sameDrug=parsed.some(item=>hasExactCode?normalizeCode(item.code)===normalizeCode(order.code):(!validCode(order.code)||order.comparisonCodeEmpty===true)&&sameName(item,order));
+        return sameDrug?{error:'해당 규격 없음',check:{...check,kind:'pack_unavailable',reason:'해당 규격 없음'}}:{error:'품명·함량·제형·요청 포장규격 일치 행 없음',check};
+      }
       const possible=matching.filter(item=>item.orderable!==false&&item.stock!==0);
       if(possible.some(item=>!Number.isFinite(item.stock)))return {error:'읽기 실패: 일치 행의 재고를 확인하지 못했습니다.',check:{...check,status:'failed',kind:'stock_unreadable'}};
       const stocked=possible.filter(item=>item.stock>=Number(order.quantity||1));
@@ -222,7 +231,10 @@
     }
     function cartRow(row,order){
       if(!order.commonComparison)return row;
-      const actualPack=packageSpec(row.pack,row.name);
+      const raw=String(row.rawPack||''),forms=[/ptp|blister|블리스터/i.test(raw)?'ptp':'',/bottles?|btls?|병/i.test(raw)?'bottle':''].filter(Boolean).join(' ');
+      // Cart name/spec columns may be combined. Keep the parsed quantity, but
+      // carry explicit container evidence into the comparison-only proof.
+      const actualPack=/[×*]/.test(raw)?raw:`${packageSpec(row.pack,row.name)} ${forms}`.trim();
       return {...row,name:name(row.name,actualPack),pack:pack(actualPack)};
     }
     function rowIdentity(row,order){if(!order.commonComparison)return cartRowIdentity(row,order);return cartRowIdentity(cartRow(row,order),cartOrder(order));}
