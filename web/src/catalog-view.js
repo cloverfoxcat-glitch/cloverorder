@@ -298,6 +298,9 @@ function openProduct(id = '', pack = '') {
   for (const field of ['product-code', 'product-name', 'product-manufacturer', 'product-packs'])
     $(field).disabled = !!scopedPack;
   $('product-unit-price').disabled = !scopedPack;
+  $('product-default-container').disabled = !scopedPack;
+  $('product-default-container').value = config?.defaultContainer || '';
+  $('product-default-container').title = scopedPack ? '이 포장 수량에 사용할 기본 용기' : '약품 설정에서 규격별 상세 수정을 눌러 지정해주세요.';
   if (p) {
     $('product-code').value = p.code;
     $('product-name').value = p.name;

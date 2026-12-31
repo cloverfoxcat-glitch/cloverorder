@@ -206,6 +206,7 @@ function bind() {
             ? 'lowest_price'
             : $('product-type').value,
           lowestPriceCompare: $('product-lowest-price-compare').checked,
+          defaultContainer: $('product-default-container').value,
           barcodes,
         },
       };

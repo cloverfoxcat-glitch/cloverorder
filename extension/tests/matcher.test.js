@@ -1332,6 +1332,87 @@ test('지오팜 공통: 이전 행 단가는 제품코드·품명·규격이 갱
   assert.equal(result.matched.comparisonCheck.candidates[0].price,106940);
 });
 
+
+async function catalogCompareFixture(rows,overrides={}){
+  const bg=await compareFixture({});bg.context.catalogRows=rows;bg.context.selectCatalog=(items,order)=>matcher.comparison.select(items,order);
+  await bg.evaluate(`(async()=>{const s=await readState();Object.assign(s.jobs[0].compareOrders[0],{name:'신규복합검증정 40mg',code:'',pack:'500T',catalogPolicy:1,commonComparison:true,allowUniqueContainer:true},${JSON.stringify(overrides)});await writeState(s);})()`);
+  bg.evaluate(`const cartProcess=processGroup;processGroup=async(jobId,groupId)=>{const s=await readState(),g=s.jobs[0].groups.find(g=>g.id===groupId);if(!g.quoteOnly)return cartProcess(jobId,groupId);calls.push({supplier:g.supplier,quoteOnly:true});const o=g.orders[0],r=selectCatalog(catalogRows[g.supplier]||[],o);return {quotes:r.item?[{supplier:g.supplier,price:r.item.price,stockAvailable:r.item.stock,selection:{...CloverOrderMatcher.comparison.summary(r.item),codeLookupEmpty:true}}]:[],comparisonChecks:[{...r.check,orderId:o.id,supplier:g.supplier}]};};`);
+  return bg;
+}
+const catalogBottle={name:'신규복합검증정(B)',pack:'500T/B',company:'제약사',stock:16,price:106940};
+
+test('공통 0.1.76: 500T/B·500T/P는 수량/용기로 정규화, 10T 제외, 유일 재고 자동·복수 용기 보류·기본 용기 적용',async()=>{
+  const rows=[catalogBottle,{...catalogBottle,name:'신규복합검증정(P)',pack:'500T/P',stock:0,price:110000},{...catalogBottle,pack:'10T',price:1}];
+  const unique=await catalogCompareFixture({'신덕':rows});await unique.compareSupplierPrices('job',unique.state().jobs[0].compareOrders[0]);
+  const done=unique.state().jobs[0].compareOrders[0];assert.equal(done.status,'carted');assert.equal(done.priceComparison.price,106940);assert.equal(done.comparisonContainer,'bottle');
+  assert.equal(matcher.comparison.pack('500T/B'),matcher.comparison.pack('500정 병'));assert.notEqual(matcher.comparison.pack('500T/B'),matcher.comparison.pack('500T/P'));
+  const other={...catalogBottle,name:'신규복합검증정(P)',pack:'500T/P',stock:5,price:100000};
+  for(const preferredContainer of ['', 'bottle']){
+    const bg=await catalogCompareFixture({'신덕':[catalogBottle],'티제이팜':[other]},{preferredContainer});await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);const o=bg.state().jobs[0].compareOrders[0];
+    if(!preferredContainer){assert.equal(o.failureKind,'container_required');assert.match(o.message,/병\(B\).*PTP\(P\)/);assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);}
+    else{assert.equal(o.status,'carted');assert.equal(o.supplier,'신덕');}
+  }
+  assert.equal(matcher.comparison.confirms({rows:[]},{rows:[{name:catalogBottle.name,code:'',pack:'500T',rawPack:'500T/B',quantity:1}]},done),true);
+  assert.equal(matcher.comparison.confirms({rows:[]},{rows:[{name:'신규복합검증정(P)',code:'',pack:'500T',rawPack:'500T/P',quantity:1}]},done),false);
+  const invalidPriceOther=await catalogCompareFixture({'신덕':[catalogBottle,{...other,price:0}]});await invalidPriceOther.compareSupplierPrices('job',invalidPriceOther.state().jobs[0].compareOrders[0]);assert.equal(invalidPriceOther.state().jobs[0].compareOrders[0].failureKind,'container_required');
+  const api=wholesaleMatcher();api.inside('visible=()=>true;comparisonPrice=()=>106940');api.context.checkOrder={name:'신규복합검증정 40mg',code:'',pack:'500T',quantity:1,catalogPolicy:1};api.context.sample={...catalogBottle,row:{querySelectorAll:()=>[]}};
+  api.inside(`searchDiagnostics.set(undefined,{term:'신규복합검증정'});comparisonMatch([sample],checkOrder,'신덕');comparisonMatch([sample],checkOrder,'신덕');`);
+  assert.equal(api.inside('comparisonAudits.get(undefined).attempts.length'),1);
+});
+
+test('공통 0.1.76: 함량 생략은 같은 기본 품명·포장·제조사 및 다른 함량 부재 때만 허용, 상세/담기 증거도 유지',async()=>{
+  const order={id:'o',name:'신규복합검증정 40mg',pack:'500T',quantity:1,catalogPolicy:1,manufacturer:'제약사'};
+  const match=matcher.comparison.select([catalogBottle],order);assert.equal(match.check.kind,'offer');assert.equal(match.item.catalog.rule,'strength_omitted_single_match');assert.equal(match.check.candidates[0].matchRule,'strength_omitted_single_match');
+  for(const other of [{...catalogBottle,name:'신규복합검증정 20mg 비급여',pack:'10T',stock:0},{...catalogBottle,name:'신규복합검증정 80mg',pack:'500T'}])assert.equal(matcher.comparison.select([catalogBottle,other],order).check.kind,'strength_ambiguous');
+  assert.equal(matcher.comparison.select([{...catalogBottle,company:'다른제약사'}],order).item,undefined);
+  const api=geoComparisonFixture();api.inside(`order={...order,name:'신규검증정 60mg',catalogPolicy:1};matched=matchGeopharmRows([row],order);item=matched.item;`);
+  const detail=await api.readGeoComparisonDetail(api.inside('item'),api.inside('order'));api.context.detail=detail;api.inside(`globalThis.message={quoteOnly:true,supplier:'지오팜'},quotes=[];saveGeoComparisonQuote(message,order,item,detail,quotes);`);
+  assert.equal(api.inside('quotes[0].price'),4840);assert.equal(api.inside('quotes[0].selection.catalog.container'),'bottle');
+});
+
+test('지오팜 0.1.76: 조회 채널 종료는 URL/로그인 확인 후 1회 재연결, 빈 탭은 명시하고 담기 재전송 금지',async()=>{
+  for(const mode of ['recover','twice','blank','login']){
+    const bg=backgroundMatcher();bg.context.mode=mode;
+    bg.evaluate(`globalThis.runs=0;globalThis.reloads=0;chrome.tabs.get=async()=>({id:7,status:'complete',url:mode==='blank'?'about:blank':mode==='login'?'https://orderpharm.geo-pharm.com/login':'https://orderpharm.geo-pharm.com/order'});chrome.tabs.reload=async()=>{reloads++;};waitForTab=async()=>({});prepareWholesaleTabForRetry=async()=>({ok:true});chrome.tabs.sendMessage=async(id,m)=>{if(m.type==='CHECK_VENDOR_LOGIN')return {ready:true,empty:false,loginRequired:false};runs++;if(runs===1||mode==='twice')throw Error('message channel closed before a response was received');return {ok:true,quotes:[]};};`);
+    const message={type:'RUN_VENDOR_QUEUE',adapter:'geopharm',quoteOnly:true,orders:[{commonComparison:true}]};
+    if(mode==='recover'){assert.equal((await bg.sendWholesaleMessage(7,message)).ok,true);assert.equal(bg.evaluate('runs'),2);assert.equal(bg.evaluate('reloads'),1);}
+    else await assert.rejects(bg.sendWholesaleMessage(7,message),mode==='blank'?/탭 비정상\/새로고침 필요/:mode==='login'?/로그인/:/channel closed/);
+    assert.ok(bg.evaluate('reloads')<=1);assert.ok(bg.evaluate('runs')<=2);
+  }
+  const bg=backgroundMatcher();bg.evaluate(`globalThis.runs=0;chrome.tabs.sendMessage=async()=>{runs++;throw Error('message channel closed before a response was received');};chrome.tabs.reload=async()=>{throw Error('must not reload add');};`);
+  await assert.rejects(bg.sendWholesaleMessage(7,{type:'RUN_VENDOR_QUEUE',adapter:'geopharm',quoteOnly:false,orders:[{commonComparison:true}]}),/channel closed/);assert.equal(bg.evaluate('runs'),1);
+});
+
+test('백제 0.1.76: 빈 스켈레톤 행은 완료가 아니며 상한 후 실패 진단을 남기고 전체 비교 종료',async()=>{
+  const api=wholesaleMatcher(fastClock());api.inside(`
+    globalThis.doc={body:{}};globalThis.blank={innerText:'',className:'q-skeleton'};visible=()=>true;vendorPageLoading=()=>false;baekjeSearchTable=()=>({table:{ownerDocument:doc,querySelectorAll:()=>[]}});baekjeSignature=()=>'';baekjeRows=()=>[blank];baekjeTableHasNoResults=()=>false;baekjeSearchDebugInfo=()=> '검색창 1/버튼 1/왼쪽행 14';
+    globalThis.o={id:'otc',name:'신규검증정',code:'8801234567890',pack:'500T',quantity:1,commonComparison:true,catalogPolicy:1};
+    searchBaekje=()=>waitForBaekjeResults('',o,1500,{previousDocument:doc,sameQuery:true});
+  `);
+  await assert.rejects(api.waitForBaekjeResults('',api.inside('o'),1500,{sameQuery:true}),/로딩 미완료\/행 텍스트 없음/);
+  const msg={supplier:'백제약품',quoteOnly:true,orders:[api.inside('o')]};await api.runBaekjeQueue(msg);
+  assert.equal(msg.comparisonChecks[0].status,'failed');assert.match(msg.comparisonChecks[0].reason,/로딩 미완료\/행 텍스트 없음/);
+  const bg=await compareFixture({'신덕':[offer(1000)],'지오팜':[offer(1000)],'티제이팜':[offer(1000)]});bg.context.failedCheck=msg.comparisonChecks[0];
+  bg.evaluate(`const previous=processGroup;processGroup=async(j,g)=>{const s=await readState(),group=s.jobs[0].groups.find(v=>v.id===g);if(group.supplier==='백제약품')return {quotes:[],comparisonChecks:[failedCheck]};return previous(j,g);};`);
+  await bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);const done=bg.state().jobs[0].compareOrders[0];
+  assert.equal(done.comparisonDiagnostics.length,4);assert.equal(done.comparisonDiagnostics.at(-1).status,'failed');assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);
+});
+
+test('공통 0.1.76: 비교/add 동일 주문 잠금과 stale searching 정리, 불확실한 담기 시도는 재실행 차단',async()=>{
+  const bg=backgroundMatcher();bg.evaluate('processJob=async()=>new Promise(()=>{})');
+  const order={id:'duplicate',name:'신규검증정',code:'',pack:'500T',quantity:1,supplier:'신덕',commonComparison:true,allowUniqueContainer:true};
+  const first=await bg.queueOrders([order],1),second=await bg.queueOrders([order],2);
+  assert.equal(first.jobId,second.jobId);assert.equal(second.deduplicated,true);
+  await assert.rejects(bg.queueOrders([{...order,quantity:2}],1),/동일 주문 작업 처리 중/);
+  const stale=backgroundMatcher();stale.context.oldOrder=order;
+  await stale.evaluate(`(async()=>{const s=await readState();s.jobs=[{id:'old',groups:[{id:'old-group',quoteOnly:true,status:'searching',orders:[{...oldOrder,status:'searching'}]}],compareOrders:[{...oldOrder,status:'searching'}]}];await writeState(s);processJob=async()=>{};})()`);
+  await stale.queueOrders([order],1);assert.equal(stale.state().jobs.find(j=>j.id==='old').compareOrders[0].status,'manual_review');assert.equal(stale.state().jobs.find(j=>j.id==='old').groups[0].status,'manual_review');
+  const uncertain=backgroundMatcher();uncertain.context.oldOrder=order;
+  await uncertain.evaluate(`(async()=>{const s=await readState();s.jobs=[{id:'attempted',groups:[],compareOrders:[{...oldOrder,status:'searching',comparisonCartAttempted:true}]}];await writeState(s);})()`);
+  await assert.rejects(uncertain.queueOrders([order],1),/이전 비교 담기 시도 확인 필요/);assert.equal(uncertain.state().jobs.length,1);
+  uncertain.evaluate('processJob=async()=>{}');const acknowledged=await uncertain.queueOrders([{...order,cartAbsenceConfirmedAt:Date.now()}],1);assert.equal(acknowledged.ok,true);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

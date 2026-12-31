@@ -39,7 +39,7 @@ function safeOrder(order) {
   const manualMapping=order.manualMapping&&typeof order.manualMapping==='object'?{vendorCode:String(order.manualMapping.vendorCode||''),vendorName:String(order.manualMapping.vendorName||''),vendorPack:String(order.manualMapping.vendorPack||''),vendorRowSignature:String(order.manualMapping.vendorRowSignature||'').slice(0,600)}:null;
   const code=String(order.code||'').trim(),codeDigits=code.normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,''),fixedSupplier=!!order.fixedSupplier,manualSupplierSelection=!!order.manualSupplierSelection,supplier=String(order.supplier||'').trim(),cheongwonAssigned=vendorFor([],supplier)?.adapter==='chungone';
   const commonComparison=!!order.lowestPriceCompare||!!order.commonComparison||!Matcher.comparison.validCode(code)||(Object.hasOwn(order,'insurancePrice')&&!(Number(order.insurancePrice)>0));
-  return { id: String(order.id||crypto.randomUUID()), productId:String(order.productId||''), code, name, aliases, pack, packs, quantity,lastAddedAt:Number(order.lastAddedAt)||0,orderQuantity:Number(order.orderQuantity)||quantity, supplier, fixedSupplier, manualSupplierSelection, manualSearchTerm:String(order.manualSearchTerm||'').normalize('NFKC').replace(/[()[\]{}]/g,' ').replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim().slice(0,100), attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).filter(name=>AUTOMATIC_FALLBACK_ORDER.includes(name)).slice(0,4):[], manualMapping, lowestPriceCompare:commonComparison, commonComparison, insurancePrice:order.insurancePrice??null, status: 'waiting', message: '' };
+  return { id: String(order.id||crypto.randomUUID()), productId:String(order.productId||''), code, name, aliases, pack, packs, quantity,catalogPolicy:commonComparison?1:0,manufacturer:String(order.manufacturer||'').slice(0,100),preferredContainer:['bottle','ptp'].includes(order.preferredContainer)?order.preferredContainer:'',allowUniqueContainer:order.allowUniqueContainer===true,cartAbsenceConfirmedAt:Number(order.cartAbsenceConfirmedAt)||0,lastAddedAt:Number(order.lastAddedAt)||0,orderQuantity:Number(order.orderQuantity)||quantity, supplier, fixedSupplier, manualSupplierSelection, manualSearchTerm:String(order.manualSearchTerm||'').normalize('NFKC').replace(/[()[\]{}]/g,' ').replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim().slice(0,100), attemptedSuppliers: Array.isArray(order.attemptedSuppliers)?order.attemptedSuppliers.map(String).slice(0,5):[], supplierPriority: Array.isArray(order.supplierPriority)?order.supplierPriority.map(String).filter(name=>AUTOMATIC_FALLBACK_ORDER.includes(name)).slice(0,4):[], manualMapping, lowestPriceCompare:commonComparison, commonComparison, insurancePrice:order.insurancePrice??null, status: 'waiting', message: '' };
 }
 function vendorFor(vendors, name) {
   const normalized = String(name || '').trim().toLocaleLowerCase('ko');
@@ -336,9 +336,24 @@ async function prepareWholesaleTabForRetry(tabId) {
     }
   }
 }
+function comparisonResponseDeadline(promise,timeoutMs=90000) {
+  let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('비교 조회 응답 시간초과 · 새로고침 필요')),timeoutMs);})]).finally(()=>clearTimeout(timer));
+}
+async function reconnectGeoComparison(tabId,message){
+  const tab=await chrome.tabs.get(tabId);
+  if(!tab||tab.discarded||!tab.url||/^(?:about:blank|chrome:|edge:)/i.test(tab.url)||!isGeopharmDomainTab(tab))throw new Error('지오팜 탭 비정상/새로고침 필요');
+  if(isLoginUrl(tab.url))throw new Error('[지오팜] 로그인이 필요합니다.');
+  await chrome.tabs.reload(tabId);await waitForTab(tabId,15000);await prepareWholesaleTabForRetry(tabId);
+  const check=await comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,{type:'CHECK_VENDOR_LOGIN',adapter:'geopharm'}),10000);
+  if(check?.loginRequired)throw new Error('[지오팜] 로그인이 필요합니다.');
+  if(check?.empty||check?.ready===false)throw new Error('지오팜 탭 비정상/새로고침 필요');
+  return comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,{...message,comparisonReconnect:true}));
+}
 async function sendWholesaleMessage(tabId,message) {
-  try { return await chrome.tabs.sendMessage(tabId,message); }
+  const geoRead=message?.type==='RUN_VENDOR_QUEUE'&&message.quoteOnly===true&&message.adapter==='geopharm'&&message.orders?.every(order=>order.commonComparison);
+  try { return await (message?.quoteOnly?comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,message)):chrome.tabs.sendMessage(tabId,message)); }
   catch (error) {
+    if(geoRead&&isClosedTabMessageChannel(error))return reconnectGeoComparison(tabId,message);
     if(!isUnavailableWholesaleReceiver(error))throw error;
     // A disconnected receiver may have already clicked a basket button. Never
     // replay a whole queue; only read-only/preflight messages can be retried.
@@ -856,13 +871,15 @@ async function compareSupplierPrices(jobId,order) {
     const raw=(result?.comparisonChecks||[]).find(check=>check.orderId===order.id),
       reason=raw?.reason||(result?.diagnostics||[]).find(item=>item.status!=='searching')?.message||'조회·파싱 응답 미확인',
       check=raw?{...raw,supplier}:{supplier,orderId:order.id,status:'failed',kind:'query_failed',reason:diagnosticText(reason),candidates:[]};
-    if(check.status==='ok'&&!['offer','empty','no_match','pack_unavailable','out_of_stock','invalid_price'].includes(check.kind)){check.status='failed';check.reason='읽기 실패: 조회 완료 상태를 검증하지 못했습니다.';}
-    const candidates=(result?.quotes||[]).filter(quote=>{
+    if(check.status==='ok'&&!['offer','empty','no_match','pack_unavailable','container_options','out_of_stock','invalid_price'].includes(check.kind)){check.status='failed';check.reason='읽기 실패: 조회 완료 상태를 검증하지 못했습니다.';}
+    const containerQuotes=check.kind==='container_options'?(check.containerOptions||[]).map(selection=>({selection,price:selection.price,stockAvailable:selection.stock})):[];
+    const candidates=[...(result?.quotes||[]),...containerQuotes].filter(quote=>{
       const selection=quote?.selection;
       return selection&&Number.isFinite(quote.price)&&quote.price>0&&Number.isFinite(quote.stockAvailable)&&quote.stockAvailable>=order.quantity&&quote.price===selection.price&&selection.stock===quote.stockAvailable&&selection.orderable!==false&&Matcher.comparison.identity(selection,{...order,comparisonCodeEmpty:selection.codeLookupEmpty===true});
     });
     if(check.status==='ok'&&check.kind==='offer'&&candidates.length!==1){check.status='failed';check.kind='invalid_offer';check.reason='후보 확인 필요: 단일 유효 견적을 검증하지 못했습니다.';}
     if(check.status==='ok'&&check.kind==='offer'&&candidates.length===1)offers.push({...candidates[0],supplier});
+    if(check.status==='ok'&&check.kind==='container_options'){if(candidates.length!==containerQuotes.length||!candidates.length){check.status='failed';check.reason='용기 후보 단가·재고 읽기 실패';}else offers.push(...candidates.map(quote=>({...quote,supplier})));}
     checks.push(check);order.comparisonDiagnostics=checks;await publish();
   }
   order.comparisonComplete=true;
@@ -872,14 +889,18 @@ async function compareSupplierPrices(jobId,order) {
     order.message=`실패사유: 비교보류 · 4곳 조회 성공 ${successCount} / 실패 ${failed.length} · ${failed.map(check=>`${check.supplier}: ${check.reason||check.kind}`).join(' · ')}`;
     await publish();return;
   }
+  const stocked=checks.flatMap(check=>check.candidates||[]).filter(candidate=>Number(candidate.stock)>0&&candidate.orderable!==false&&!candidate.excludedReason),typed=offers.filter(offer=>offer.selection.catalog?.container),containers=new Set([...stocked.map(candidate=>candidate.container),...typed.map(offer=>offer.selection.catalog.container)].filter(Boolean));
+  if(order.catalogPolicy===1&&!Matcher.comparison.containerOf(order)&&containers.size&&(containers.size>1||stocked.some(candidate=>!candidate.container)||typed.length!==offers.length||order.allowUniqueContainer!==true)){
+    order.status='manual_review';order.failureKind='container_required';order.message='실패사유: 비교보류 · 기본 용기 지정 필요 · '+offers.map(offer=>`${offer.supplier} ${offer.selection.catalog?.container==='bottle'?'병(B)':offer.selection.catalog?.container==='ptp'?'PTP(P)':'용기 미확인'} ${offer.price.toLocaleString('ko-KR')}원/재고 ${offer.stockAvailable}`).join(' · ');await publish();return;
+  }
   offers.sort((a,b)=>a.price-b.price||suppliers.indexOf(a.supplier)-suppliers.indexOf(b.supplier));
   if(!offers.length){
     order.status='manual_review';order.failureKind='comparison_no_offer';order.message='실패사유: 품절/미취급 · 4곳 정상 조회 · 동일 포장규격의 유효 재고·단가 후보 0건';await publish();return;
   }
   const quote=offers[0];
-  order.supplier=quote.supplier;order.stockAvailable=quote.stockAvailable;order.comparisonSelection=quote.selection;
+  order.supplier=quote.supplier;order.stockAvailable=quote.stockAvailable;order.comparisonSelection=quote.selection;order.comparisonContainer=quote.selection.catalog?.container||'';
   order.comparisonCodeEmpty=quote.selection.codeLookupEmpty===true;
-  order.priceComparison={protocol:1,successCount:4,failureCount:0,winner:quote.supplier,price:quote.price,code:order.code||'',pack:order.pack,date:new Date().toISOString().slice(0,10),offers:offers.map(({supplier,price})=>({supplier,price})),summary:offers.filter(item=>item.supplier!==quote.supplier).map(item=>`${item.supplier} ${item.price.toLocaleString('ko-KR')}원`).join(' · ')};
+  order.priceComparison={protocol:1,successCount:4,failureCount:0,winner:quote.supplier,price:quote.price,container:order.comparisonContainer,code:order.code||'',pack:order.pack,date:new Date().toISOString().slice(0,10),offers:offers.map(({supplier,price})=>({supplier,price})),summary:offers.filter(item=>item.supplier!==quote.supplier).map(item=>`${item.supplier} ${item.price.toLocaleString('ko-KR')}원`).join(' · ')};
   order.comparisonCartAttempted=true;
   order.status='searching';order.message=`4곳 조회 성공 4 / 실패 0 · ${quote.supplier} 최저가 ${quote.price.toLocaleString('ko-KR')}원 배정 · 담기 확인 중`;
   await publish();
@@ -904,10 +925,22 @@ async function queueOrdersUnlocked(orders, sourceTabId) {
   const state = await readState();
   const normalized = orders.map(safeOrder).filter(Boolean);
   if (!normalized.length) throw new Error('유효한 승인 항목이 없습니다.');
-  const active=state.jobs.filter(job=>scheduledJobs.has(job.id)&&job.sourceTabId===sourceTabId);
-  const duplicates=normalized.map(order=>active.find(job=>job.groups?.some(group=>(group.adapter!=='upharm-wos'||!!group.executionId||group.status==='waiting')&&group.orders?.some(item=>
-    ['waiting','searching'].includes(item.status)&&item.id===order.id&&Matcher.normalizeCode(item.code)===Matcher.normalizeCode(order.code)&&item.pack===order.pack&&item.quantity===order.quantity&&item.supplier===order.supplier))));
-  if(duplicates.every(Boolean)&&duplicates.every(job=>job.id===duplicates[0].id))return {ok:true,count:normalized.length,jobId:duplicates[0].id,orderIds:normalized.map(order=>order.id),deduplicated:true};
+  const sameOrder=(item,order)=>item.id===order.id&&Matcher.normalizeCode(item.code)===Matcher.normalizeCode(order.code)&&item.pack===order.pack&&item.quantity===order.quantity;
+  // A restarted worker cannot prove a stale cart attempt unexecuted. Retire its
+  // searching label, but keep attempted adds blocked for manual confirmation.
+  for(const prior of state.jobs.filter(job=>!scheduledJobs.has(job.id))){
+    for(const item of prior.compareOrders||[])if(['waiting','searching'].includes(item.status)){
+      item.status='manual_review';item.message=item.comparisonCartAttempted?'이전 담기 시도 확인 필요 · 자동 재실행 차단':'중단된 비교 조회 · 이전 searching 정리';
+    }
+  }
+  for(const prior of state.jobs.filter(job=>!scheduledJobs.has(job.id)))for(const group of prior.groups||[]){for(const item of group.orders||[])if(item.commonComparison&&['waiting','searching'].includes(item.status)){item.status='manual_review';item.message=group.comparisonAttempt?'이전 담기 시도 확인 필요':'중단된 비교 조회';}if(group.orders?.some(item=>item.commonComparison)&&['waiting','searching'].includes(group.status))group.status='manual_review';}
+  const uncertain=normalized.some(order=>state.jobs.some(job=>!scheduledJobs.has(job.id)&&(job.compareOrders||[]).some(item=>sameOrder(item,order)&&item.comparisonCartAttempted&&!item.cartConfirmed&&!(order.cartAbsenceConfirmedAt>=(Date.parse(job.createdAt)||0)&&Date.now()-order.cartAbsenceConfirmedAt>=0&&Date.now()-order.cartAbsenceConfirmedAt<60000))));
+  if(uncertain){await writeState(state);throw new Error('장바구니 담기 확인 필요 · 이전 비교 담기 시도 확인 필요 · 중복 담기 방지를 위해 재실행을 차단했습니다.');}
+  const active=state.jobs.filter(job=>scheduledJobs.has(job.id));
+  if(normalized.some(order=>active.some(job=>[...(job.compareOrders||[]),...(job.groups||[]).flatMap(group=>group.orders||[])].some(item=>['waiting','searching'].includes(item.status)&&item.id===order.id&&!sameOrder(item,order)))))throw new Error('동일 주문 작업 처리 중 · 규격/수량 변경 작업은 완료 후 다시 시도하세요.');
+  const duplicates=normalized.map(order=>active.find(job=>(job.compareOrders||[]).some(item=>['waiting','searching'].includes(item.status)&&sameOrder(item,order))||job.groups?.some(group=>(group.adapter!=='upharm-wos'||!!group.executionId||group.status==='waiting')&&group.orders?.some(item=>
+    ['waiting','searching'].includes(item.status)&&sameOrder(item,order)&&item.supplier===order.supplier))));
+  if(duplicates.every(Boolean)&&duplicates.every(job=>job.id===duplicates[0].id)){await writeState(state);return {ok:true,count:normalized.length,jobId:duplicates[0].id,orderIds:normalized.map(order=>order.id),deduplicated:true};}
   if(duplicates.some(Boolean))throw new Error('이미 처리 중인 품목이 포함되어 중복 대기열을 만들지 않았습니다.');
   const compareOrders=normalized.filter(order=>order.lowestPriceCompare);
   const regularOrders=normalized.filter(order=>!order.lowestPriceCompare);

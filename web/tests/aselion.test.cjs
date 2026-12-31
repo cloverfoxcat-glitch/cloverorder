@@ -1101,6 +1101,11 @@ test('공통 비교 분류·전달: 팔팔정·액티피드정·신규 품목은
   assert.deepEqual(json('commonPayload.orders.map(o=>[o.id,o.lowestPriceCompare,o.insurancePrice])'),[['rx-uninsured',true,null],['otc-zero',true,0],['new-uncoded',true,null],['insured',false,1000]]);
   run(`state.master=[normalizeProduct({id:'insured-master',code:'123456789',name:'급여검증정 10mg',packs:['30T'],lowestPriceCompare:true})];`);
   assert.equal(run(`orderNeedsLowestPriceCompare({...state.orders[3],productId:'insured-master'})`),true);
+  run(`state.master=[normalizeProduct({id:'container-product',name:'신규용기검증정',code:'',packs:['500T'],packSettings:{'500T':{defaultContainer:'bottle'}}})];state.orders=[{id:'container-order',productId:'container-product',name:'신규용기검증정',code:'',pack:'500T',quantity:1,supplier:'신덕',workDate:todayLocal(),status:'확정'}];`);
+  await run('sendCartOrders(state.orders)');
+  assert.equal(run('commonPayload.orders[0].preferredContainer'),'bottle');assert.equal(run('commonPayload.orders[0].allowUniqueContainer'),true);
+  assert.equal(run("normalizePackSettings(state.master[0].packSettings)['500T'].defaultContainer"),'bottle');
+
 });
 
 test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지 않음',async()=>{
@@ -1108,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.75')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.76')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{

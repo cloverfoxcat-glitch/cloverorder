@@ -156,7 +156,7 @@
   const comparison = (() => {
     const validCode = value => { const code=String(value??'').normalize('NFKC').replace(/[\s-]/g,''); return /^\d{9}$/.test(code)&&!/^0+$/.test(code); };
     const pack = value => {
-      const raw=String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+      const raw=String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'').replace(/\/b$/,'bottle').replace(/\/p$/,'ptp');
       if(!raw)return '';
       if(/[×*]/.test(raw))return raw;
       const container=raw.match(/^(\d+(?:\.\d+)?)(?:bottles?|btls?|병)$/);
@@ -199,6 +199,7 @@
         for(const label of [...new Set([full,stem])].filter(label=>label.length>=2)){
           if(text.endsWith(' '+label))text=text.slice(0,-label.length).trim();
         }
+        text=text.replace(/(?:\s+(?:비급여|급여)|[([](?:비급여|급여|생산중단|품절)[)\]])\s*$/g,'').trim();
         const container=[...text.matchAll(/[([]\s*(병|b|ptp|p)\s*[)\]]/gi)].map(m=>/^(병|b)$/i.test(m[1])?'bottle':'ptp');
         const unitText=String(unit||'').normalize('NFKC');
         if(/병|bottles?|btls?|\/b\b/i.test(unitText))container.push('bottle');
@@ -229,18 +230,56 @@
       if(!source.matches||!detail.matches||source.base!==detail.base||source.pack!==detail.pack)return false;
       if(source.container&&detail.container&&source.container!==detail.container)return false;
       if(source.strength&&detail.strength&&source.strength!==detail.strength)return false;
-      if(source.strengthMissing&&detail.strengthMissing)return false;
+      if(source.strengthMissing&&detail.strengthMissing&&!(item.catalog?.strengthOmitted&&item.catalog.observedStrengths?.every(dose=>!dose||dose===source.wanted.strength)))return false;
       if(evidence.sourceProductCode&&evidence.sourceProductCode!==evidence.productCode)return false;
       return true;
     };
+    const containerOf=order=>{
+      const explicit=geoInfo({name:order.name,pack:order.pack},order,{provisional:true}).wanted.container;
+      return explicit||order.comparisonContainer||order.preferredContainer||'';
+    };
+    const catalogOrder=order=>({...order,pack:containerOf(order)&&!geoInfo({name:order.name,pack:order.pack},order,{provisional:true}).wanted.container?`${order.pack} ${containerOf(order)}`:order.pack});
+    const manufacturerKey=value=>String(value||'').normalize('NFKC').split(/[([]/,1)[0].replace(/주식회사|㈜|제약|약품|\s/g,'').toLowerCase();
+    const catalogIdentity=(item,order)=>{
+      const meta=item.catalog;if(!meta)return false;
+      const source=geoInfo({name:meta.sourceName,pack:meta.sourcePack,company:meta.company,code:item.code},catalogOrder(order),{provisional:true});
+      if(!source.matches||source.container!==meta.container)return false;
+      if(order.manufacturer&&meta.company&&manufacturerKey(order.manufacturer)!==manufacturerKey(meta.company))return false;
+      if(source.strengthMissing&&(!meta.strengthOmitted||!Array.isArray(meta.observedStrengths)||meta.observedStrengths.some(dose=>dose&&dose!==source.wanted.strength)))return false;
+      if(item.geo)return geoIdentity(item,order);
+      return name(item.name,item.pack)===name(meta.sourceName,meta.sourcePack)&&pack(item.pack)===pack(meta.sourcePack);
+    };
+    function catalogSelect(items,order,options){
+      const requested=catalogOrder(order),infos=items.map(item=>({item,info:geoInfo({...item,name:item.catalog?.sourceName||item.name,rawPack:item.catalog?.sourcePack||item.rawPack||item.pack,company:item.company||item.catalog?.company},requested,{provisional:true})})),
+        sameBase=infos.filter(({info})=>info.base&&info.base===info.wanted.base),observed=[...new Set(sameBase.map(({info})=>info.strength).filter(Boolean))].sort(),
+        exact=validCode(order.code)&&items.some(item=>normalizeCode(item.code)===normalizeCode(order.code));
+      let strengthAmbiguous=false;
+      const prepared=infos.filter(({info,item})=>info.matches&&(!exact||normalizeCode(item.code)===normalizeCode(order.code))).map(({item,info})=>{
+        const doses=item.catalog?.observedStrengths||observed;
+        if(info.strengthMissing&&doses.some(dose=>dose&&dose!==info.wanted.strength)){strengthAmbiguous=true;return null;}
+        if(order.manufacturer&&item.company&&manufacturerKey(order.manufacturer)!==manufacturerKey(item.company))return null;
+        return {...item,catalog:{sourceName:item.catalog?.sourceName||item.name,sourcePack:item.catalog?.sourcePack||item.rawPack||item.pack,company:item.company||item.catalog?.company||'',container:info.container,strengthOmitted:info.strengthMissing,observedStrengths:doses,rule:info.strengthMissing?'strength_omitted_single_match':'exact_catalog_match'}};
+      }).filter(Boolean);
+      const candidates=infos.map(({item,info})=>({...summary(item),container:info.container,excludedReason:info.reason||(order.manufacturer&&item.company&&manufacturerKey(order.manufacturer)!==manufacturerKey(item.company)?'제조사 불일치':''),...(prepared.find(row=>row.catalog?.sourceName===item.name&&row.catalog?.sourcePack===(item.rawPack||item.pack))?.catalog?.strengthOmitted?{matchRule:'strength_omitted_single_match'}:{})}));
+      const base={status:'ok',kind:items.length?'pack_unavailable':'empty',rawRowCount:options.rawCount??items.length,parsedRowCount:items.length,candidates};
+      if(strengthAmbiguous)return {error:'후보 확인 필요: 함량 생략 행과 다른 함량 후보가 함께 있습니다.',check:{...base,status:'failed',kind:'strength_ambiguous'}};
+      if(!prepared.length){if((options.rawCount??items.length)>0&&!items.some(item=>item.name&&item.pack))return {error:'읽기 실패: 상품 행 텍스트·규격 없음',check:{...base,status:'failed',kind:'read_failed'}};return {error:items.length?'해당 규격 또는 안전한 품명 후보 없음':'검색0건',check:base};}
+      const groups=new Map();for(const item of prepared){const key=item.catalog.container;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
+      const results=[...groups.values()].map(group=>select(group,{...order,catalogPolicy:0,...(options.pricePending?{comparisonSelection:null}:{})},options)),failed=results.find(result=>result.check.status==='failed'),eligible=results.filter(result=>result.item);
+      if(failed)return {...failed,check:{...failed.check,candidates}};
+      if(eligible.length>1)return {error:'기본 용기 지정 필요: 병(B) / PTP(P) 후보를 분리 확인하세요.',check:{...base,kind:'container_options',containerOptions:eligible.map(result=>({...summary(result.item),codeLookupEmpty:order.comparisonCodeEmpty===true}))}};
+      const result=eligible[0]||results[0];return {...result,check:{...result.check,candidates,containerOptions:eligible.map(result=>summary(result.item))}};
+    }
     const identity=(item,order)=>{
+      if(item.catalog)return catalogIdentity(item,order);
       if(item.geo)return geoIdentity(item,order);
       if(!pack(order.pack)||pack(item.pack)!==pack(order.pack))return false;
       return validCode(order.code)&&normalizeCode(item.code)===normalizeCode(order.code) ||
         ((!validCode(order.code)||order.comparisonCodeEmpty===true)&&sameName(item,order));
     };
-    const summary=item=>({company:String(item.company||'').slice(0,100),name:String(item.name||'').slice(0,120),code:String(item.code||'').slice(0,20),pack:String(item.pack||'').slice(0,60),price:Number.isFinite(item.price)?item.price:null,stock:Number.isFinite(item.stock)?item.stock:null,orderable:item.orderable!==false,...(item.geo?{geo:item.geo}:{})});
+    const summary=item=>({company:String(item.company||'').slice(0,100),name:String(item.name||'').slice(0,120),code:String(item.code||'').slice(0,20),pack:String(item.pack||'').slice(0,60),price:Number.isFinite(item.price)?item.price:null,stock:Number.isFinite(item.stock)?item.stock:null,orderable:item.orderable!==false,...(item.geo?{geo:item.geo}:{}),...(item.catalog?{catalog:item.catalog}:{})});
     function select(items,order,{rawCount=items.length,pricePending=false}={}) {
+      if(order.catalogPolicy===1)return catalogSelect(items,order,{rawCount,pricePending});
       const parsed=items.map(item=>({...item,pack:packageSpec(item.pack,item.name)})).filter(item=>String(item.name||'').trim()&&String(item.pack||'').trim());
       const check={status:'ok',kind:'no_match',rawRowCount:rawCount,parsedRowCount:parsed.length,candidates:items.slice(0,40).map(summary)};
       if(rawCount>0&&!parsed.length)return {error:'읽기 실패: 화면 행은 있으나 상품명·규격을 읽지 못했습니다.',check:{...check,status:'failed',kind:'read_failed'}};
@@ -265,6 +304,7 @@
       const item=eligible[0],selection={...summary(item),codeLookupEmpty:order.comparisonCodeEmpty===true};
       if(order.comparisonSelection){
         const expected=order.comparisonSelection;
+        if(expected.catalog&&(!item.catalog||expected.catalog.container!==item.catalog.container||manufacturerKey(expected.catalog.company)!==manufacturerKey(item.catalog.company)))return {error:'선정 후 용기·제조사 변경: 재비교 필요',check:{...check,status:'failed',kind:'quote_changed'}};
         if(expected.geo&&(!item.geo||expected.geo.productCode!==item.geo.productCode||expected.geo.sourceProductCode!==item.geo.sourceProductCode))return {error:'지오팜 선정 후 제품코드 변경: 재비교 필요',check:{...check,status:'failed',kind:'quote_changed'}};
         if(normalizeCode(expected.code)!==normalizeCode(item.code)||name(expected.name,expected.pack)!==name(item.name,item.pack)||pack(expected.pack)!==pack(item.pack)||(!pricePending&&expected.price!==item.price))return {error:'최저가 선정 후 상품·규격·단가 변경: 재비교 필요',check:{...check,status:'failed',kind:'quote_changed'}};
       }
@@ -272,13 +312,22 @@
     }
     function cartOrder(order){
       const selected=order.commonComparison&&order.comparisonComplete===true&&order.comparisonSelection;
-      return selected?{...order,name:name(selected.geo?order.name:selected.name,selected.pack),aliases:[],code:selected.code||'',pack:pack(order.pack),selectionVerified:true}:order;
+      return selected?{...order,name:name(selected.geo||selected.catalog?order.name:selected.name,selected.geo||selected.catalog?order.pack:selected.pack),aliases:[],code:selected.code||'',pack:pack(order.pack),selectionVerified:true}:order;
     }
+    const cartRawPackage=row=>{
+      const raw=String(row.rawPack||''),forms=[/\/b\b|\(\s*b\s*\)|병|bottles?|btls?/i.test(raw)?'bottle':'',/\/p\b|\(\s*p\s*\)|ptp|blister/i.test(raw)?'ptp':''].filter(Boolean).join(' ');
+      return `${row.pack||''} ${forms}`.trim();
+    };
     function cartRow(row,order){
       if(!order.commonComparison)return row;
       const selected=order.comparisonSelection;
+      if(selected?.catalog){
+        const actual=geoInfo({...row,rawPack:cartRawPackage(row),company:selected.catalog.company},catalogOrder(order),{provisional:true}),source=geoInfo({name:selected.catalog.sourceName,pack:selected.catalog.sourcePack,company:selected.catalog.company,code:selected.code},catalogOrder(order),{provisional:true});
+        const same=catalogIdentity(selected,order)&&actual.matches&&actual.base===source.base&&actual.pack===source.pack&&actual.container===source.container&&(!actual.strength||!source.strength||actual.strength===source.strength);
+        return {...row,name:same?name(order.name,order.pack):row.name,pack:same?pack(order.pack):'unverified-catalog-package'};
+      }
       if(selected?.geo){
-        const actual=geoInfo({...row,rawPack:row.pack,company:selected.geo.company},order,{provisional:true}),source=geoInfo({name:selected.geo.sourceName,pack:selected.geo.sourcePack,company:selected.geo.company,code:selected.code},order,{provisional:true});
+        const actual=geoInfo({...row,rawPack:cartRawPackage(row),company:selected.geo.company},order,{provisional:true}),source=geoInfo({name:selected.geo.sourceName,pack:selected.geo.sourcePack,company:selected.geo.company,code:selected.code},order,{provisional:true});
         const same=geoIdentity(selected,order)&&actual.matches&&actual.base===source.base&&actual.pack===source.pack&&actual.container===source.container&&(!actual.strength||!source.strength||actual.strength===source.strength);
         return {...row,name:same?name(order.name,order.pack):row.name,pack:same?pack(order.pack):'unverified-geo-package'};
       }
@@ -295,7 +344,7 @@
       const transform=snapshot=>({...snapshot,rows:(snapshot?.rows||[]).map(row=>cartRow(row,order))});
       return confirmsCartSnapshotAdd(transform(before),transform(after),cartOrder(order));
     }
-    return {validCode,pack,packageSpec,name,strength,sameName,identity,summary,select,cartOrder,rowIdentity,confirms,geoInfo,geoIdentity};
+    return {validCode,pack,packageSpec,name,strength,sameName,identity,summary,select,cartOrder,rowIdentity,confirms,geoInfo,geoIdentity,catalogIdentity,catalogSelect,containerOf};
   })();
   return { comparison, FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, withCartSelection, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
 });
