@@ -5971,7 +5971,8 @@ body[data-device-mode="mobile"] .step-row {
   position: relative;
   overflow: hidden;
   padding-top: 11px;
-  border: 4px solid var(--supplier-accent);
+  --supplier-border-width: 2px;
+  border: var(--supplier-border-width) solid var(--supplier-accent);
 }
 .vendor-supplier-option .supplier-name:before {
   background: var(--supplier-accent) !important;
@@ -5989,6 +5990,7 @@ body[data-device-mode="mobile"] .step-row {
   --supplier-accent: #ea580c;
 }
 .vendor-supplier-option.active {
+  --supplier-border-width: 4px;
   border-color: var(--supplier-accent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--supplier-accent) 20%, transparent);
 }
@@ -6314,7 +6316,7 @@ main > .tabs { gap: 12px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; }
 
 .vendor-cart-groups { gap: 4px; }
 .vendor-cart-supplier-list { gap: 5px; padding: 2px 1px; }
-.vendor-supplier-option { min-height: 58px; padding: 4px 4px 2px; font-size: 10px; }
+.vendor-supplier-option { min-height: 58px; padding: calc(8px - var(--supplier-border-width)) calc(8px - var(--supplier-border-width)) calc(6px - var(--supplier-border-width)); font-size: 10px; }
 .supplier-tab-label { row-gap: 3px; column-gap: 5px; }
 .supplier-tab-label .supplier-name { font-size: 11px; }
 .supplier-tab-label .supplier-month-total,
