@@ -191,6 +191,7 @@ function bind() {
     if (scope && previous) {
       const name = $('product-name').value.trim();
       if (!name) return toast('약품명을 입력해주세요.');
+      previous.aliases = globalThis.CloverOrderMatcher.medicineNames.searchAliases(name,previous.aliases || []).filter(alias=>name===previous.name||globalThis.CloverOrderMatcher.medicineNames.key(alias)!==globalThis.CloverOrderMatcher.medicineNames.key(previous.name));
       previous.name = name;
       const key = packSettingKey(scope),
         barcodes = list($('product-barcodes').value),
@@ -243,6 +244,7 @@ function bind() {
       id,
       code: $('product-code').value,
       name: $('product-name').value,
+      aliases: globalThis.CloverOrderMatcher.medicineNames.searchAliases($('product-name').value,previous?.aliases || []).filter(alias=>!previous||$('product-name').value.trim()===previous.name||globalThis.CloverOrderMatcher.medicineNames.key(alias)!==globalThis.CloverOrderMatcher.medicineNames.key(previous.name)),
       manufacturer: $('product-manufacturer').value,
       barcodes: $('product-barcodes').value,
       packs: $('product-packs').value,

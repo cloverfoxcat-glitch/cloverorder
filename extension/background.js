@@ -110,7 +110,7 @@ function safeOrder(order) {
   const quantity = Number(order?.quantity);
   if (!String(order?.supplier||'').trim()&&order?.confirmationPending===true)return null;
   if (!name || !pack || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) return null;
-  const aliases = Array.isArray(order.aliases) ? order.aliases.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
+  const aliases = Matcher.medicineNames.searchAliases(name,Array.isArray(order.aliases)?order.aliases:[]).slice(0,20);
   const packs = Array.isArray(order.packs) ? order.packs.map(x => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
   const manualMapping=order.manualMapping&&typeof order.manualMapping==='object'?{vendorCode:String(order.manualMapping.vendorCode||''),vendorName:String(order.manualMapping.vendorName||''),vendorPack:String(order.manualMapping.vendorPack||''),vendorRowSignature:String(order.manualMapping.vendorRowSignature||'').slice(0,600)}:null;
   const code=String(order.code||'').trim(),codeDigits=code.normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,''),fixedSupplier=!!order.fixedSupplier,manualSupplierSelection=!!order.manualSupplierSelection,supplier=String(order.supplier||'').trim(),cheongwonAssigned=vendorFor([],supplier)?.adapter==='chungone';
@@ -1279,7 +1279,7 @@ async function inspectOrderDiagnostic(message,sender){
   if(!expected.id||!requestedPack||!Number.isInteger(requestedQuantity)||requestedQuantity<1||requestedQuantity>999)return {ok:false,reason:'확인할 품목 정보가 유효하지 않습니다.'};
   const state=await readState(),vendor=vendorFor(state.vendors,expected.supplier),adapter=vendor?.adapter;
   const result={ok:true,extensionVersion:chrome.runtime.getManifest().version,reason:'확인할 저장 작업이 없습니다.'};
-  if(!['chungone','baikje','upharm-wos'].includes(adapter))return {...result,reason:'이 거래처는 담김 진단 대상이 아닙니다.'};
+  if(!['chungone','baikje','upharm-wos','geopharm'].includes(adapter))return {...result,reason:'이 거래처는 담김 진단 대상이 아닙니다.'};
   const jobs=state.jobs||[],candidates=jobs.flatMap(job=>(job.groups||[]).filter(group=>vendorFor(state.vendors,group.supplier)?.adapter===adapter).flatMap(group=>(group.orders||[]).filter(item=>String(item.id)===String(expected.id)).map(item=>({job,group,item}))));
   const matches=item=>Matcher.normalizeCode(item.code)===requestedCode&&String(item.pack||'').normalize('NFKC').trim()===requestedPack&&Number(item.quantity)===requestedQuantity;
   const isFresh=job=>message.jobId===job.id||Number(expected.lastAddedAt)>0&&Date.parse(job.createdAt||'')>=Number(expected.lastAddedAt)-5000;
@@ -1294,9 +1294,9 @@ async function inspectOrderDiagnostic(message,sender){
   if(!sameOrder||!fresh)result.reason='저장된 작업과 현재 품목·규격·수량 또는 추가 시점이 달라 자동 완료로 바꾸지 않았습니다.';
   let page=null,readTab=null;
     try{
-      const correctPage=adapter==='chungone'?isChungoneDomainTab:adapter==='upharm-wos'?isUpharmDomainTab:isBaekjeDomainTab;
+      const correctPage=adapter==='chungone'?isChungoneDomainTab:adapter==='upharm-wos'?isUpharmDomainTab:adapter==='geopharm'?isGeopharmDomainTab:isBaekjeDomainTab;
       for(const id of [...new Set([checkpoint?.tabId,group?.tabId].filter(Boolean))]){try{const tab=await chrome.tabs.get(id);if(correctPage(tab)&&!isLoginUrl(tab.url)){readTab=tab;break;}}catch{}}
-      if(!readTab)readTab=adapter==='chungone'?await getReusableSupplierTab(isChungoneDomainTab,isChungoneOrderTab):adapter==='upharm-wos'?await getReusableUpharmTab():await getReusableBaekjeTab();
+      if(!readTab)readTab=adapter==='chungone'?await getReusableSupplierTab(isChungoneDomainTab,isChungoneOrderTab):adapter==='upharm-wos'?await getReusableUpharmTab():adapter==='geopharm'?await getReusableSupplierTab(isGeopharmDomainTab,isGeopharmOrderTab):await getReusableBaekjeTab();
       if(!readTab||!correctPage(readTab)||isLoginUrl(readTab.url))throw new Error('열려 있는 거래처 주문 탭이 없습니다. 거래처 탭을 연 뒤 다시 확인하세요.');
       const tab=readTab;
       if(tab.status!=='complete')await waitForTab(tab.id,10000);

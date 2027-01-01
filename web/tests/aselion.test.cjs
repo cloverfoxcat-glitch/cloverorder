@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.85')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.86')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1293,4 +1293,15 @@ test('약품명 수정 0.1.85: 규격 상세에서 수동 이름 저장·취소,
   run(`openProduct('aselion','30C');`);element('product-name').value='  수정한 표시명ER 100mg  ';run(`$('product-form').onsubmit({preventDefault(){}});`);
   assert.equal(run('state.master[0].name'),'수정한 표시명ER 100mg');assert.equal(run('state.master[0].code'),'693902650');assert.deepEqual(json('state.master[0].packs'),['100C','30C','300C']);assert.equal(run('state.master[1].name'),'다른 약품');assert.equal(run('JSON.stringify(state.orders)===ordersBefore'),true);assert.deepEqual(json('savedIds'),[['aselion']]);
   run(`openProduct('aselion','30C');`);element('product-name').value=' ';run(`$('product-form').onsubmit({preventDefault(){}});`);assert.equal(run('state.master[0].name'),'수정한 표시명ER 100mg');assert.equal(run('savedIds.length'),1);
+});
+
+test('이름 수정 0.1.86: 새 실행은 현재 마스터 HR명·유효 별칭만 전송, 완료/확인 중 주문명·수량·규격은 보존',async()=>{
+  const {run,json}=app();run(`state.master[0].name='신규검증HR정 600mg';state.master[0].aliases=['신규검증H정 600mg','신규검증에이취알정 600mg'];state.orders[0].name='신규검증H정 600mg';state.orders[0].manualSearchTerm='신규검증H정';state.orders[1].cartedAt=todayLocal();state.orders[1].status='장바구니 담기 완료';globalThis.completed=JSON.stringify([state.orders[1].name,state.orders[1].code,state.orders[1].pack,state.orders[1].quantity,state.orders[1].cartedAt]);globalThis.sent=[];window.postMessage=m=>sent.push(m);ensureExtensionConnection=async()=>true;recoverStoppedCartOrders=async()=>{};reconcileSelectedUnconfirmedCarts=async()=>({checked:0,recovered:0});`);
+  await run('sendCartOrders([state.orders[0]])');assert.equal(run('sent[0].orders[0].name'),'신규검증HR정 600mg');assert.deepEqual(json('sent[0].orders[0].aliases'),['신규검증에이취알정 600mg']);assert.equal(run('sent[0].orders[0].manualSearchTerm'),'');assert.equal(run('sent[0].orders[0].pack'),'30C');assert.equal(run('sent[0].orders[0].quantity'),1);assert.equal(run('JSON.stringify([state.orders[1].name,state.orders[1].code,state.orders[1].pack,state.orders[1].quantity,state.orders[1].cartedAt])===completed'),true);
+  const diagnostic=json('buildCartDiagnostic(state.orders[0],cartDiagnosticOrder(state.orders[0]),{}).nameSettings');assert.equal(diagnostic.catalogName,'신규검증HR정 600mg');assert.deepEqual(diagnostic.excludedAliases,['신규검증H정 600mg']);assert.equal(diagnostic.sameCodeProducts.length,1);
+});
+
+test('지오팜 0.1.86: 담김 확인 필요 품목은 실행 전에 읽기 재확인, 완료 증거 있으면 추가 전송하지 않음',async()=>{
+  const {run}=app();run(`state.orders=[{...state.orders[0],supplier:'지오팜',status:'거래처 확인 필요',extensionMessage:'지오팜 장바구니 반영 확인 실패',extensionAttemptJobId:'old-job',extensionAttemptVersion:'0.1.85'}];state.extensionDiagnosticProtocol=1;globalThis.nameBefore=state.orders[0].name;globalThis.checked=[];globalThis.sent=[];window.postMessage=m=>sent.push(m);ensureExtensionConnection=async()=>true;recoverStoppedCartOrders=async()=>{};requestCartDiagnostic=async expected=>{checked.push(expected);return {ok:false};};`);
+  await run('sendCartOrders(state.orders)');assert.equal(run('checked.length'),1);assert.equal(run('checked[0].supplier'),'지오팜');assert.equal(run('sent.some(m=>m.type==="CLOVERORDER_APPROVED_MANUAL_ORDERS")'),false);assert.equal(run('state.orders[0].name===nameBefore'),true);
 });

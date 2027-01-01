@@ -418,8 +418,8 @@
     const response=await chrome.runtime.sendMessage(payload);
     return response?.accepted!==false;
   }
-  async function saveCartBaseline(message,order,adapter,snapshot){
-    const response=await chrome.runtime.sendMessage({type:'VENDOR_CART_CHECKPOINT',executionId:message.executionId||'',searchToken:order.searchToken||'',adapter,jobId:message.jobId,groupId:message.groupId,itemId:order.id,snapshot});
+  async function saveCartBaseline(message,order,adapter,snapshot,selection=null){
+    const response=await chrome.runtime.sendMessage({type:'VENDOR_CART_CHECKPOINT',executionId:message.executionId||'',searchToken:order.searchToken||'',adapter,jobId:message.jobId,groupId:message.groupId,itemId:order.id,snapshot,...(selection?{selection:{name:selection.name,code:selection.code,pack:selection.pack}}:{})});
     if(response?.ok!==true)throw new Error('담기 전 기준 수량을 저장하지 못해 중복 방지를 위해 담기를 중단했습니다.');
   }
   function supplierFallbackReason(detail) { return Matcher.canTryNextSupplier(detail); }
@@ -1337,7 +1337,7 @@
   }
   function bindCartCatalogIdentity(snapshot,order,adapter) {
     if(!order?.code||!order?.pack)return snapshot;
-    const matched=adapter==='baikje'?matchBaekjeRows(baekjeRows(),order):matchChungoneRows(chungoneRows(),order);
+    const matched=adapter==='baikje'?matchBaekjeRows(baekjeRows(),order):adapter==='geopharm'?matchGeopharmRows(geoListRows(geoFrameDocument(query('#item_list_iframe'))),order):matchChungoneRows(chungoneRows(),order);
     const selected=matched?.item,verified=selectedCartOrder(order,selected);
     if(verified===order)return snapshot;
     // A code-less cart row may inherit the code only from an exact name+pack
@@ -1481,7 +1481,7 @@
     }
     throw new Error('지오팜 상품 상세 iframe 또는 수량/주문담기 컨트롤을 불러오지 못했습니다.');
   }
-  function geoCartSnapshot(){
+  function geoCartRoots(){
     const excluded=[geoFrameDocument(query('#item_list_iframe')),geoFrameDocument(query('#order_item_view_iframe'))];
     const docs=baekjeDocuments().filter(doc=>!excluded.includes(doc));
     const roots=docs.flatMap(doc=>[...doc.querySelectorAll('[id*="cart" i],[class*="cart" i],[id*="basket" i],table')]).filter(root=>{
@@ -1489,11 +1489,12 @@
       const headers=[...root.querySelectorAll('th')].map(textOf).join(' ');
       return /상품명|품명|약품/.test(headers)&&/수량/.test(headers)&&/삭제/.test(headers);
     });
-    return cartRowsSnapshot(roots);
+    return roots;
   }
+  function geoCartSnapshot(order={}){return bindCartCatalogIdentity(cartRowsSnapshot(geoCartRoots(),new Set(),'',{splitCombinedPack:true}),order,'geopharm');}
   async function waitForGeoCartCompletion(order,before,timeoutMs=30000){
     const deadline=Date.now()+timeoutMs;
-    while(Date.now()<deadline){const after=geoCartSnapshot();if(Matcher.comparison.confirms(before,after,{...order,selectionVerified:true}))return after;await new Promise(resolve=>setTimeout(resolve,150));}
+    while(Date.now()<deadline){const after=geoCartSnapshot(order);if(Matcher.comparison.confirms(before,after,{...order,selectionVerified:true}))return after;await new Promise(resolve=>setTimeout(resolve,150));}
     return false;
   }
   function matchGeopharmRows(rows,order) {
@@ -1642,7 +1643,7 @@
           const verified=Matcher.comparison.select([detail.selection],order,{rawCount:1});
           if(!verified.item)throw new Error('지오팜 재검증 실패: '+verified.error);
           if(!detail.quantity||!detail.add||detail.add.disabled)throw new Error('지오팜 장바구니 입력 컨트롤 확인 필요');
-          setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot();await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add,message);detail.add.click();
+          setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot(order);await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add,message);detail.add.click();
           const cartAfter=await waitForGeoCartCompletion(order,cartBefore);if(!cartAfter)throw new Error('지오팜 장바구니 반영 확인 실패: 요청 수량 증가 미확인');
           await report(message,order,'carted','지오팜 검증한 상세 품목·규격의 장바구니 수량 증가 확인',[],undefined,{before:cartBefore,after:cartAfter,selectionVerified:true});continue;
         }
@@ -1654,7 +1655,8 @@
         catch(error){if(!Matcher.transientSearchFailure(error))throw error;activeDialogCapture=null;await sleep(1500);rearmDialogCapture(order);detail=await openDetail();}
         if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(detail.form);quotes.push({supplier:'지오팜',price:Number.isFinite(price)&&price>0?price:null,stockAvailable:matched.item.stock});}continue;}
         if(detail.add.disabled)throw new Error('#btn_add_cart가 비활성화되어 있어 주문담기를 진행할 수 없습니다.');
-        setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot();await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add,message);detail.add.click();
+        const selectedOrder=selectedCartOrder(order,matched.item);Object.assign(order,{aliases:selectedOrder.aliases});
+        setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot(order);await saveCartBaseline(message,order,'geopharm',cartBefore,matched.item);assertBasketOnlyControl(detail.add,message);detail.add.click();
         const cartAfter=await waitForGeoCartCompletion(order,cartBefore);if(!cartAfter)throw new Error('지오팜 장바구니 반영 확인 실패: 같은 상품·규격의 요청 수량 증가를 확인하지 못했습니다. 중복 방지를 위해 대기 상태를 유지합니다.');
         await report(message,order,'carted',`지오팜 장바구니 요청 수량 증가 확인 (${matched.method}). 최종 주문하기는 누르지 않았습니다.`,[],undefined,{before:cartBefore,after:cartAfter,selectionVerified:true});
       }catch(error){await report(message,order,'failed',error.message||'지오팜 처리 실패');}
@@ -2287,16 +2289,16 @@
     }catch(error){console.warn('[CloverOrder #cartList] diagnostic log failed: '+String(error?.message||error));}
   }
   function logVendorCartRead(adapter,snapshot,order) {
-    const roots=adapter==='baikje'?baekjeCartRoots():chungoneCartRoots();
+    const roots=adapter==='baikje'?baekjeCartRoots():adapter==='geopharm'?geoCartRoots():chungoneCartRoots();
     const safeInputs=root=>[...root.querySelectorAll('input,select')].filter(input=>!['password','checkbox','radio','button','submit'].includes(input.type)&&!/password|token|secret|auth|cookie/i.test((input.name||'')+' '+(input.id||''))).slice(0,40).map(input=>({name:String(input.name||''),id:String(input.id||''),type:input.type||'',value:String(valueOf(input)).slice(0,160)}));
     const read={version:listenerVersion,adapter,rootFound:roots.length>0,parsedRowCount:snapshot.rows.length,requested:{name:order.name||'',code:order.code||'',pack:order.pack||'',quantity:order.quantity},roots:roots.slice(0,30).map(root=>({tag:root.tagName,id:root.id||'',rawText:String(root.innerText||root.textContent||'').slice(0,4000),inputs:safeInputs(root)})),parsedRows:snapshot.rows};
     console.log('[CloverOrder cart] '+JSON.stringify(read));
     return read;
   }
   function collectCartDiagnostic(adapter,order){
-    if(!['chungone','baikje','upharm-wos'].includes(adapter))return {ok:false,reason:'지원하지 않는 거래처'};
+    if(!['chungone','baikje','upharm-wos','geopharm'].includes(adapter))return {ok:false,reason:'지원하지 않는 거래처'};
     const code=normalizeInsuranceCode(order.code),names=orderNameTerms(order),matches=text=>!!code&&normalizeInsuranceCode(text).includes(code)||names.some(name=>name.length>=3&&normalize(text).includes(name));
-    const docs=adapter==='baikje'?baekjeDocuments():adapter==='upharm-wos'?[...new Set([document,...upharmCartRoots().map(root=>root.ownerDocument)])]:[document],snapshot=adapter==='baikje'?baekjeCartState(order):adapter==='upharm-wos'?upharmCartSnapshot():chungoneOrderSnapshot(order);
+    const docs=['baikje','geopharm'].includes(adapter)?baekjeDocuments():adapter==='upharm-wos'?[...new Set([document,...upharmCartRoots().map(root=>root.ownerDocument)])]:[document],snapshot=adapter==='baikje'?baekjeCartState(order):adapter==='upharm-wos'?upharmCartSnapshot():adapter==='geopharm'?geoCartSnapshot(order):chungoneOrderSnapshot(order);
     const rows=snapshot.rows.filter(row=>Matcher.comparison.rowIdentity(row,{...order,selectionVerified:true}));
     const cartRead=adapter==='upharm-wos'?logUpharmCartRead(snapshot,rows,order):logVendorCartRead(adapter,snapshot,order);
     const documents=docs.slice(0,8).map(doc=>{

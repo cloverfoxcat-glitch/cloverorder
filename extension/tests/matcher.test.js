@@ -1728,6 +1728,38 @@ test('병렬 비교 0.1.85: 지연된 조회를 중지해도 먼저 끝난 결�
   bg.evaluate(`gates['티제이팜']()`);for(let i=0;i<30;i++)await Promise.resolve();assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);assert.equal(bg.state().jobs[0].compareOrders[0].status,'manual_review');
 });
 
+
+test('이름 수정 0.1.86: HR↔에이취알/에이치알, H는 구분하고 잔존 H 별칭 검색 차단',()=>{
+  const names=matcher.medicineNames,original='신규검증HR정 600mg';
+  for(const name of ['신규검증에이취알정 600mg','신규검증에이치알정 600mg'])assert.equal(names.key(original),names.key(name));
+  assert.notEqual(names.key(original),names.key('신규검증H정 600mg'));
+  assert.notEqual(names.key('SHRINE정'),names.key('S에이치알INE정'));
+  assert.equal(names.toKorean('600mg 100T 3ML'),'600mg 100T 3ML');
+  const order={name:original,code:'123456789',pack:'100T',quantity:1,selectionVerified:true,aliases:['신규검증H정 600mg','신규검증에이취알정 600mg']};
+  assert.deepEqual(names.searchAliases(order.name,order.aliases),['신규검증에이취알정 600mg']);assert.equal(matcher.searchStages(order).full.some(term=>/H정/.test(term)),false);
+  const row={name:'신규검증에이취알정600mg',code:'',pack:'100T',quantity:1};
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},order),true);
+  for(const bad of [{name:'신규검증H정600mg'},{name:'신규검증에이취알정300mg'},{pack:'30T'},{code:'123456788'}])assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[{...row,...bad}]},{...order,aliases:[]}),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[row]},{rows:[row]},order),false);
+});
+
+test('지오팜 0.1.86: EDI 없는 주문예정 재확인도 저장된 동일 탭·품목·100T·수량 증가 증거로만 완료, 재담기 0회',async()=>{
+  for(const mode of ['valid','catalog-short','same-quantity','other-pack','other-code','old-H','no-baseline']){
+    const bg=backgroundMatcher();await bg.evaluate(`(async()=>{const s=await readState(),g=s.jobs[0].groups[0];g.supplier='지오팜';g.vendorKey='지오팜';g.status='manual_review';g.orders=[{id:'item',name:'신규검증HR정 600mg',code:'123456789',pack:'100T',quantity:1,status:'manual_review',cartCheckpoint:{tabId:7,order:{name:'신규검증HR정 600mg',code:'123456789',pack:'100T',quantity:1,selectionVerified:true},snapshot:{rows:[]}}}];await writeState(s);})()`);
+    bg.context.mode=mode;bg.evaluate(`chrome.runtime.getManifest=()=>({version:'0.1.86'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://orderpharm.geo-pharm.com/Order/'});injectWholesaleScripts=async()=>{};globalThis.calls=[];chrome.tabs.create=chrome.tabs.update=chrome.tabs.reload=async()=>{throw Error('read only');};chrome.tabs.sendMessage=async(id,m)=>{calls.push(m.type);return m.type==='PING'?{ok:true,version:'0.1.86'}:{ok:true,snapshot:{rows:[{name:mode==='old-H'?'신규검증H정600mg':mode==='catalog-short'?'신규검증에이취알정':'신규검증에이취알정600mg',code:mode==='other-code'?'123456788':'',pack:mode==='other-pack'?'30T':'100T',quantity:1}]}};};`);
+    if(mode==='catalog-short')assert.equal((await bg.storeVendorCartCheckpoint({adapter:'geopharm',jobId:'job',groupId:'group',itemId:'item',selection:{name:'신규검증에이취알정100T',code:'123456789',pack:'100T'},snapshot:{rows:[]}},{tab:{id:7,url:'https://orderpharm.geo-pharm.com/Order/'}})).ok,true);
+    if(mode==='same-quantity')await bg.evaluate(`(async()=>{const s=await readState();s.jobs[0].groups[0].orders[0].cartCheckpoint.snapshot.rows=[{name:'신규검증에이취알정600mg',code:'',pack:'100T',quantity:1}];await writeState(s);})()`);
+    if(mode==='no-baseline')await bg.evaluate(`(async()=>{const s=await readState();delete s.jobs[0].groups[0].orders[0].cartCheckpoint;await writeState(s);})()`);
+    const result=await bg.inspectOrderDiagnostic({jobId:'job',order:{id:'item',supplier:'지오팜',name:'신규검증HR정 600mg',code:'123456789',pack:'100T',quantity:1}},{tab:{url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}});
+    assert.equal(result.page?.snapshot.rows.length,1,mode);assert.equal(!!result.receipt?.cartConfirmed,['valid','catalog-short'].includes(mode),mode);assert.equal(bg.evaluate('calls.some(t=>t==="RUN_VENDOR_QUEUE")'),false);
+  }
+});
+
+test('지오팜 0.1.86: 읽기 진단은 지오팜 주문예정 스냅샷과 문서 사용, 청원 파서로 우회하지 않음',()=>{
+  const api=wholesaleMatcher();api.inside(`geoCartSnapshot=()=>({rows:[{name:'신규검증에이취알정600mg',code:'',pack:'100T',quantity:1}]});baekjeDocuments=()=>[];logVendorCartRead=(adapter,snapshot)=>({adapter,rootFound:true,parsedRowCount:snapshot.rows.length});chungoneOrderSnapshot=()=>{throw Error('wrong adapter');};`);
+  const result=api.inside(`collectCartDiagnostic('geopharm',{name:'신규검증HR정 600mg',code:'123456789',pack:'100T',quantity:1})`);assert.equal(result.ok,true);assert.equal(result.snapshot.rows.length,1);assert.equal(result.cartRead.adapter,'geopharm');
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

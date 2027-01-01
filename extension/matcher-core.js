@@ -8,7 +8,7 @@
   // Shared by the web bundle and extension. Only derived search/comparison text
   // changes; catalogue/order display names are never assigned here.
   const medicineNames = (() => {
-    const pairs = [['TRIPLE','트리플'],['COMBI','콤비'],['FORTE','포르테'],['PLUS','플러스'],['DUO','듀오'],['MAX','맥스'],['MINI','미니'],['PRO','프로'],['ER','이알'],['SR','에스알'],['XR','엑스알'],['CR','씨알'],['DR','디알'],['OD','오디'],['DS','디에스'],['M','엠'],['F','에프'],['H','에이치'],['S','에스'],['D','디'],['C','씨'],['G','지'],['L','엘'],['V','브이']];
+    const pairs = [['TRIPLE','트리플'],['COMBI','콤비'],['FORTE','포르테'],['PLUS','플러스'],['DUO','듀오'],['MAX','맥스'],['MINI','미니'],['PRO','프로'],['HR','에이치알'],['ER','이알'],['SR','에스알'],['XR','엑스알'],['CR','씨알'],['DR','디알'],['OD','오디'],['DS','디에스'],['M','엠'],['F','에프'],['H','에이치'],['S','에스'],['D','디'],['C','씨'],['G','지'],['L','엘'],['V','브이']];
     const latin = new Map(pairs), korean = new Map(pairs.map(([a,b])=>[b,a]));
     const form = /^(?:서방정|서방캡슐|장용정|장용캡슐|구강붕해정|필름코팅정|연질캡슐|캡슐제|캡슐|정제|정|과립|산제|산|시럽|액제|액|주사제|주사|주|연고|크림|겔|젤|패치|흡입제)(?=$|[\s\d()[\]{}.,/+\-])/i;
     const text = value => String(value??'').normalize('NFKC').trim();
@@ -19,8 +19,12 @@
       if(/[a-z]$/i.test(before)&&/^[a-z]/i.test(token))return false;
       return !after||/^[\s\d()[\]{}.,/+\-]/.test(after)||form.test(after);
     }
+    function canonicalHangul(value) {
+      const source=text(value);
+      return source.replace(/에이취알|에이취/g,(token,offset)=>boundary(source,offset,token)?(token==='에이취알'?'에이치알':'에이치'):token);
+    }
     function toKorean(value) {
-      let source=text(value);
+      let source=canonicalHangul(value);
       source=source.replace(/\+/g,(token,offset)=>{
         const left=source.slice(0,offset).trimEnd(),right=source.slice(offset+1).trimStart();
         return /\d\s*(?:mg|mcg|ug|g|ml|l|t|c|%|iu)?$/i.test(left)&&/^\d/.test(right)?token:'플러스';
@@ -32,7 +36,7 @@
     }
     const key = value => toKorean(value).toLocaleLowerCase('ko').replace(/[\s()[\]{}_-]/g,'');
     function toLatin(value) {
-      const source=text(value),pattern=new RegExp([...korean.keys()].sort((a,b)=>b.length-a.length).join('|'),'g');
+      const source=canonicalHangul(value),pattern=new RegExp([...korean.keys()].sort((a,b)=>b.length-a.length).join('|'),'g');
       return source.replace(pattern,(token,offset)=>boundary(source,offset,token)?korean.get(token):token);
     }
     function variants(value) {
@@ -54,7 +58,15 @@
       }
       return [...new Set(tokens)].sort().join('|');
     }
-    return {key,toKorean,toLatin,variants,hasAlias,fallbackQueries,release};
+    function suffix(value) {
+      const base=toLatin(value).split(/\d/)[0].trim(),match=base.match(/([a-z]+)(?=(?:서방정|서방캡슐|장용정|장용캡슐|구강붕해정|필름코팅정|연질캡슐|캡슐제|캡슐|정제|정)?\s*$)/i);
+      return match&&latin.has(match[1].toUpperCase())?match[1].toUpperCase():'';
+    }
+    function searchAliases(name,aliases=[]) {
+      const wanted=suffix(name);
+      return [...new Set(aliases.map(value=>String(value||'').trim()).filter(Boolean))].filter(value=>{const actual=suffix(value);return (!wanted&&!actual)||wanted===actual;});
+    }
+    return {key,toKorean,toLatin,variants,hasAlias,fallbackQueries,release,searchAliases};
   })();
 
   const FALLBACK_ORDER = Object.freeze(['신덕', '지오팜', '티제이팜', '백제약품']);
@@ -67,7 +79,7 @@
       .replace(/연질\s*c\s*$/i, '').replace(/\s+/g, ' ').trim();
   }
   function searchStages(order) {
-    const originals = [order?.name, ...(order?.aliases || [])].map(v => String(v || '').normalize('NFKC').trim()).filter(Boolean);
+    const originals = [order?.name, ...medicineNames.searchAliases(order?.name,order?.aliases || [])].map(v => String(v || '').normalize('NFKC').trim()).filter(Boolean);
     const full = originals.map(sanitize).filter(Boolean);
     const noDose = full.map(value => value
       .replace(/\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l|iu|%|meq)(?![a-z가-힣])/gi, ' ')
@@ -175,7 +187,7 @@
       return flag(value);
     };
     const actual=strip(row?.name,row?.pack);
-    return actual.length>=3&&[order?.name,...(order?.aliases||[])].some(name=>medicineNames.key(strip(name,order?.pack))===medicineNames.key(actual));
+    return actual.length>=3&&[order?.name,...medicineNames.searchAliases(order?.name,order?.aliases||[])].some(name=>medicineNames.key(strip(name,order?.pack))===medicineNames.key(actual));
   }
   function withCartSelection(order,selection){
     const code=normalizeCode(order?.code),pack=cartPackKey(order?.pack);
