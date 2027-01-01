@@ -7,7 +7,7 @@
   if (!trustedPage()) return;
 
   const source = 'cloverorder-extension';
-  const bridgeVersion='0.1.81';
+  const bridgeVersion='0.1.82';
   const nonces = new Set();
   const sendPageMessage = (payload, targetOrigin) => window.postMessage({ source, ...payload }, targetOrigin);
 

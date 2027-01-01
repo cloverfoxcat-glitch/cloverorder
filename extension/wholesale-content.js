@@ -14,6 +14,20 @@
   let activeRun=null;
   class VendorQueueStopped extends Error {constructor(){super('사용자 중지 · 담기 동작 차단');this.name='VendorQueueStopped';}}
   function assertRunActive(message=activeRun){if(message&&(cancelledJobs.has(message.jobId)||message.comparisonExpired))throw new VendorQueueStopped();}
+  let activeTjpConfirmScope=null;
+  function tjpConfirmControl(scope,action){window.postMessage({source:'cloverorder-tjp-confirm-control',token:scope.token,itemId:scope.itemId,action},location.origin);}
+  async function withTjpCartConfirm(message,order,add){
+    if(!message.tjpConfirmToken)throw new Error('티제이팜 출고 확인 모듈 업데이트 필요 · 거래처 탭 F5 새로고침 필요');
+    const scope={token:message.tjpConfirmToken,itemId:String(order.id),order,blocked:'',ready:null,restored:null};activeTjpConfirmScope=scope;
+    const wait=phase=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('티제이팜 확인창 '+phase+' 응답 시간초과 · 수동 확인 필요')),1500);scope[phase]=()=>{clearTimeout(timer);resolve();};});
+    try{
+      const ready=wait('ready');tjpConfirmControl(scope,'arm');await ready;assertRunActive(message);
+      const result=await add(scope);assertRunActive(message);if(scope.blocked)throw new Error(scope.blocked);return result;
+    }finally{
+      const restored=wait('restored');tjpConfirmControl(scope,'restore');
+      try{await restored;}finally{if(activeTjpConfirmScope===scope)activeTjpConfirmScope=null;}
+    }
+  }
   let activeDialogCapture=null;
   let activeTjpCartWaitCleanup=null;
   let tjpQueuePromise=Promise.resolve();
@@ -32,6 +46,22 @@
     if(capture)capture.signal.then(message=>{if(activeDialogCapture!==capture)return;clearTimeout(timer);reject(new PageDialogInterrupt(message));});
   });
   const dialogListener=event=>{
+    if(event.source===window&&event.origin===location.origin&&event.data?.source==='cloverorder-tjp-confirm-status'){
+      const data=event.data,scope=activeTjpConfirmScope;
+      if(!scope||data.token!==scope.token||String(data.itemId)!==scope.itemId)return;
+      if(data.action==='armed'){scope.ready?.();return;}
+      if(data.action==='restored'){scope.restored?.();return;}
+      if(data.action==='shipping'&&data.shipping&&['bundang','pyeongtaek'].every(key=>Number.isInteger(data.shipping[key])&&data.shipping[key]>=0&&data.shipping[key]<=999999)){
+        scope.order.tjpShipping={bundang:data.shipping.bundang,pyeongtaek:data.shipping.pyeongtaek};
+        console.log('[CloverOrder TJP shipping] '+JSON.stringify({itemId:scope.itemId,...scope.order.tjpShipping}));return;
+      }
+      if(['blocked','expired'].includes(data.action)){
+        scope.blocked=String(data.message||'확인창 차단/수동 확인 필요');
+        console.log('[CloverOrder TJP confirm] '+JSON.stringify({itemId:scope.itemId,action:data.action,message:scope.blocked}));
+        if(activeDialogCapture){activeDialogCapture.messages.push(scope.blocked);activeDialogCapture.resolve(scope.blocked);}return;
+      }
+      return;
+    }
     if(event.source!==window||event.origin!==location.origin)return;
     const data=event.data;if(!data||data.source!=='cloverorder-dialog-bridge'||data.type!=='dialog'||!activeDialogCapture)return;
     if(Number.isFinite(data.at)&&data.at<activeDialogCapture.startedAt)return;
@@ -44,7 +74,7 @@
     activeDialogCapture.messages.push(message);activeDialogCapture.resolve(message);
   };
   window.addEventListener('message',dialogListener);
-  runtime.dispose=()=>{window.removeEventListener?.('message',dialogListener);activeTjpCartWaitCleanup?.(false);};
+  runtime.dispose=()=>{if(activeTjpConfirmScope)tjpConfirmControl(activeTjpConfirmScope,'restore');window.removeEventListener?.('message',dialogListener);activeTjpCartWaitCleanup?.(false);};
   function rearmDialogCapture(order) {
     let resolve;const signal=new Promise(done=>{resolve=done;});
     activeDialogCapture={orderId:order.id,commonComparison:order.commonComparison===true,startedAt:Date.now(),messages:[],signal,resolve};
@@ -364,6 +394,7 @@
     }
     if(message.quoteOnly){if(status!=='searching'){message.quoteDiagnostics=Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[];message.quoteDiagnostics.push({supplier:String(message.supplier||''),status:String(status||''),failureKind,message:String(text||'').slice(0,280)});}return;}
     let detail=String(text||'');
+    if(order.tjpShipping?.pyeongtaek>0&&status!=='searching')detail+=` · 평택센터 출고(익일배송) · 분당 ${order.tjpShipping.bundang} / 평택 ${order.tjpShipping.pyeongtaek}`;
     if(['failed','manual_review','login_required'].includes(status)&&!/^\[[^\]]+\]\s*실제검색어:/u.test(detail)){
       const diagnostic=searchDiagnostics.get(order.id)||{supplier:String(order.supplier||message.supplier||'거래처'),term:'미실행',count:0};
       const reason=({search_stale:'검색순서오류',cart_preflight:'담기준비실패',token_error:'토큰오류',login_required:'로그인필요',timeout:'시간초과',loading_error:'로딩오류',search_empty:'검색0건',code_mismatch:'보험코드불일치',pack_mismatch:'규격불일치',out_of_stock:'재고0품절',stock_shortage:'재고부족',match_not_found:'일치행없음'})[failureKind]||'담기확인실패';
@@ -374,6 +405,7 @@
     const stockConfirmed=failureKind==='out_of_stock'&&/실패사유:\s*재고0품절/.test(String(text||''))
       ||failureKind==='stock_shortage'&&stockAvailable!==undefined&&Number.isFinite(Number(stockAvailable))&&Number(stockAvailable)>=0;
     const payload={searchToken:order.searchToken||'',searchSequence:order.searchSequence||0,searchTerm:order.searchTerm||'',contentVersion:listenerVersion,type:'ITEM_STATUS',executionId:message.executionId,jobId:message.jobId,groupId:message.groupId,itemId:order.id,status,message:detail,failureKind,stockConfirmed,retryable,cartConfirmed:status==='carted',candidates};
+    if(order.tjpShipping)payload.tjpShipping={...order.tjpShipping};
     if(verifiedCart){
       const clean=snapshot=>({rows:(snapshot?.rows||[]).filter(row=>Matcher.comparison.rowIdentity(row,{...order,selectionVerified:true})).map(row=>({name:row.name,code:row.code,pack:row.pack,...(order.commonComparison?{rawPack:row.rawPack||row.pack}:{}),quantity:row.quantity}))});
       payload.cartEvidence={before:clean(cartEvidence.before),after:clean(cartEvidence.after),selectionVerified:true};
@@ -732,16 +764,22 @@
         const save=query('#btnBasketSave');
         if(!save){await report(message,order,'manual_review','#btnBasketSave 장바구니 버튼을 확인하지 못했습니다. 수동 확인 필요');continue;}
         if(save.disabled){await report(message,order,'manual_review','티제이팜 장바구니 버튼을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
-        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature(),cartBefore=tjpCartSnapshot(order);await saveCartBaseline(message,order,'tjp-darami',cartBefore);assertBasketOnlyControl(save,message);cartAttempted=true;save.click();
-        // Re-snapshot immediately after the click so fast AJAX updates and duplicate
-        // quantity increments are observed before any dialog polling delay.
-        const duplicate=await waitForTjpDuplicateModal();
-        if(duplicate){
-          const confirm=query('#ModalCartAdd_Btn',duplicate)||query('#ModalCartAdd_Btn');
-          if(!confirm||confirm.disabled)throw new Error('중복 상품 수량 합산 버튼 #ModalCartAdd_Btn을 사용할 수 없습니다.');
-          assertBasketOnlyControl(confirm,message);confirm.click();
-        }
-        const cartAfter=await waitForTjpCartUpdate(order,cartBefore,successBefore);
+        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature(),cartBefore=tjpCartSnapshot(order);await saveCartBaseline(message,order,'tjp-darami',cartBefore);
+        const cartAfter=await withTjpCartConfirm(message,order,async scope=>{
+          assertBasketOnlyControl(save,message);cartAttempted=true;save.click();
+          // Re-snapshot immediately after the click so fast AJAX updates and duplicate
+          // quantity increments are observed before any dialog polling delay.
+          const duplicate=await waitForTjpDuplicateModal();
+          if(scope.blocked)throw new Error(scope.blocked);
+          if(duplicate){
+            const confirm=query('#ModalCartAdd_Btn',duplicate)||query('#ModalCartAdd_Btn');
+            if(!confirm||confirm.disabled)throw new Error('중복 상품 수량 합산 버튼 #ModalCartAdd_Btn을 사용할 수 없습니다.');
+            assertBasketOnlyControl(confirm,message);confirm.click();
+          }
+          if(scope.blocked)throw new Error(scope.blocked);
+          const after=await waitForTjpCartUpdate(order,cartBefore,successBefore);
+          if(scope.blocked)throw new Error(scope.blocked);return after;
+        });
         if(!cartAfter)throw new Error('티제이팜 장바구니에서 같은 품목·규격의 요청 수량 증가를 확인하지 못했습니다. 품목 존재·전체 건수·금액만으로는 완료 처리하지 않고 대기를 유지합니다.');
         await report(message,order,'carted',`티제이팜 장바구니 수량 반영 확인 (${matched.method}). 주문 확정은 하지 않았습니다.`,[],undefined,{before:cartBefore,after:cartAfter,selectionVerified:true});
       }catch(error){
@@ -2420,6 +2458,7 @@
       if(typeof message.jobId!=='string'){reply({ok:false});return;}
       cancelledJobs.add(message.jobId);
       if(activeRun?.jobId===message.jobId)activeRun.cancelResolve?.();
+      if(activeTjpConfirmScope&&activeRun?.jobId===message.jobId)tjpConfirmControl(activeTjpConfirmScope,'restore');
       reply({ok:true,stopped:true});return;
     }
     if(message?.type!=='RUN_VENDOR_QUEUE')return;

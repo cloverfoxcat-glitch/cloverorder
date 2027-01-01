@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.81')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.82')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1199,4 +1199,11 @@ test('큐 0.1.81: 준비 중 중지는 지연된 전송을 막고, 확실한 미
   run(`ensureExtensionConnection=async()=>true;recoverStoppedCartOrders=async()=>{};reconcileSelectedUnconfirmedCarts=async()=>({recovered:0});`);
   await run("sendCartOrders([state.orders[1]],'신덕')");
   assert.deepEqual(json(`posts.find(m=>m.type==='CLOVERORDER_APPROVED_MANUAL_ORDERS').orders.map(o=>o.id)`),['order-1']);
+});
+
+
+test('티제이팜 0.1.82: 완료 카드에 평택센터 익일배송과 분당/평택 수량 표시, 다른 품목은 기존 표시 유지',()=>{
+  const {run}=app();run(`state.orders[0].cartedAt=todayLocal();state.orders[0].extensionMessage='티제이팜 장바구니 수량 반영 확인 · 평택센터 출고(익일배송) · 분당 0 / 평택 1';`);
+  assert.match(run('extensionFailureMarkup(state.orders[0])'),/평택센터 출고\(익일배송\) · 분당 0 \/ 평택 1/);
+  run(`state.orders[0].extensionMessage='장바구니 담기 완료';`);assert.equal(run('extensionFailureMarkup(state.orders[0])'),'');
 });

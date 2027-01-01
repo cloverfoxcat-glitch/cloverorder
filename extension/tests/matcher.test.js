@@ -20,7 +20,7 @@ function wholesaleMatcher(overrides={}) {
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,matchGeopharmRows,readGeoComparisonDetail,saveGeoComparisonQuote,geoComparisonDetailSnapshot,searchChungone,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),withTjpCartConfirm,waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,matchGeopharmRows,readGeoComparisonDetail,saveGeoComparisonQuote,geoComparisonDetailSnapshot,searchChungone,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
   return {...context.testMatcher,context,windowHandlers,messages,listeners,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -36,7 +36,7 @@ function backgroundMatcher(overrides={}){
     chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){},removeListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
     ...overrides,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={inspectCartRequestStates,readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={setMainWorldDialogInterception,inspectCartRequestStates,readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
   return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -1559,6 +1559,67 @@ test('큐 0.1.81: 콘텐츠 중지는 로딩 대기를 깨고 담기 직전 토�
   assert.throws(()=>api.inside(`assertBasketOnlyControl({innerText:'장바구니 담기'},{jobId:'old'})`),/중지/);
   const next=await new Promise(resolve=>listener({type:'RUN_VENDOR_QUEUE',jobId:'next',groupId:'g',adapter:'generic',orders:[]},{},resolve));
   assert.equal(next.ok,true);assert.equal(api.inside('clicks'),1);
+});
+
+async function tjpConfirmFixture(){
+  const handlers=new Map(),timers=new Map(),events=[];let seq=0,nativeCalls=0;
+  const origin='https://www.tjp.co.kr',originalConfirm=()=>{nativeCalls++;return false;};
+  const win={alert(){},confirm:originalConfirm,addEventListener(type,fn){if(!handlers.has(type))handlers.set(type,new Set());handlers.get(type).add(fn);},removeEventListener(type,fn){handlers.get(type)?.delete(fn);},postMessage(data){events.push(data);queueMicrotask(()=>{for(const fn of [...(handlers.get('message')||[])])fn({source:win,origin,data});});}};
+  const main=vm.createContext({window:win,location:{origin,hostname:'www.tjp.co.kr'},setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)});
+  const bg=backgroundMatcher();bg.context.runMain=({world,func,args=[]})=>{assert.equal(world,'MAIN');main.args=args;return [{result:vm.runInContext('('+func.toString()+')(...args)',main)}];};
+  bg.evaluate('chrome.scripting={executeScript:async options=>runMain(options)}');
+  await bg.setMainWorldDialogInterception(7,true,{token:'confirm-test',itemIds:['item']});assert.equal(win.confirm,originalConfirm);
+  const api=wholesaleMatcher({window:win,location:{origin,hostname:'www.tjp.co.kr',pathname:'/Order/',href:origin+'/Order/'}});
+  const order={id:'item',name:'출고검증정',code:'123456789',pack:'30T',quantity:1,supplier:'티제이팜'};
+  bg.context.order=order;await bg.evaluate(`(async()=>{const s=await readState();s.jobs[0].groups[0].orders=[{...order,status:'waiting'}];await writeState(s);})()`);
+  api.context.order=order;api.context.nativeWindow=win;
+  api.inside(`globalThis.cartQty=0;globalThis.confirmResult=null;globalThis.row={click(){}};globalThis.save={click(){confirmResult=nativeWindow.confirm(globalThis.confirmText);if(confirmResult)cartQty=1;}};
+    searchOrderRows=async()=>({term:order.code,result:{rows:[row]},matched:{item:{name:order.name,row,stock:5},method:'insurance-code'}});
+    insufficientStockReason=()=>'';waitForTjpSelectedItem=async()=>({quantity:{}});query=()=>save;setField=(el,v)=>el.value=v;
+    visibleCartSuccessSignature=()=>'';saveCartBaseline=async()=>{};tjpCartSnapshot=()=>({rows:cartQty?[{...order,quantity:cartQty}]:[]});
+    waitForTjpDuplicateModal=async()=>null;waitForTjpCartUpdate=async()=>cartQty?tjpCartSnapshot():false;`);
+  api.context.forwardStatus=async payload=>{api.messages.push(payload);return bg.updateItemStatus(payload,{tab:{id:7,url:origin+'/Order/'}});};
+  api.evaluate('chrome.runtime.sendMessage=forwardStatus');
+  return {api,bg,win,timers,events,originalConfirm,nativeCalls:()=>nativeCalls,order,message:{jobId:'job',groupId:'group',supplier:'티제이팜',adapter:'tjp-darami',tjpConfirmToken:'confirm-test',orders:[order]}};
+}
+
+test('티제이팜 출고 confirm 0.1.82: MAIN 구간의 줄바꿈 센터 확인만 승인하고 수량 증거·진단·완료 메모 기록 후 원본 복구',async()=>{
+  const f=await tjpConfirmFixture();f.api.context.confirmText='주문하신 제품은\n분당센터에서 0개,\n평택센터에서 1개가 출고됩니다.';
+  await f.api.runTjpQueueNow(f.message);
+  assert.equal(f.api.inside('confirmResult'),true);assert.equal(f.nativeCalls(),0);assert.equal(f.win.confirm,f.originalConfirm);
+  const item=f.bg.state().jobs[0].groups[0].orders[0];assert.equal(item.status,'carted');assert.equal(item.cartConfirmed,true);assert.equal(item.cartProof.kind,'quantity_delta');
+  assert.deepEqual(item.tjpShipping,{bundang:0,pyeongtaek:1});assert.match(item.message,/평택센터 출고\(익일배송\) · 분당 0 \/ 평택 1/);
+  assert.equal(f.events.filter(e=>e.action==='shipping').length,1);assert.equal(f.timers.size,0);
+  await f.bg.setMainWorldDialogInterception(7,false);assert.equal(f.win.confirm,f.originalConfirm);
+});
+
+test('티제이팜 출고 confirm 0.1.82: 주문 전송·삭제·다른 경고와 센터 토큰 혼합 경고는 승인하지 않고 수동 확인, 실패 뒤 원본 복구',async()=>{
+  for(const text of ['주문을 전송하시겠습니까?','선택한 상품을 삭제하시겠습니까?','다른 경고입니다.','분당센터에서 0개 평택센터에서 1개가 출고됩니다. 삭제하시겠습니까?']){
+    const f=await tjpConfirmFixture();f.api.context.confirmText=text;await f.api.runTjpQueueNow(f.message);
+    const item=f.bg.state().jobs[0].groups[0].orders[0];assert.equal(f.api.inside('confirmResult'),false);assert.equal(f.nativeCalls(),0);assert.equal(item.status,'manual_review');assert.equal(item.cartConfirmed,false);assert.match(item.message,/확인창 차단\/수동 확인 필요/);assert.equal(f.win.confirm,f.originalConfirm);assert.equal(f.timers.size,0);
+    await f.bg.setMainWorldDialogInterception(7,false);
+  }
+});
+
+test('티제이팜 출고 confirm 0.1.82: 예외·중지·45초 상한·배경 finally 모두 원래 함수로 복구',async()=>{
+  for(const ending of ['failure','stop','timeout','background']){
+    const f=await tjpConfirmFixture();f.api.context.scopeMessage=f.message;f.api.context.order=f.order;
+    if(ending==='failure'){
+      await assert.rejects(f.api.withTjpCartConfirm(f.message,f.order,async()=>{throw Error('담기 예외');}),/담기 예외/);
+    }else{
+      f.api.inside(`globalThis.entered=false;globalThis.release=null;testMatcher.setRunner(async message=>withTjpCartConfirm(message,order,async()=>{entered=true;await new Promise(r=>release=r);return [];}));`);
+      const listener=[...f.api.listeners][0];const pending=new Promise(resolve=>listener({...f.message,adapter:'generic',type:'RUN_VENDOR_QUEUE'},{},resolve));
+      for(let i=0;i<30&&!f.api.inside('entered');i++)await Promise.resolve();assert.equal(f.api.inside('entered'),true);assert.notEqual(f.win.confirm,f.originalConfirm);
+      if(ending==='stop')listener({type:'STOP_VENDOR_QUEUE',jobId:'job'},{},()=>{});
+      if(ending==='timeout'){const timer=[...f.timers.values()].find(t=>t.ms===45000);assert.ok(timer);timer.fn();}
+      if(ending==='background')await f.bg.setMainWorldDialogInterception(7,false);
+      for(let i=0;i<10;i++)await Promise.resolve();assert.equal(f.win.confirm,f.originalConfirm);
+      // Background group cleanup ends the pending channel; the real page is no longer reused.
+      if(ending==='background'){f.api.inside('release()');await pending;}
+      else{f.api.inside('release()');assert.equal((await pending).ok,false);}
+    }
+    assert.equal(f.win.confirm,f.originalConfirm);await f.bg.setMainWorldDialogInterception(7,false);assert.equal(f.timers.size,0);
+  }
 });
 
 async function main(){

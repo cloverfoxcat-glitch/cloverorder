@@ -11,7 +11,12 @@ function displayOrderDate(order) {
     : '';
 }
 
+function tjpShippingNote(order){
+  const match=String(order?.extensionMessage||'').match(/평택센터 출고\(익일배송\) · 분당 (\d+) \/ 평택 (\d+)/);
+  return match&&Number(match[2])>0?match[0]:'';
+}
 function extensionFailureMarkup(order) {
+  if(order.cartedAt&&tjpShippingNote(order))return `<em class="compare-badge" title="${escapeHtml(tjpShippingNote(order))}">${escapeHtml(tjpShippingNote(order))}</em>`;
   if (order.extensionMessage && !order.cartedAt) {
     const detail = String(order.extensionMessage),
       reason = /실패사유: 비교보류/.test(detail) ? detail.replace(/^실패사유: 비교보류\s*·\s*/, '비교 보류 · ') : shortOrderFailureSummary(detail);
