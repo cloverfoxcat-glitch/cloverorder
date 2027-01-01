@@ -1686,6 +1686,48 @@ test('청원 0.1.84: MAIN 검색 응답 추적은 현재 검색어/토큰만 완
   assert.equal((await bg.armChungoneSearchProbe({tab:{id:9,url:'https://example.invalid/'}},'검증')).ok,false);
 });
 
+async function parallelComparisonFixture(){
+  const bg=await compareFixture({'신덕':[offer(100)],'지오팜':[offer(80)],'티제이팜':[offer(80)],'백제약품':[offer(110)]});
+  bg.evaluate(`globalThis.now=1000;globalThis.Date=class extends Date {static now(){return now;}};globalThis.started=[];globalThis.gates={};globalThis.rejects={};
+    const originalGroup=processGroup;processGroup=async(jobId,groupId)=>{
+      const s=await readState(),g=s.jobs[0].groups.find(g=>g.id===groupId);
+      if(!g.quoteOnly){now+=15;return originalGroup(jobId,groupId);}
+      started.push(g.supplier);const waiting=new Promise((resolve,reject)=>{gates[g.supplier]=resolve;rejects[g.supplier]=reject;});
+      return withJobControl(jobId,waiting.then(()=>originalGroup(jobId,groupId)));
+    };`);
+  return bg;
+}
+async function drainUntil(bg,condition){for(let i=0;i<150&&!bg.evaluate(condition);i++)await Promise.resolve();assert.equal(!!bg.evaluate(condition),true,condition);}
+
+test('병렬 비교 0.1.85: 4곳 모두 먼저 시작, 지연/실패 1곳과 무관하게 성공 후보·소요 시간을 보존하고 담기는 보류',async()=>{
+  const bg=await parallelComparisonFixture();const pending=bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);
+  await drainUntil(bg,'started.length===4');assert.equal(bg.evaluate('calls.length'),0);
+  bg.evaluate(`now=1100;gates['신덕']();gates['지오팜']();gates['백제약품']();`);
+  for(let i=0;i<150&&bg.state().jobs[0].compareOrders[0].comparisonDiagnostics?.length!==3;i++)await Promise.resolve();
+  const partial=bg.state().jobs[0].compareOrders[0];assert.equal(partial.comparisonDiagnostics.length,3);assert.equal(partial.comparisonDiagnostics.find(c=>c.supplier==='지오팜').candidates[0].price,80);assert.equal(partial.cartTimings.suppliers['티제이팜'].status,'running');assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);
+  bg.evaluate(`now=1400;rejects['티제이팜'](new Error('조회 시간초과'));`);await pending;
+  const done=bg.state().jobs[0].compareOrders[0];assert.equal(done.comparisonDiagnostics.length,4);assert.equal(done.cartTimings.comparison.queryMs,400);assert.equal(done.cartTimings.suppliers['신덕'].durationMs,100);assert.equal(done.cartTimings.suppliers['티제이팜'].durationMs,400);assert.equal(done.cartTimings.suppliers['티제이팜'].status,'failed');assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);assert.match(done.message,/성공 3 \/ 실패 1/);
+});
+
+test('병렬 비교 0.1.85: 역순 응답·동가에도 기존 우선순위 최저가 1곳에만 담고 중복 재실행 0회',async()=>{
+  const bg=await parallelComparisonFixture();const pending=bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);await drainUntil(bg,'started.length===4');
+  bg.evaluate(`now=1200;gates['백제약품']();gates['티제이팜']();gates['지오팜']();`);
+  for(let i=0;i<100&&bg.state().jobs[0].compareOrders[0].comparisonDiagnostics?.length!==3;i++)await Promise.resolve();assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);
+  bg.evaluate(`now=1500;gates['신덕']();`);await pending;const done=bg.state().jobs[0].compareOrders[0];assert.equal(done.status,'carted');assert.equal(done.supplier,'지오팜');assert.equal(done.cartTimings.comparison.queryMs,500);assert.equal(done.cartTimings.comparison.winnerAddMs,15);assert.equal(done.cartTimings.comparison.totalMs,515);
+  assert.deepEqual(JSON.parse(JSON.stringify(bg.evaluate('calls.filter(c=>!c.quoteOnly)'))),[{supplier:'지오팜',quoteOnly:false}]);assert.equal(done.comparisonDiagnostics.every(c=>Number.isFinite(c.timings.durationMs)),true);
+  await bg.compareSupplierPrices('job',done);assert.equal(bg.evaluate('calls.length'),5);
+});
+
+test('병렬 비교 0.1.85: 지연된 조회를 중지해도 먼저 끝난 결과·진단 시간 유지, 늦은 응답은 담기로 진행하지 않음',async()=>{
+  const bg=await parallelComparisonFixture();bg.evaluate(`scheduledJobs.add('job');createJobControl('job');`);
+  const pending=bg.compareSupplierPrices('job',bg.state().jobs[0].compareOrders[0]);const observed=pending.then(()=>null,error=>error);
+  await drainUntil(bg,'started.length===4');bg.evaluate(`now=1100;gates['신덕']();gates['지오팜']();gates['백제약품']();`);
+  for(let i=0;i<150&&bg.state().jobs[0].compareOrders[0].comparisonDiagnostics?.length!==3;i++)await Promise.resolve();
+  bg.evaluate('now=1300');const stopped=await bg.evaluate(`stopQueuedJobs(['job'])`);assert.match((await observed).message,/작업 중지/);
+  const done=bg.state().jobs[0].compareOrders[0];assert.equal(done.comparisonDiagnostics.length,3);assert.equal(done.cartTimings.suppliers['티제이팜'].status,'stopped');assert.equal(stopped.jobs[0].cartTimings.otc.comparison.totalMs,300);assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);
+  bg.evaluate(`gates['티제이팜']()`);for(let i=0;i<30;i++)await Promise.resolve();assert.equal(bg.evaluate('calls.some(c=>!c.quoteOnly)'),false);assert.equal(bg.state().jobs[0].compareOrders[0].status,'manual_review');
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

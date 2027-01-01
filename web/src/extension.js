@@ -142,16 +142,37 @@ async function recoverStoppedCartOrders(orders) {
   }
   if (changed.length) { saveOrders(changed); refreshOrders(); renderCartProgress(); }
 }
+function cartTimingCache(){try{const cache=JSON.parse(localStorage.getItem(`cloverorder.cart-timings.v1:${state.syncConfig.roomKey}`)||'{}');return cache&&typeof cache==='object'&&!Array.isArray(cache)?cache:{};}catch{return {};}}
+function rememberCartTimings(orders,incoming,jobId='',reset=false){
+  if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))return;
+  const cache=cartTimingCache();
+  for(const order of orders){
+    const identity=comparisonDiagnosticIdentity(order),previous=cache[order.id];
+    if(!reset&&previous?.identity===identity&&previous.timings?.clickAt>incoming.clickAt)continue;
+    const same=!reset&&previous?.identity===identity&&(!jobId||!previous.jobId||previous.jobId===jobId),old=same?previous.timings:{};
+    cache[order.id]={identity,jobId:jobId||(same?previous.jobId:''),at:Date.now(),timings:{...old,...incoming,web:{...old?.web,...incoming.web},extension:{...old?.extension,...incoming.extension},comparison:{...old?.comparison,...incoming.comparison},suppliers:{...old?.suppliers,...incoming.suppliers}}};
+  }
+  try{localStorage.setItem(`cloverorder.cart-timings.v1:${state.syncConfig.roomKey}`,JSON.stringify(Object.fromEntries(Object.entries(cache).filter(([,entry])=>entry&&typeof entry==='object').sort((a,b)=>b[1].at-a[1].at).slice(0,100))));}catch{}
+}
+function cartTimingsFor(order){
+  const entry=cartTimingCache()[order.id],jobId=cartDiagnosticJobId(order,loadPendingCartRequests()[order.id]);
+  return entry?.identity===comparisonDiagnosticIdentity(order)&&(!entry.jobId||entry.jobId===jobId)?entry.timings:null;
+}
+async function measureCartPreparation(preparation,orders,key,operation){
+  const started=Date.now();
+  try{return await operation();}finally{if(preparation){preparation.timings.web[key]=Math.max(0,Date.now()-started);rememberCartTimings(orders,preparation.timings);}}
+}
 async function sendCartOrders(orders, supplier = '', options = {}) {
   const selected = [...new Map(orders.filter(order => !isUnassignedCartHold(order)).map(order => [String(order.id), order])).values()];
   if(!selected.length && orders.some(isUnassignedCartHold))return toast('미배정·담김 확인 필요 항목은 자동 실행에서 제외했습니다. 거래처와 기존 장바구니를 먼저 확인해주세요.');
   if(cartStopPending){renderCartProgress();return toast('중지 상태를 확인 중입니다.');}
   if(cartPreparation){renderCartProgress();return toast('시작 준비 중 · 기존 처리 상태를 확인 중입니다.');}
-  const preparation={startedAt:Date.now(),cancelled:false};cartPreparation=preparation;
+  const preparation={startedAt:Date.now(),cancelled:false,timings:{protocol:1,clickAt:Date.now(),web:{connectionMs:0,requestStateMs:0,cartRecheckMs:0}}};cartPreparation=preparation;
+  rememberCartTimings(selected,preparation.timings,'',true);
   renderCartProgress();startCartProgressTimer();
   selected.forEach(order => preparingCartOrders.add(String(order.id)));
   try { return await sendCartOrdersPrepared(selected,supplier,{...options,preparation}); }
-  finally {if(cartPreparation===preparation){cartPreparation=null;selected.forEach(order=>preparingCartOrders.delete(String(order.id)));renderCartProgress();}}
+  finally {if(cartPreparation===preparation){if(preparation.timings.web.preparationMs===undefined)preparation.timings.web.preparationMs=Math.max(0,Date.now()-preparation.startedAt);rememberCartTimings(selected,preparation.timings);cartPreparation=null;selected.forEach(order=>preparingCartOrders.delete(String(order.id)));renderCartProgress();}}
 }
 async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffers = false,preparation } = {}) {
   orders = orders.filter(order => !isUnassignedCartHold(order));
@@ -161,16 +182,16 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   let ready = orders.filter((order) => orderCanEnterCart(order) && !order.cartedAt &&
     !pendingCartRequest(order.id) && errorResolutionKind(order) !== 'cart-confirmation');
   if (!ready.length && state.extensionQueueProtocol !== 1 && state.extensionDiagnosticProtocol !== 1) return blockedCartOrdersNotice(orders);
-  if (!(await ensureExtensionConnection())) {
+  if (!(await measureCartPreparation(preparation,orders,'connectionMs',()=>ensureExtensionConnection()))) {
     console.info('[CloverOrder Extension] ping-timeout', location.hostname);
     return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
   }
   if(preparation?.cancelled)return;
   if (state.extensionEvidenceProtocol !== 1)
     return toast(`실행 확장 ${state.extensionVersion || '미확인'}에 필요한 완료 증거 연결이 없습니다. 새 확장 적용 후 앱을 새로고침해주세요.`);
-  await recoverStoppedCartOrders(orders);
+  await measureCartPreparation(preparation,orders,'requestStateMs',()=>recoverStoppedCartOrders(orders));
   if(preparation?.cancelled)return;
-  const recovery = await reconcileSelectedUnconfirmedCarts(orders);
+  const recovery = await measureCartPreparation(preparation,orders,'cartRecheckMs',()=>reconcileSelectedUnconfirmedCarts(orders));
   if(preparation?.cancelled)return;
   ready = orders.filter(order => state.orders.includes(order) && isPendingOrder(order) && orderCanEnterCart(order) && !order.cartedAt &&
     !pendingCartRequest(order.id) && errorResolutionKind(order) !== 'cart-confirmation');
@@ -180,11 +201,11 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   }
   const needsUpgrade = ready.filter(order => orderNeedsLowestPriceCompare(order) && state.extensionCommonComparisonProtocol !== 1);
   if (needsUpgrade.length) {
-    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.84가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
+    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.85가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
     saveOrders(needsUpgrade.map(order => order.id));
     ready = ready.filter(order => !needsUpgrade.includes(order));
     refreshOrders();
-    if (!ready.length) return toast('최저가 비교용 확장 0.1.84를 적용해주세요.');
+    if (!ready.length) return toast('최저가 비교용 확장 0.1.85를 적용해주세요.');
   }
   if (!preserveStockOffers) {
     let changed = false;
@@ -224,6 +245,7 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
         state.supplierMatchMappings[supplierMatchKey(supplier, code, pack)] ||
         orderManualMapping(order, supplier, code, pack);
       return {
+        cartTimings:preparation?.timings||null,
         id: order.id,
         productId: product?.id || order.productId || '',
         code,
@@ -254,6 +276,7 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   };
   ready.forEach(order=>delete order.cartAbsenceConfirmedAt);
   saveOrders(ready.map((order) => order.id));
+  if(preparation){preparation.timings.web.preparationMs=Math.max(0,Date.now()-preparation.startedAt);preparation.timings.web.dispatchedAt=Date.now();rememberCartTimings(ready,preparation.timings);}
   markCartRequests(ready);
   beginCartProgress(ready);
   updateBottomBar();
@@ -266,6 +289,7 @@ function applyStoppedCartQueue(jobs){
   for(const job of jobs||[])for(const id of job.orderIds||[]){
     const order=state.orders.find(o=>String(o.id)===String(id)),request=loadPendingCartRequests()[id];
     if(!order||order.cartedAt||request?.jobId!==job.jobId||!cartRequestMatchesOrder(order,request))continue;
+    if(job.cartTimings?.[id])rememberCartTimings([order],job.cartTimings[id],job.jobId);
     if((job.unexecutedOrderIds||[]).includes(id)){
       clearCartRequest(id);order.status='확정';order.extensionMessage='';order.retryExhausted=false;
       if(order.supplierFailures)delete order.supplierFailures[normalizeOrderSupplier(order.supplier)];
@@ -283,7 +307,7 @@ async function stopCartQueue(){
   if(cartPreparation){cartPreparation.cancelled=true;cartPreparation=null;preparingCartOrders.clear();}
   cartStopPending=true;renderCartProgress();
   try{
-    if(!state.extensionQueueControlProtocol){toast('큐 중지는 확장 0.1.84 적용 후 사용할 수 있습니다. 준비 중 작업은 취소했습니다.');return;}
+    if(!state.extensionQueueControlProtocol){toast('큐 중지는 확장 0.1.85 적용 후 사용할 수 있습니다. 준비 중 작업은 취소했습니다.');return;}
     const requestId=crypto.randomUUID(),result=await new Promise(resolve=>{
       const timer=setTimeout(()=>{pendingCartDiagnostics.delete(requestId);resolve({ok:false,error:'중지 응답 시간초과 · 담김 확인 전 재실행하지 마세요.'});},8000);
       pendingCartDiagnostics.set(requestId,result=>{clearTimeout(timer);resolve(result);});
@@ -727,7 +751,7 @@ function extensionMessage(event) {
     if (data.ok) {
       if (data.jobId) {
         const requests = loadPendingCartRequests();
-        for (const id of data.orderIds || []) if (requests[id]) requests[id].jobId = data.jobId;
+        for (const id of data.orderIds || []) if (requests[id]) {requests[id].jobId=data.jobId;const order=state.orders.find(o=>String(o.id)===String(id));if(order){const timing=cartTimingsFor(order);if(timing)rememberCartTimings([order],{...timing,web:{...timing.web,bridgeMs:Math.max(0,Date.now()-(timing.web.dispatchedAt||Date.now()))}},data.jobId);}}
         savePendingCartRequests(requests);
         if(stoppedCartQueues.has(data.jobId))applyStoppedCartQueue([stoppedCartQueues.get(data.jobId)]);
       }
@@ -857,6 +881,7 @@ function extensionMessage(event) {
         savePendingCartRequests(requests);
       }
     }
+    if(data.cartTimings)rememberCartTimings([order],data.cartTimings,data.jobId||request.jobId||'');
     order.extensionMessage = String(data.message || '');
     if (request.lowestPriceCompare && Array.isArray(data.comparisonDiagnostics)) rememberComparisonDiagnostics(order, data.comparisonDiagnostics, data.jobId || request.jobId || '');
     if (request.lowestPriceCompare && data.comparisonComplete === true) {
@@ -1321,7 +1346,8 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'name-equivalence-0.1.84',
+    webBuild: 'parallel-compare-0.1.85',
+    timings: sanitizeCartDiagnostic(cartTimingsFor(order)||result?.job?.cartTimings||null),
     shippingNote: tjpShippingNote(order),
     comparisonDiagnostics: sanitizeCartDiagnostic(comparisonDiagnosticsFor(order)),
     extensionVersion: state.extensionVersion || '미연결',
@@ -1408,7 +1434,7 @@ async function copyFailedCartDiagnostics() {
 }
 
 async function recheckUnconfirmedCarts() {
-  if (state.cartRecheckInFlight || Date.now() - state.cartRecheckLastAt < 30000)
+  if (cartPreparation || cartProgressState || cartStopPending || state.cartRecheckInFlight || Date.now() - state.cartRecheckLastAt < 30000)
     return;
   const orders = state.orders.filter(
     (order) =>
@@ -1430,6 +1456,7 @@ async function recheckUnconfirmedCarts() {
   state.cartRecheckCursor = start + targets.length;
   try {
     for (const order of targets) {
+      if(cartPreparation||cartProgressState||cartStopPending)break;
       const expected = cartDiagnosticOrder(order);
       try {
         const result = await requestCartDiagnostic(expected);

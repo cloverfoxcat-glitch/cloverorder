@@ -279,7 +279,7 @@ function renderProductNameOptions(query) {
   const target = $('product-name-options');
   if (!target) return;
   const text = canonical(query);
-  if (!text) {
+  if (!text || ($('product-pack-scope').value.trim() && $('product-id').value)) {
     target.hidden = true;
     target.innerHTML = '';
     return;
@@ -341,8 +341,9 @@ function openProduct(id = '', pack = '') {
   $('product-dialog-title').textContent = p
     ? `약품 정보 수정${scopedPack ? ` · ${scopedPack}` : ''}`
     : '약품 추가';
-  for (const field of ['product-code', 'product-name', 'product-manufacturer', 'product-packs'])
+  for (const field of ['product-code', 'product-manufacturer', 'product-packs'])
     $(field).disabled = !!scopedPack;
+  $('product-name').disabled = false;
   $('product-unit-price').disabled = !scopedPack;
   $('product-default-container').disabled = !scopedPack;
   $('product-default-container').value = config?.defaultContainer || '';

@@ -189,6 +189,9 @@ function bind() {
       supplier = $('product-supplier').value.trim();
     if (deletingMasterProducts.has(id)) return toast('약품 삭제 처리 중입니다.');
     if (scope && previous) {
+      const name = $('product-name').value.trim();
+      if (!name) return toast('약품명을 입력해주세요.');
+      previous.name = name;
       const key = packSettingKey(scope),
         barcodes = list($('product-barcodes').value),
         existing = previous.packSettings?.[key] || {},

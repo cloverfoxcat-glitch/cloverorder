@@ -8,7 +8,7 @@ function app(initialEntries = []) {
   const element = id => {
     if (!elements.has(id)) elements.set(id, {
       value: '', dataset: {}, options: [], innerHTML: '', textContent: '', style: {}, classList: { toggle() {}, add() {}, remove() {} },
-      setAttribute() {}, querySelectorAll: () => [], close() {},
+      setAttribute() {}, addEventListener() {}, querySelectorAll: () => [], close() {},
     });
     return elements.get(id);
   };
@@ -606,11 +606,11 @@ test('확정 재고 0 이후 자동 거래처 전환은 종료된 요청을 내�
   run(`state.orders=[state.orders[0]];ensureExtensionConnection=async()=>true;globalThis.payloads=[];window.postMessage=message=>payloads.push(message);markCartRequests(state.orders);const requests=loadPendingCartRequests();requests['order-0'].jobId='old';savePendingCartRequests(requests);
     globalThis.failure={source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',jobId:'old',orderId:'order-0',supplier:'신덕',status:'failed',retryable:true,failureKind:'out_of_stock',stockConfirmed:true,stockAvailable:0,message:'실패사유: 재고0품절 · 재고 0'};
     extensionMessage({source:window,origin:window.location.origin,data:failure});`);
-  await run('Promise.resolve()');
+  await run('(async()=>{for(let i=0;i<30&&!payloads.length;i++)await Promise.resolve();})()');
   assert.deepEqual(json('payloads.map(message=>message.orders.map(order=>[order.id,order.supplier,order.pack,order.quantity]))'),[[['order-0','지오팜','30C',1]]]);
   assert.equal(run("pendingCartRequest('order-0').supplier"),'지오팜');
   run('extensionMessage({source:window,origin:window.location.origin,data:failure});');
-  await run('Promise.resolve()');
+  await run('(async()=>{for(let i=0;i<30&&!payloads.length;i++)await Promise.resolve();})()');
   assert.equal(run('payloads.length'),1);
   assert.equal(run('state.orders[0].cartedAt||""'),'');
 });
@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.84')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.85')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1261,4 +1261,36 @@ test('공통 약품명 0.1.84: 웹 검색·매칭은 M/DUO/+/ER 동치, 표시�
   }
   assert.equal(run(`resolveProductMatch({name:'동치검증정'}).product`),null);assert.equal(run(`resolveProductMatch({code:'123456789',name:'다른 이름'}).product.id`),'m');assert.equal(run('JSON.stringify(state.master.map(p=>p.name))===namesBefore'),true);
   assert.deepEqual(json(`globalThis.CloverOrderMatcher.medicineNames.fallbackQueries('동치검증엠서방정')`),['동치검증엠서방정','동치검증M서방정','동치검증']);
+});
+
+
+test('속도 진단 0.1.85: 클릭→연결→요청 상태→기존 담김 재확인 ms와 전송/거래처/최저가 담기 시간을 진단 JSON에 보존',async()=>{
+  const {run,json}=app();run(`globalThis.clock=1000;globalThis.Date=class extends Date {static now(){return clock;}};state.orders=[state.orders[0]];globalThis.sent=[];
+    ensureExtensionConnection=async()=>{clock+=10;return true;};recoverStoppedCartOrders=async()=>{clock+=20;};reconcileSelectedUnconfirmedCarts=async()=>{clock+=30;return {checked:0,recovered:0};};window.postMessage=m=>sent.push(JSON.parse(JSON.stringify(m)));`);
+  await run('sendCartOrders(state.orders)');assert.deepEqual(json(`sent[0].orders[0].cartTimings.web`),{connectionMs:10,requestStateMs:20,cartRecheckMs:30,preparationMs:60,dispatchedAt:1060});
+  run(`clock+=5;extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_QUEUE_RECEIVED',ok:true,jobId:'timed',orderIds:['order-0']}});
+    extensionMessage({source:window,origin:window.location.origin,data:{source:'cloverorder-extension',type:'CLOVERORDER_ITEM_STATUS',jobId:'timed',orderId:'order-0',supplier:'신덕',status:'searching',cartTimings:{protocol:1,clickAt:1000,web:{connectionMs:10},extension:{queueWaitMs:7},suppliers:{'지오팜':{durationMs:100}},comparison:{queryMs:100,winnerAddMs:15}}}});`);
+  const timings=json('buildCartDiagnostic(state.orders[0],cartDiagnosticOrder(state.orders[0]),{}).timings');assert.equal(timings.web.bridgeMs,5);assert.equal(timings.web.requestStateMs,20);assert.equal(timings.extension.queueWaitMs,7);assert.equal(timings.suppliers['지오팜'].durationMs,100);assert.equal(timings.comparison.winnerAddMs,15);
+  run(`const saved=state.orders[0];state.orders=[{...saved}];rememberCartTimings(state.orders,{clickAt:900,web:{connectionMs:999}},'');`);assert.equal(json('cartTimingsFor(state.orders[0])').web.connectionMs,10);
+});
+
+test('속도 진단 0.1.85: 준비/실행 중에는 무관한 거래처 자동 재확인을 시작·연속 실행하지 않음',async()=>{
+  const {run}=app();run(`state.extensionDiagnosticProtocol=1;state.orders=state.orders.map((o,i)=>({...o,supplier:i?'백제약품':'신덕',status:'거래처 확인 필요',extensionMessage:'장바구니 담기 확인 필요'}));globalThis.checked=[];requestCartDiagnostic=async expected=>{checked.push(expected.supplier);return {ok:false};};cartPreparation={};`);
+  await run('recheckUnconfirmedCarts()');assert.equal(run('checked.length'),0);
+  run(`cartPreparation=null;globalThis.release=null;requestCartDiagnostic=expected=>{checked.push(expected.supplier);return new Promise(r=>release=r);};globalThis.scan=recheckUnconfirmedCarts();`);
+  for(let i=0;i<30&&!run('release');i++)await Promise.resolve();assert.equal(run('checked.length'),1);run(`cartPreparation={};release({ok:false});`);await run('scan');assert.equal(run('checked.length'),1);
+});
+
+test('약품명 수정 0.1.85: 규격 상세에서 수동 이름 저장·취소, 코드/포장·다른 ID·기존 주문 유지',()=>{
+  const {run,json,element}=app();
+  run(`document.body={dataset:{}};globalThis.setInterval=()=>1;document.addEventListener=()=>{};document.querySelectorAll=()=>[];`);
+  for(const id of ['quick-order-dialog','order-error-dialog'])element(id).addEventListener=()=>{};
+  element('product-form').reset=()=>{};element('product-dialog').showModal=()=>{};
+  run(`bind();state.syncConfig.anonKey='';state.syncClient=null;globalThis.savedIds=[];saveMaster=ids=>savedIds.push(ids);globalThis.ordersBefore=JSON.stringify(state.orders);state.master.push(normalizeProduct({id:'other',name:'다른 약품',code:'123456789',packs:['30T']}));openProduct('aselion','30C');`);
+  assert.equal(element('product-name').disabled,false);assert.equal(element('product-code').disabled,true);assert.equal(element('product-packs').disabled,true);
+  element('product-name').value='다른 약품';run(`renderProductNameOptions($('product-name').value);`);assert.equal(element('product-name-options').hidden,true);assert.equal(element('product-id').value,'aselion');
+  element('product-dialog').close();assert.equal(run('state.master[0].name'),'아셀리온캡슐 100mg');
+  run(`openProduct('aselion','30C');`);element('product-name').value='  수정한 표시명ER 100mg  ';run(`$('product-form').onsubmit({preventDefault(){}});`);
+  assert.equal(run('state.master[0].name'),'수정한 표시명ER 100mg');assert.equal(run('state.master[0].code'),'693902650');assert.deepEqual(json('state.master[0].packs'),['100C','30C','300C']);assert.equal(run('state.master[1].name'),'다른 약품');assert.equal(run('JSON.stringify(state.orders)===ordersBefore'),true);assert.deepEqual(json('savedIds'),[['aselion']]);
+  run(`openProduct('aselion','30C');`);element('product-name').value=' ';run(`$('product-form').onsubmit({preventDefault(){}});`);assert.equal(run('state.master[0].name'),'수정한 표시명ER 100mg');assert.equal(run('savedIds.length'),1);
 });
