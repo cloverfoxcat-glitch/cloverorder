@@ -6420,7 +6420,7 @@ main > .tabs { gap: 8px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; }
 
 /* Main command labels and supplier colors, without changing control heights. */
 .tabs .date-tools .date-pill { font-size: 10.8px; width: max-content; flex-shrink: 0; }
-.vendor-supplier-option,
+.vendor-supplier-option { background: #fff; color: #111; }
 .vendor-supplier-option.active {
   background: color-mix(in srgb, var(--supplier-accent) 10%, white);
   color: #111;
