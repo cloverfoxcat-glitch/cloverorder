@@ -6295,9 +6295,9 @@ main > .tabs { gap: 8px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; }
 .tabs .date-tools #serial-connect-button { min-height: 28px; padding: 4px 8px; font-size: 10px; line-height: 1.2; border-radius: 7px; }
 .tabs .failed-diagnostics-actions { flex-basis: 120px; }
 .tabs .failed-diagnostics-actions .button { width: 120px; min-height: 24px; padding: 4px 6px; font-size: 9.5px; }
-.tabs .nav-top-actions { flex-basis: 162px; width: 162px; gap: 5px; }
+.tabs .nav-top-actions { flex: 0 0 auto; width: auto; gap: 3px; }
 .tabs .nav-top-actions .icon-button { flex-basis: 32px; width: 32px; min-width: 32px; height: 32px; min-height: 32px; font-size: 16px; }
-.tabs .nav-top-actions .local-badge { font-size: 10px; }
+.tabs .nav-top-actions .local-badge { flex: 0 0 auto; font-size: 10px; }
 .tabs .date-tools { gap: 6px; }
 .tabs .date-tools .date-pill { height: 28px; min-height: 28px; margin: 0; padding: 4px 7px; font-size: 9px; }
 
