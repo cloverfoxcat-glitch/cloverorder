@@ -4703,17 +4703,6 @@ body[data-device-mode="mobile"] .step-row {
 .vendor-supplier-option.is-empty .supplier-name:before {
   background: #c6cec7;
 }
-.vendor-supplier-option.is-empty {
-  opacity: 0.62;
-  background: #f5f7f5;
-  color: #78837a;
-}
-.vendor-supplier-option.is-empty.active {
-  border-color: #d3dbd4;
-  background: #f0f3f0;
-  color: #69766d;
-  box-shadow: inset 0 -2px #bfcac1;
-}
 .vendor-supplier-option.is-empty .supplier-estimate {
   color: #a2aaa3;
 }
