@@ -6287,3 +6287,65 @@ dialog[open] {
   transform: translate(-50%, -50%);
   margin: 0;
 }
+
+/* Compact navigation and cart controls; keep order cards and counts unchanged. */
+main { padding-top: 6px; }
+main > .tabs { gap: 12px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; }
+.tabs .tab { height: 29px; font-size: 11px; }
+.tabs .button,
+.tabs .nav-desktop-barcode-entry .button,
+.tabs .date-tools #serial-connect-button { min-height: 28px; padding: 4px 8px; font-size: 10px; line-height: 1.2; border-radius: 7px; }
+.tabs .failed-diagnostics-actions { flex-basis: 120px; }
+.tabs .failed-diagnostics-actions .button { width: 120px; min-height: 24px; padding: 4px 6px; font-size: 9.5px; }
+.tabs .nav-top-actions { flex-basis: 162px; width: 162px; gap: 5px; }
+.tabs .nav-top-actions .icon-button { flex-basis: 32px; width: 32px; min-width: 32px; height: 32px; min-height: 32px; font-size: 16px; }
+.tabs .nav-top-actions .local-badge { font-size: 10px; }
+.tabs .date-tools { gap: 6px; }
+.tabs .date-tools .date-pill { height: 28px; min-height: 28px; margin: 0; padding: 4px 7px; font-size: 9px; }
+
+.cart-stage { margin-top: 4px; padding: 5px 10px; }
+.cart-stage .order-stage-heading { gap: 8px; margin-bottom: 3px; }
+.cart-stage-heading-main { gap: 8px; }
+.cart-stage .cart-stage-heading-main h3,
+.cart-stage .cart-stage-heading-main h3 .count,
+.cart-stage .cart-estimate-summary,
+.cart-stage .cart-estimate-summary strong,
+.cart-stage .bottom-order-actions .button { font-size: 11px; }
+.cart-stage .bottom-order-actions { gap: 6px; }
+.cart-stage .cart-search-top { flex-basis: 116px; width: 116px; min-width: 96px; height: 28px; padding: 4px 7px; font-size: 10px; border-radius: 7px; }
+.cart-stage .all-out-of-stock-button,
+.cart-stage .monthly-order-total,
+.cart-stage #send-cart-orders { min-height: 28px; padding: 4px 7px; border-radius: 7px; }
+.cart-stage .all-out-of-stock-button { font-size: 9px; }
+.cart-stage .all-out-of-stock-button #all-out-of-stock-count { min-width: 14px; height: 14px; font-size: 8.5px; }
+.cart-stage .monthly-order-total { font-size: 9px; }
+.cart-stage .monthly-order-total strong { font-size: 11px; }
+.cart-stage #send-cart-orders { font-size: 10.5px; }
+
+.vendor-cart-groups { gap: 4px; }
+.vendor-cart-supplier-list { gap: 5px; padding: 2px 1px; }
+.vendor-supplier-option { min-height: 58px; padding: 7px 7px 5px; font-size: 10px; }
+.supplier-tab-label { row-gap: 3px; column-gap: 5px; }
+.supplier-tab-label .supplier-name { font-size: 11px; }
+.supplier-tab-label .supplier-month-total,
+.supplier-tab-label .supplier-metric,
+.supplier-tab-label .supplier-estimate,
+.supplier-tab-label .supplier-metric strong,
+.supplier-tab-label .supplier-estimate strong,
+.supplier-tab-label .supplier-progress > .supplier-metric { font-size: 9px; }
+.vendor-cart-group > header { gap: 6px; padding: 4px 9px; }
+.vendor-cart-title { column-gap: 8px; row-gap: 4px; }
+.vendor-cart-summary-line,
+.vendor-cart-summary-line strong,
+.vendor-cart-summary-line > span,
+.vendor-cart-summary-line .amount { font-size: 11px; }
+.vendor-cart-summary-line.supplier-summary { flex-basis: auto; width: max-content; min-width: 144px; min-height: 26px; gap: 5px; padding: 4px 7px; border-radius: 7px; }
+.vendor-cart-status-group .vendor-cart-summary-line.cart-view-toggle { min-height: 24px; padding: 3px 7px; font-size: 11px; }
+.vendor-header-actions { gap: 5px; }
+.vendor-header-actions [data-delete-vendor-pending],
+.vendor-header-actions [data-delete-vendor-completed] { min-height: 24px; padding: 3px 4px; font-size: 9px; border-radius: 6px; }
+.vendor-header-actions .cart-sort-options { flex-basis: 62px; width: 62px; height: 24px; padding: 1px; }
+.vendor-header-actions .cart-sort-option { min-height: 20px; padding: 2px 1px; font-size: 8.5px; }
+.vendor-header-actions .cart-sort-fixed { padding: 3px 5px; font-size: 9px; }
+.vendor-header-actions .vendor-send { min-height: 32px; padding: 5px 9px; font-size: 10.5px; border-radius: 7px; }
+.vendor-cart-group .vendor-empty { padding: 8px 6px; }
