@@ -6271,7 +6271,7 @@ dialog[open] {
 
 /* Compact navigation and cart controls; keep order cards and counts unchanged. */
 main { padding-top: 6px; }
-main > .tabs { gap: 8px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; }
+main > .tabs { gap: 8px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; border-bottom-color: transparent; }
 .tabs .tab {
   height: 29px;
   flex: 0 0 auto;
