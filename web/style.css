@@ -6279,3 +6279,11 @@ main > .tabs {
 
 #product-delete { margin-right: auto; }
 #product-delete[hidden] { display: none; }
+
+/* Keep every modal centered in the viewport, including tall error dialogs. */
+dialog[open] {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+}
