@@ -267,6 +267,7 @@ function normalizePackSettings(value) {
       lowestPriceCompare: !!entry.lowestPriceCompare,
       defaultContainer: ['bottle','ptp','any'].includes(entry.defaultContainer) ? entry.defaultContainer : '',
       barcodes,
+      ...(Object.hasOwn(entry, 'insurancePriceNone') ? { insurancePriceNone: entry.insurancePriceNone === true, insurancePriceCode: productCodeKey(entry.insurancePriceCode || '') } : {}),
     };
   }
   return result;
@@ -534,6 +535,7 @@ function applySupplierSettingsPayload(payload, updatedAt) {
     : normalizeProductManufacturers(state.productManufacturers);
   if (Object.prototype.hasOwnProperty.call(payload, 'unitPrices'))
     state.unitPrices = mergeUnitPrices(state.unitPrices, payload.unitPrices);
+  clearConfirmedNoInsurancePrices();
   persistSupplierSettingsLocally(updatedAt || new Date().toISOString());
   for (const product of state.master) {
     restoreProductManufacturer(product, true);

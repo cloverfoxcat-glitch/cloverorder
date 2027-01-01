@@ -181,6 +181,8 @@ function orderToRow(order) {
     attempt = /^[0-9]+(?:\.[0-9]+){1,3}$/.test(order.extensionAttemptVersion || '') &&
       /^[A-Za-z0-9-]{1,64}$/.test(order.extensionAttemptJobId || '')
       ? ` · [EXT:${order.extensionAttemptVersion}:${order.extensionAttemptJobId}:${Number(order.extensionAttemptAt) || 0}]` : '';
+  const purchase = validatedPurchasePrice(order, order.priceComparison || storedComparisonPrice(order)),
+    purchaseSuffix = purchase ? ` · [BUY:${encodeURIComponent(JSON.stringify(purchase))}]` : '';
   return {
     id: order.id,
     room_key: state.syncConfig.roomKey,
@@ -191,7 +193,7 @@ function orderToRow(order) {
     order_mode: lowestPriceCompare ? 'lowest_price' : order.orderType || 'unclassified',
     wholesaler: order.supplier || '',
     approved: order.status === '확정',
-    status: `${baseStatus}${barcodeSuffix}${insuranceSuffix}${manualSupplierSuffix}${ruleSuffix}${arrivalSuffix}${addedSuffix}${attemptedSupplierSuffix}${retrySuffix}${attempt}`,
+    status: `${baseStatus}${barcodeSuffix}${insuranceSuffix}${manualSupplierSuffix}${ruleSuffix}${arrivalSuffix}${addedSuffix}${attemptedSupplierSuffix}${retrySuffix}${attempt}${purchaseSuffix}`,
     source_device: order.sourceDevice || getDeviceId(),
     updated_at: order.updatedAt || new Date().toISOString(),
   };
@@ -298,10 +300,16 @@ function remoteOrder(
       .replace(/ · \[RETRY:\d+\]/, '')
       .replace(/ · \[EXT:[\d.]+:[A-Za-z0-9-]{1,64}:\d+\]/, '')
       .replace(' · [SUPPLIER:MANUAL]', '')
-      .replace(/ · \[RULE:[^\]]+\]/, '');
+      .replace(/ · \[RULE:[^\]]+\]/, '')
+      .replace(/ · \[BUY:[^\]]+\]/, '');
   const carted = storedStatus.match(/^장바구니 담기 완료 · (\d{4}-\d{2}-\d{2}) · (.*)$/),
     failure = storedStatus.match(/^(확정|검토 필요|거래처 확인 필요|전 도매처 품절) · (.*)$/),
     status = failure?.[1] || storedStatus;
+  let purchase = null;
+  try {
+    const marker = rawStatus.match(/ · \[BUY:([^\]]+)\]/);
+    if (marker) purchase = validatedPurchasePrice({ code, pack, supplier: row.wholesaler }, JSON.parse(decodeURIComponent(marker[1])));
+  } catch {}
   const retryValue = !carted ? Number(retryMarker?.[1] || (currentIsNewer ? current?.retryQuantity : 0)) : 0;
   const retryQuantity = Number.isInteger(retryValue) && retryValue > 0 && retryValue <= Number(row.qty) ? retryValue : undefined;
   return {
@@ -321,6 +329,7 @@ function remoteOrder(
     customPackActive: false,
     orderType: type,
     lowestPriceCompare,
+    priceComparison: purchase,
     status: approved ? '확정' : status,
     extensionMessage: failure?.[2] || current?.extensionMessage || '',
     attemptedSuppliers,
@@ -444,6 +453,20 @@ function deleteSupabaseMasterIds(ids) {
     });
 }
 
+function backfillSelectedPurchasePrices(rows) {
+  const changed = [], tombstones = currentOrderTombstones(), byId = new Map(state.orders.map(order => [order.id, order]));
+  for (const row of rows || []) {
+    if (!row?.id || row.deleted_at || / · \[BUY:/.test(row.status || '') || tombstones.has(row.id) || pendingLocalOrder(row.id)) continue;
+    const order = byId.get(row.id);
+    if (!order || String(order.name) !== String(row.drug_name) || normalizeOrderPack(order.pack) !== normalizeOrderPack(row.unit) || normalizeOrderSupplier(order.supplier) !== normalizeOrderSupplier(row.wholesaler)) continue;
+    const purchase = validatedPurchasePrice(order, order.priceComparison || storedComparisonPrice(order));
+    if (!purchase) continue;
+    order.priceComparison = purchase;
+    changed.push(order.id);
+  }
+  if (changed.length) saveOrders(changed);
+}
+
 function mergeOrderRows(rows) {
   const removed = (rows || []).filter(row => row?.deleted_at).map(row => row.id);
   if (removed.length) markOrdersDeleted(removed);
@@ -489,6 +512,7 @@ function mergeOrderRows(rows) {
   applySupplierRulesToOrders();
   cacheOrders();
   cleanupPreviousCompletedOrders(staleCompleted);
+  backfillSelectedPurchasePrices(rows);
   refreshOrders();
 }
 
@@ -541,6 +565,7 @@ function replaceOrderRows(rows, localChangesAfter = Date.now(), { serverOnly = f
   if (!serverOnly) applySupplierRulesToOrders();
   cacheOrders();
   cleanupPreviousCompletedOrders(staleCompleted);
+  if (!serverOnly) backfillSelectedPurchasePrices(rows);
   refreshOrders();
 }
 

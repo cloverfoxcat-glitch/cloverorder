@@ -772,7 +772,7 @@ test('일반약 비교 완료 즉시 대기 거래처·단가·합계를 바꾸�
   run(`sendStatus({status:'searching'});updateBottomBar();`);
   assert.equal(run('state.orders[0].supplier'),'백제약품');
   assert.equal(run('orderPrice(state.orders[0]).price'),3200);
-  assert.deepEqual(json('summarizeOrderPrices(state.orders)'),{total:6400,unknown:0});
+  assert.deepEqual(json('summarizeOrderPrices(state.orders)'),{total:6400,unknown:1});
   assert.equal(run('loadPendingCartRequests()["order-0"].supplier'),'백제약품');
   assert.equal(element('cart-order-count').textContent,count);
   run(`sendStatus({status:'carted',cartConfirmed:true});updateBottomBar();`);
@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.86')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.87')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1304,4 +1304,34 @@ test('이름 수정 0.1.86: 새 실행은 현재 마스터 HR명·유효 별칭�
 test('지오팜 0.1.86: 담김 확인 필요 품목은 실행 전에 읽기 재확인, 완료 증거 있으면 추가 전송하지 않음',async()=>{
   const {run}=app();run(`state.orders=[{...state.orders[0],supplier:'지오팜',status:'거래처 확인 필요',extensionMessage:'지오팜 장바구니 반영 확인 실패',extensionAttemptJobId:'old-job',extensionAttemptVersion:'0.1.85'}];state.extensionDiagnosticProtocol=1;globalThis.nameBefore=state.orders[0].name;globalThis.checked=[];globalThis.sent=[];window.postMessage=m=>sent.push(m);ensureExtensionConnection=async()=>true;recoverStoppedCartOrders=async()=>{};requestCartDiagnostic=async expected=>{checked.push(expected);return {ok:false};};`);
   await run('sendCartOrders(state.orders)');assert.equal(run('checked.length'),1);assert.equal(run('checked[0].supplier'),'지오팜');assert.equal(run('sent.some(m=>m.type==="CLOVERORDER_APPROVED_MANUAL_ORDERS")'),false);assert.equal(run('state.orders[0].name===nameBefore'),true);
+});
+
+test('보험 약가 없음 0.1.87: 무코드도 규격별 확정·해제 및 새로고침 유지, 미확정 타 규격은 미확인',()=>{
+  const first=app();first.element('missing-unit-prices-dialog').showModal=()=>{};
+  first.run(`state.master=[normalizeProduct({id:'plain',name:'신규외용제',code:'',packs:['30T','300T']})];state.orders=['30T','300T'].map((pack,i)=>({id:'plain-'+i,productId:'plain',name:'신규외용제',code:'',pack,quantity:1,supplier:'티제이팜',status:'확정',orderType:'manual',workDate:todayLocal()}));`);
+  assert.equal(first.run('insurancePriceMissing(state.orders[0])'),true);first.run('openMissingUnitPricesDialog()');assert.match(first.element('missing-unit-prices-list').innerHTML,/data-no-insurance-order="plain-0"/);assert.match(first.element('missing-unit-prices-list').innerHTML,/보험 Code 없음/);
+  assert.equal(first.run('setOrderNoInsurancePrice(state.orders[0],true)'),true);first.run('persistSupplierSettingsLocally()');assert.deepEqual(first.json('summarizeOrderPrices(state.orders)'),{total:0,unknown:1});assert.equal(first.run('orderHasNoInsurancePrice(state.orders[1])'),false);
+  const cold=app([...first.storage.entries()]);cold.run(`state.master=[normalizeProduct({id:'plain',name:'신규외용제',code:'',packs:['30T','300T']})];state.orders=[{id:'restored',productId:'plain',name:'신규외용제',code:'',pack:'30T',quantity:1,supplier:'티제이팜',status:'확정'}];`);
+  assert.equal(cold.run('orderHasNoInsurancePrice(state.orders[0])'),true);assert.deepEqual(cold.json('summarizeOrderPrices(state.orders)'),{total:0,unknown:0});cold.run('setOrderNoInsurancePrice(state.orders[0],false)');assert.equal(cold.run('insurancePriceMissing(state.orders[0])'),true);
+  const uncatalogued=app();uncatalogued.run(`state.master=[];state.orders=[{id:'new',name:'새로 추가한 무코드 품목',code:'',pack:'500T',quantity:1,supplier:'티제이팜'}];setOrderNoInsurancePrice(state.orders[0],true);`);assert.equal(uncatalogued.run('state.master[0].name'),'새로 추가한 무코드 품목');assert.equal(uncatalogued.run('orderHasNoInsurancePrice(state.orders[0])'),true);
+});
+
+test('보험 약가 없음 0.1.87: 도매가 106940는 보험가를 비운 채 주문 행으로 전달되어 캐시 없는 다른 창도 동일 합계',()=>{
+  const first=app();first.run(`state.syncConfig.anonKey='';state.master=[normalizeProduct({id:'noninsured',name:'신규검증정(B)',code:'',packs:['500T']})];state.orders=[{id:'purchase-order',productId:'noninsured',code:'',name:'신규검증정(B)',pack:'500T',quantity:1,supplier:'티제이팜',cartedAt:todayLocal(),cartedSupplier:'티제이팜',workDate:todayLocal(),status:'장바구니 담기 완료',orderType:'lowest_price',priceComparison:{protocol:1,successCount:4,failureCount:0,winner:'티제이팜',price:106940,code:'',pack:'500T',date:todayLocal()}}];setOrderNoInsurancePrice(state.orders[0],true);globalThis.row=orderToRow(state.orders[0]);globalThis.payload=JSON.parse(supplierSettingsRow().drug_name);`);
+  const row=first.json('row'),payload=first.json('payload');assert.match(row.status,/\[BUY:/);assert.equal(Object.hasOwn(row,'unit_price'),false);assert.equal(first.run('Object.keys(state.unitPrices).length'),0);
+  const second=app();second.context.payload=payload;second.context.row=row;second.run(`state.syncConfig.anonKey='';state.master=[normalizeProduct({id:'noninsured',name:'신규검증정(B)',code:'',packs:['500T']})];applySupplierSettingsPayload(payload,new Date().toISOString());state.orders=[remoteOrder(row,new Map())];`);
+  assert.deepEqual(second.json('summarizeOrderPrices(state.orders)'),{total:106940,unknown:0});assert.deepEqual(first.json('summarizeOrderPrices(state.orders)'),second.json('summarizeOrderPrices(state.orders)'));assert.equal(second.run('orderPrice(state.orders[0]).kind'),'wholesale');assert.equal(second.run(`storedComparisonPrice(state.orders[0])`),null);assert.equal(second.run(`unitPriceFor('', '500T')`),null);assert.doesNotMatch(second.run('state.orders[0].cartedSupplier'),/BUY/);
+  second.run(`selectedCartSupplier='티제이팜';cartListMode='completed';renderVendorCartGroups(state.orders);`);assert.match(second.element('vendor-cart-groups').innerHTML,/도매가 ₩106,940/);assert.doesNotMatch(second.element('vendor-cart-groups').innerHTML,/보험 약가 ₩106,940/);
+});
+
+test('보험 약가 없음 0.1.87: 기존 급여 약가 유지·명시적 확정만 비우고 원격 옛 약가 재유입 차단, 해제 후 숫자 저장 가능',()=>{
+  const {run,json,context}=app();run(`state.master=[normalizeProduct({id:'insured',name:'신규급여검증정',code:'123456789',packs:['30T','300T']})];state.orders=[{id:'insured-order',productId:'insured',name:'신규급여검증정',code:'123456789',pack:'30T',quantity:2,supplier:'신덕'}];state.unitPrices={'123456789|30T':{price:1000,date:todayLocal(),source:'수동'},'123456789|300T':{price:9000,date:todayLocal(),source:'수동'}};`);
+  assert.deepEqual(json('summarizeOrderPrices(state.orders)'),{total:2000,unknown:0});run(`setOrderNoInsurancePrice(state.orders[0],true);globalThis.payload=JSON.parse(supplierSettingsRow().drug_name);payload.unitPrices['123456789|30T']={price:1000,date:todayLocal(),source:'수동'};applySupplierSettingsPayload(payload,new Date().toISOString());`);
+  assert.equal(run(`unitPriceFor('123456789','30T')`),null);assert.equal(run(`unitPriceFor('123456789','300T').price`),9000);assert.equal(run('orderInsurancePrice(state.orders[0])'),null);assert.deepEqual(json('summarizeOrderPrices(state.orders)'),{total:0,unknown:0});run(`setOrderNoInsurancePrice(state.orders[0],false);saveProductInsurancePrice('123456789','30T','1200');`);assert.equal(run(`unitPriceFor('123456789','30T').price`),1200);assert.deepEqual(json('summarizeOrderPrices(state.orders)'),{total:2400,unknown:0});
+  const repaired=app();repaired.run(`setOrderNoInsurancePrice(state.orders[0],true);repairAselionCatalog();`);assert.equal(repaired.run(`unitPriceFor('693902650','30C')`),null);assert.equal(repaired.run(`unitPriceFor('693902650','300C').price`),53700);
+});
+
+test('도매가 이관 0.1.87: 서버에 살아 있는 동일 품목·규격·거래처만 기존 로컬 견적을 보강, 삭제·누락·타 규격은 재생성하지 않음',()=>{
+  const {run,json}=app();run(`state.orders=[{id:'quote',name:'신규검증정',code:'',pack:'500T',quantity:1,supplier:'티제이팜',status:'확정',workDate:todayLocal()}];rememberComparisonPrice(state.orders[0],{protocol:1,successCount:4,failureCount:0,winner:'티제이팜',price:106940,code:'',pack:'500T',date:todayLocal()});globalThis.saved=[];saveOrders=ids=>saved.push(ids);globalThis.row={id:'quote',drug_name:'신규검증정',unit:'500T',wholesaler:'티제이팜',status:'확정'};backfillSelectedPurchasePrices([{...row,deleted_at:'2027-01-01'}, {...row,id:'missing'}, {...row,unit:'30T'}]);`);
+  assert.equal(run('saved.length'),0);run('backfillSelectedPurchasePrices([row])');assert.deepEqual(json('saved'),[['quote']]);assert.equal(run('state.orders.length'),1);run(`row.status=orderToRow(state.orders[0]).status;backfillSelectedPurchasePrices([row]);`);assert.equal(run('saved.length'),1);
 });

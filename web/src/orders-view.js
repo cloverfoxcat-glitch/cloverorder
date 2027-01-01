@@ -309,7 +309,9 @@ function renderVendorCartGroups(orders) {
             quantity = Number(order.quantity) || 0;
           const unitPriceKey = normalizeUnitPriceKey(order.code, order.pack),
             priceEditor =
-              editingUnitPriceOrderId === order.id
+              orderHasNoInsurancePrice(order) || price?.kind === 'wholesale'
+                ? `<div class="cart-order-price-editor"><span class="cart-unit-price-display">${price ? `도매가 ₩${Number(price.price).toLocaleString('ko-KR')} × ${quantity} = ₩${(Number(price.price) * quantity).toLocaleString('ko-KR')}` : '비급여'}</span></div>`
+                : editingUnitPriceOrderId === order.id
                 ? `<div class="cart-order-price-editor is-editing"><span class="cart-price-currency" aria-hidden="true">₩</span><input id="unit-price-${escapeHtml(order.id)}" class="cart-unit-price-input" data-unit-price-order="${escapeHtml(order.id)}" type="number" min="0" step="1" inputmode="numeric" aria-label="${escapeHtml(order.name)} 보험 약가 입력" value="${storedPrice ? escapeHtml(storedPrice.price) : ''}" placeholder="보험 약가" ${unitPriceKey ? '' : 'disabled'} /></div>`
                 : `<div class="cart-order-price-editor"><button type="button" class="cart-unit-price-display ${price && Number(price.price) === 0 ? 'is-zero' : ''}" data-edit-unit-price="${escapeHtml(order.id)}" aria-label="${escapeHtml(order.name)} 보험 약가 편집" ${unitPriceKey ? '' : 'disabled'}>${price ? `보험 약가 ₩${Number(price.price).toLocaleString('ko-KR')} × ${quantity} = ₩${(Number(price.price) * quantity).toLocaleString('ko-KR')}` : '보험 약가 입력'}</button></div>`;
           const fullTitle = `${order.name} · ${order.pack}`;

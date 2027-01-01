@@ -278,6 +278,7 @@ function repairAselionCatalog() {
     saveManualWholesalerConfiguration(product, manualSupplier);
   const expectedPrices = {};
   for (const pack of packs) {
+    if (productHasNoInsurancePrice(product, pack)) continue;
     const match = String(pack)
       .normalize('NFKC')
       .trim()

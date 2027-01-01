@@ -39,6 +39,7 @@ function orderCanEnterCart(order) {
 }
 
 function orderInsurancePrice(order) {
+  if (orderHasNoInsurancePrice(order)) return null;
   const entry = unitPriceFor(order?.code, order?.pack);
   return entry && Number.isFinite(Number(entry.price)) ? Number(entry.price) : null;
 }

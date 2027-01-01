@@ -180,6 +180,7 @@ function bind() {
   $('product-supplier').oninput = () => {
     $('product-supplier').dataset.packSupplierEdited = 'true';
   };
+  $('product-insurance-none').onchange = () => { $('product-unit-price').disabled = !$('product-pack-scope').value || $('product-insurance-none').checked; };
   $('product-delete').onclick = () => deleteMasterProduct($('product-id').value);
   $('product-form').onsubmit = (e) => {
     e.preventDefault();
@@ -213,6 +214,8 @@ function bind() {
             : $('product-type').value,
           lowestPriceCompare: $('product-lowest-price-compare').checked,
           defaultContainer: $('product-default-container').value,
+          insurancePriceNone: $('product-insurance-none').checked,
+          insurancePriceCode: productCodeKey(previous.code),
           barcodes,
         },
       };
@@ -228,7 +231,7 @@ function bind() {
         persistSupplierSettingsLocally(new Date().toISOString());
         void syncSupplierSettingsToSupabase();
       }
-      saveProductInsurancePrice(previous.code, scope, $('product-unit-price').value);
+      saveProductInsurancePrice(previous.code, scope, $('product-insurance-none').checked ? '' : $('product-unit-price').value);
       for (const barcode of barcodes) saveBarcodePackMapping(barcode, scope);
       saveMaster([id]);
       $('product-dialog').close();

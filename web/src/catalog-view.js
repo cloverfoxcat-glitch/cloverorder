@@ -203,7 +203,7 @@ function renderMaster(force = false) {
       containerNames = { bottle: '병(B)', ptp: 'PTP(P)', any: '무관' },
       containers = (pack ? [pack] : p.packs).map(value =>
         `${value}: ${containerNames[packSettingsFor(p, value)?.defaultContainer] || '미지정'}`);
-    return `<article class="master-item" data-id="${escapeHtml(p.id)}"${pack ? ` data-pack="${escapeHtml(pack)}"` : ''}><div class="master-item-title"><div><strong>${escapeHtml(p.name)}${pack ? ` (${escapeHtml(pack)})` : ''}</strong><small>${escapeHtml(p.code || '보험 Code 미등록')}</small></div><div class="master-item-actions"><button type="button" class="text-button edit-product" data-id="${escapeHtml(p.id)}" data-pack="${escapeHtml(pack)}">상세 수정</button><button type="button" class="text-button danger-text delete-product" data-id="${escapeHtml(p.id)}">삭제</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(pack || p.packs.join(', ') || '미등록')}</p></div><div><span>주거래도매처</span><p>${escapeHtml(supplier || '미등록')}</p></div><div><span>제약사</span><p>${escapeHtml(p.manufacturer || '미등록')}</p></div><div><span>보험 약가</span><p>${!pack && p.packs.length ? '규격별 상세 확인' : price === null ? '미등록' : `${escapeHtml(price.toLocaleString('ko-KR'))}원`}</p></div><div class="master-item-wide"><span>Barcode/QR</span><p>${escapeHtml(barcodes.join(', ') || '미등록')}</p></div><div class="master-item-wide"><span>기본 용기(규격별)</span><p>${containers.length ? containers.map(escapeHtml).join('<br>') : '규격 미등록 · 용기 미지정'}</p></div><div><span>비교 설정</span><p>${(config?.lowestPriceCompare ?? p.lowestPriceCompare) ? '최저가 비교' : '미설정'}</p></div></div></article>`;
+    return `<article class="master-item" data-id="${escapeHtml(p.id)}"${pack ? ` data-pack="${escapeHtml(pack)}"` : ''}><div class="master-item-title"><div><strong>${escapeHtml(p.name)}${pack ? ` (${escapeHtml(pack)})` : ''}</strong><small>${escapeHtml(p.code || '보험 Code 미등록')}</small></div><div class="master-item-actions"><button type="button" class="text-button edit-product" data-id="${escapeHtml(p.id)}" data-pack="${escapeHtml(pack)}">상세 수정</button><button type="button" class="text-button danger-text delete-product" data-id="${escapeHtml(p.id)}">삭제</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(pack || p.packs.join(', ') || '미등록')}</p></div><div><span>주거래도매처</span><p>${escapeHtml(supplier || '미등록')}</p></div><div><span>제약사</span><p>${escapeHtml(p.manufacturer || '미등록')}</p></div><div><span>보험 약가</span><p>${!pack && p.packs.length ? '규격별 상세 확인' : productHasNoInsurancePrice(p, pack) ? '없음(비급여/일반)' : price === null ? '미등록' : `${escapeHtml(price.toLocaleString('ko-KR'))}원`}</p></div><div class="master-item-wide"><span>Barcode/QR</span><p>${escapeHtml(barcodes.join(', ') || '미등록')}</p></div><div class="master-item-wide"><span>기본 용기(규격별)</span><p>${containers.length ? containers.map(escapeHtml).join('<br>') : '규격 미등록 · 용기 미지정'}</p></div><div><span>비교 설정</span><p>${(config?.lowestPriceCompare ?? p.lowestPriceCompare) ? '최저가 비교' : '미설정'}</p></div></div></article>`;
   }).join('');
   $('master-rows').innerHTML = cards
     ? `<div class="master-results-grid">${cards}</div>`
@@ -344,7 +344,9 @@ function openProduct(id = '', pack = '') {
   for (const field of ['product-code', 'product-manufacturer', 'product-packs'])
     $(field).disabled = !!scopedPack;
   $('product-name').disabled = false;
-  $('product-unit-price').disabled = !scopedPack;
+  $('product-insurance-none').disabled = !scopedPack;
+  $('product-insurance-none').checked = productHasNoInsurancePrice(p, scopedPack);
+  $('product-unit-price').disabled = !scopedPack || productHasNoInsurancePrice(p, scopedPack);
   $('product-default-container').disabled = !scopedPack;
   $('product-default-container').value = config?.defaultContainer || '';
   $('product-default-container').title = scopedPack ? '이 포장 수량에 사용할 기본 용기' : '약품 설정에서 규격별 상세 수정을 눌러 지정해주세요.';
@@ -358,7 +360,7 @@ function openProduct(id = '', pack = '') {
     $('product-lowest-price-compare').checked = config?.lowestPriceCompare ?? p.lowestPriceCompare;
     $('product-supplier').value = config?.supplier ?? p.supplier;
     $('product-unit-price').value = scopedPack
-      ? (positiveInsurancePrice(unitPriceFor(p.code, scopedPack)?.price) ?? '')
+      ? (productHasNoInsurancePrice(p, scopedPack) ? '' : positiveInsurancePrice(unitPriceFor(p.code, scopedPack)?.price) ?? '')
       : '';
   }
   $('product-supplier').dataset.originalSupplier = $('product-supplier').value;
