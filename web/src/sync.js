@@ -1178,6 +1178,9 @@ function saveSyncConfig() {
     syncStatus('연결 중…');
   }
   if (roomChanged) {
+    state.supplierFinance = loadSupplierFinance(config.roomKey);
+    state.monthOrders = [];
+    state.monthOrdersKey = '';
     state.master = loadMasterForRoom(config.roomKey);
     state.orders = loadLocalOrders(config.roomKey, state.orderTombstones);
     state.syncPendingOrders = new Set(

@@ -4,6 +4,11 @@ function bind() {
   bindCompositionGuards();
   document.addEventListener('keydown', handleDesktopBarcodeKeydown);
   window.addEventListener('storage', (event) => {
+    if (event.key === supplierFinanceKey(state.syncConfig.roomKey)) {
+      mergeSupplierFinance(loadSupplierFinance(state.syncConfig.roomKey));
+      renderVendorCartGroups(readyCartOrders());
+      return;
+    }
     if (event.key === `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`) {
       try {
         const signature = value => (JSON.parse(value || '{}').pending || []).map(row => [row.order?.id, row.revision]);
@@ -54,6 +59,7 @@ function bind() {
   bindCartHistory();
   bindCartOrderSearch();
   applyDeviceMode();
+  $('finance-settings-open').onclick = openSupplierFinanceSettings;
   $('settings-open').onclick = () => {
     $('supabase-url').value = state.syncConfig.url;
     $('supabase-key').value = state.syncConfig.anonKey;

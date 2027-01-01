@@ -155,6 +155,7 @@ const state = {
   manualWholesalers: loadManualWholesalers(),
   supplierRules: loadSupplierRules(),
   supplierPriority: loadSupplierPriority(),
+  supplierFinance: loadSupplierFinance(initialSyncConfig.roomKey),
   supplierPriorityQueue: Promise.resolve(),
   duplicatePending: null,
   duplicateQueue: loadIncomingOrderQueue(initialSyncConfig.roomKey),

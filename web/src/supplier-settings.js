@@ -421,6 +421,7 @@ function supplierSettingsRow() {
       type: SUPPLIER_SETTINGS_MARKER,
       supplierPriority: enabledSupplierPriority(),
       supplierRules: normalizeSupplierRules(state.supplierRules),
+      ...(Object.values(state.supplierFinance || {}).some(entries => Object.keys(entries).length) ? { supplierFinance: normalizeSupplierFinance(state.supplierFinance) } : {}),
       supplierRuleStates: readSupplierRuleStates(state.supplierRules),
       barcodePacks: normalizeBarcodePackMap(state.barcodePacks),
       barcodePackVerified: normalizeBarcodePackVerified(
@@ -511,6 +512,7 @@ function decodeSupplierSettingsRow(row) {
 
 function applySupplierSettingsPayload(payload, updatedAt) {
   if (!payload || typeof payload !== 'object') return false;
+  mergeSupplierFinance(payload.supplierFinance);
   state.supplierPriority = normalizeSupplierPriority(payload.supplierPriority);
   state.supplierRules = mergeSyncedSupplierRules(payload).rules;
   if (Object.hasOwn(payload, 'supplierMatchMappings'))
@@ -578,7 +580,10 @@ async function syncSupplierSettingsToSupabase() {
         .eq('id', SUPPLIER_SETTINGS_PRODUCT_ID).eq('room_key', roomKey).maybeSingle();
       if (readError) throw readError;
       if (state.syncClient !== client || state.syncConfig.roomKey !== roomKey) return false;
-      state.supplierRules = mergeSyncedSupplierRules(decodeSupplierSettingsRow(latest) || {}).rules;
+      const latestPayload = decodeSupplierSettingsRow(latest) || {};
+      const financeMerge = mergeSupplierFinance(latestPayload.supplierFinance);
+      if (financeMerge.changed) renderVendorCartGroups(readyCartOrders());
+      state.supplierRules = mergeSyncedSupplierRules(latestPayload).rules;
       localStorage.setItem(SUPPLIER_RULES_KEY, JSON.stringify(state.supplierRules));
       renderSupplierRules();
       const sent = supplierSettingsRow();
@@ -615,6 +620,9 @@ async function reconcileSupplierSettingsRow(row) {
     return;
   }
   const remote = decodeSupplierSettingsRow(row) || {};
+  const financeMerge = mergeSupplierFinance(remote.supplierFinance);
+  if (financeMerge.changed) renderVendorCartGroups(readyCartOrders());
+  if (financeMerge.needsWriteBack) void syncSupplierSettingsToSupabase();
   const mergedRules = mergeSyncedSupplierRules(remote);
   state.supplierRules = mergedRules.rules;
   localStorage.setItem(SUPPLIER_RULES_KEY, JSON.stringify(state.supplierRules));

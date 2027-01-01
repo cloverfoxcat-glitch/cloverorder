@@ -76,6 +76,7 @@ function appendCartHistory(order, supplier, status, detail, quantity = order?.qu
 }
 
 function renderCartHistory() {
+  renderSupplierFinanceSummary();
   const fromInput = $('history-date-from'),
     toInput = $('history-date-to'),
     supplierInput = $('history-supplier'),
