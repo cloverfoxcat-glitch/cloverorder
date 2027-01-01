@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.83')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.84')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1250,4 +1250,15 @@ test('약품 설정 0.1.83: 카드의 삭제·제약사·Barcode/QR·규격별 �
   assert.doesNotMatch(html,/NaN원|undefined원|Infinity원/);assert.match(html,/보험 약가<\/span><p>미등록/);assert.match(html,/5,000원/);
   assert.match(html,/제약사&lt;검증&gt;/);assert.match(html,/SCOPED-30/);assert.match(html,/8801234567890/);assert.match(html,/QR&amp;검증/);assert.match(html,/Barcode\/QR/);assert.match(html,/30T: PTP\(P\)/);assert.match(html,/300T: 병\(B\)/);
   assert.equal((html.match(/class="text-button danger-text delete-product"/g)||[]).length,3);assert.match(html,/master-results-grid/);
+});
+
+
+test('공통 약품명 0.1.84: 웹 검색·매칭은 M/DUO/+/ER 동치, 표시명·기존 코드 우선·제형 유지',()=>{
+  const {run,json,element}=app();
+  run(`state.master=[normalizeProduct({id:'m',name:'동치검증M서방정 10/1000mg',code:'123456789',packs:['30T']}),normalizeProduct({id:'duo',name:'동치검증DUO정',packs:['30T']}),normalizeProduct({id:'plus',name:'동치검증+정',packs:['30T']}),normalizeProduct({id:'er',name:'동치검증ER정',packs:['30T']})];globalThis.namesBefore=JSON.stringify(state.master.map(p=>p.name));`);
+  for(const [query,id] of [['동치검증엠서방정10/1000mg','m'],['동치검증듀오정','duo'],['동치검증플러스정','plus'],['동치검증이알정','er']]){
+    assert.equal(run(`resolveProductMatch({name:${JSON.stringify(query)}}).product.id`),id);element('master-search').value=query;run('renderMaster(true)');assert.match(element('master-rows').innerHTML,new RegExp('data-id="'+id+'"'));
+  }
+  assert.equal(run(`resolveProductMatch({name:'동치검증정'}).product`),null);assert.equal(run(`resolveProductMatch({code:'123456789',name:'다른 이름'}).product.id`),'m');assert.equal(run('JSON.stringify(state.master.map(p=>p.name))===namesBefore'),true);
+  assert.deepEqual(json(`globalThis.CloverOrderMatcher.medicineNames.fallbackQueries('동치검증엠서방정')`),['동치검증엠서방정','동치검증M서방정','동치검증']);
 });

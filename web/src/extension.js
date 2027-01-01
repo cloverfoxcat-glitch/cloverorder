@@ -180,11 +180,11 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   }
   const needsUpgrade = ready.filter(order => orderNeedsLowestPriceCompare(order) && state.extensionCommonComparisonProtocol !== 1);
   if (needsUpgrade.length) {
-    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.83가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
+    for (const order of needsUpgrade) { order.extensionMessage = '4곳 공통 비교는 확장 0.1.84가 필요합니다. 기존 확장에 덮어쓰기 후 다시 로드하고 앱을 새로고침해주세요.'; order.status = '거래처 확인 필요'; }
     saveOrders(needsUpgrade.map(order => order.id));
     ready = ready.filter(order => !needsUpgrade.includes(order));
     refreshOrders();
-    if (!ready.length) return toast('최저가 비교용 확장 0.1.83를 적용해주세요.');
+    if (!ready.length) return toast('최저가 비교용 확장 0.1.84를 적용해주세요.');
   }
   if (!preserveStockOffers) {
     let changed = false;
@@ -283,7 +283,7 @@ async function stopCartQueue(){
   if(cartPreparation){cartPreparation.cancelled=true;cartPreparation=null;preparingCartOrders.clear();}
   cartStopPending=true;renderCartProgress();
   try{
-    if(!state.extensionQueueControlProtocol){toast('큐 중지는 확장 0.1.83 적용 후 사용할 수 있습니다. 준비 중 작업은 취소했습니다.');return;}
+    if(!state.extensionQueueControlProtocol){toast('큐 중지는 확장 0.1.84 적용 후 사용할 수 있습니다. 준비 중 작업은 취소했습니다.');return;}
     const requestId=crypto.randomUUID(),result=await new Promise(resolve=>{
       const timer=setTimeout(()=>{pendingCartDiagnostics.delete(requestId);resolve({ok:false,error:'중지 응답 시간초과 · 담김 확인 전 재실행하지 마세요.'});},8000);
       pendingCartDiagnostics.set(requestId,result=>{clearTimeout(timer);resolve(result);});
@@ -1321,7 +1321,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'catalog-cards-0.1.83',
+    webBuild: 'name-equivalence-0.1.84',
     shippingNote: tjpShippingNote(order),
     comparisonDiagnostics: sanitizeCartDiagnostic(comparisonDiagnosticsFor(order)),
     extensionVersion: state.extensionVersion || '미연결',

@@ -14,6 +14,7 @@
   let activeRun=null;
   class VendorQueueStopped extends Error {constructor(){super('사용자 중지 · 담기 동작 차단');this.name='VendorQueueStopped';}}
   function assertRunActive(message=activeRun){if(message&&(cancelledJobs.has(message.jobId)||message.comparisonExpired))throw new VendorQueueStopped();}
+  let activeChungoneProbe=null;
   let activeTjpConfirmScope=null;
   function tjpConfirmControl(scope,action){window.postMessage({source:'cloverorder-tjp-confirm-control',token:scope.token,itemId:scope.itemId,action},location.origin);}
   async function withTjpCartConfirm(message,order,add){
@@ -46,6 +47,7 @@
     if(capture)capture.signal.then(message=>{if(activeDialogCapture!==capture)return;clearTimeout(timer);reject(new PageDialogInterrupt(message));});
   });
   const dialogListener=event=>{
+    if(event.source===window&&event.origin===location.origin&&event.data?.source==='cloverorder-chungone-search'){if(activeChungoneProbe?.token===event.data.token)Object.assign(activeChungoneProbe,event.data);return;}
     if(event.source===window&&event.origin===location.origin&&event.data?.source==='cloverorder-tjp-confirm-status'){
       const data=event.data,scope=activeTjpConfirmScope;
       if(!scope||data.token!==scope.token||String(data.itemId)!==scope.itemId)return;
@@ -89,16 +91,16 @@
   }
   const normalize = value => String(value || '').toLocaleLowerCase('ko').replace(/[\s\-_,./()[\]]/g, '');
   function medicineNameVariants(value) {
-    const original=String(value||'').trim();if(!original)return [];
-    const variants=new Set([original]);
-    const add=(pattern,replacement)=>{for(const name of [...variants]){const next=name.replace(pattern,replacement);if(next!==name)variants.add(next);}};
-    add(/([가-힣])엠(?=[가-힣\d\s]|$)/g,'$1M');add(/([가-힣])M(?=[가-힣\d\s]|$)/gi,'$1엠');
-    add(/에스알/gi,'SR');add(/sr/gi,'에스알');
-    add(/연질캡슐(?=$|\s|\d)/i,'연질C');add(/연질c(?=$|\s|\d)/i,'연질캡슐');
+    const variants=new Set(Matcher.medicineNames.variants(value));
+    for(const name of [...variants]){
+      variants.add(name.replace(/연질캡슐(?=$|\s|\d)/i,'연질C'));
+      variants.add(name.replace(/연질c(?=$|\s|\d)/i,'연질캡슐'));
+    }
     return [...variants];
   }
+  const nameKey=value=>normalize(Matcher.medicineNames.toKorean(value));
   function orderNameTerms(order) {
-    return [...new Set([order?.name,...(order?.aliases||[])].flatMap(medicineNameVariants).map(normalize).filter(name=>name.length>=2))];
+    return [...new Set([order?.name,...(order?.aliases||[])].flatMap(medicineNameVariants).map(nameKey).filter(name=>name.length>=2))];
   }
   const normalizeInsuranceCode = value => String(value||'').normalize('NFKC').replace(/\D/g,'').replace(/^0+(?=\d)/,'');
   function query(selector, root = document) {
@@ -133,7 +135,7 @@
     while(Date.now()<until){
       const matches=[...document.querySelectorAll(selector)],signature=matches.map(el=>(el.innerText||el.textContent||'').trim()).join('\n');
       stable=signature&&signature===lastSignature?stable+1:0;
-      const result=matches.find(el=>normalize(el.textContent).includes(normalize(name)));
+      const result=matches.find(el=>nameKey(el.textContent).includes(nameKey(name)));
       if(result&&signature!==previousSignature&&stable>=2)return result;
       lastSignature=signature;await sleep(200);
     }
@@ -148,14 +150,14 @@
   function drugNameSearchTerms(name) {
     const names=(typeof name==='object'&&name?[name.name,...(name.aliases||[])]:[name]).flatMap(medicineNameVariants),terms=[];
     const formPattern=/(?:캡슐제|캡슐|정제|정|산제|산|시럽|액제|액|주사제|주사|주|연고|크림|패치)$/i;
-    const pronunciations=[['HCT','에이치씨티'],['DUO','듀오'],['LC','엘씨'],['D','디'],['B','비']];
+    const legacy={HCT:'에이치씨티',LC:'엘씨',B:'비'};
     for(const value of names){
       const original=String(value||'').trim(),compact=original.replace(/\s+/g,'');if(!compact)continue;
       const numberAt=compact.search(/\d/),withoutStrength=numberAt>0?compact.slice(0,numberAt):compact;
       const cleanCore=withoutStrength.replace(formPattern,'');
-      const translated=cleanCore.replace(/HCT|DUO|LC|[DB]/gi,token=>pronunciations.find(([latin])=>latin===token.toUpperCase())?.[1]||token);
-      const latin=cleanCore.replace(/에이치씨티|듀오|엘씨|디|비/g,(token)=>({'에이치씨티':'HCT','듀오':'DUO','엘씨':'LC','디':'D','비':'B'}[token]));
-      const koreanCore=cleanCore.replace(/(?:에이치씨티|엘씨|듀오|디|비|[A-Z0-9]+)$/i,'').replace(formPattern,'');
+      const translated=Matcher.medicineNames.toKorean(cleanCore).replace(/(?:HCT|LC|B)$/i,token=>legacy[token.toUpperCase()]);
+      const latin=Matcher.medicineNames.toLatin(cleanCore).replace(/(?:에이치씨티|엘씨|비)$/,(token)=>({'에이치씨티':'HCT','엘씨':'LC','비':'B'}[token]));
+      const koreanCore=Matcher.medicineNames.fallbackQueries(withoutStrength).at(-1)||cleanCore.replace(/(?:에이치씨티|엘씨|HCT|LC)$/i,'').replace(formPattern,'');
       terms.push(original,compact,withoutStrength,cleanCore,translated,latin,koreanCore);
     }
     return [...new Set(terms.flatMap(medicineNameVariants).map(term=>String(term||'').trim()).filter(term=>Array.from(term).length>=2))];
@@ -166,8 +168,8 @@
   function sanitizeSupplierSearchTerm(value) {
     // Keep decimal medicine strengths intact while still letting the shared
     // sanitizer remove all other punctuation.
-    const protectedValue=String(value??'').normalize('NFKC').replace(/(?<=\d)\.(?=\d)/g,'CLOVERDECIMALPOINTTOKEN');
-    return Matcher.sanitize(protectedValue).replace(/CLOVERDECIMALPOINTTOKEN/g,'.');
+    const protectedValue=String(value??'').normalize('NFKC').replace(/(?<=\d)\.(?=\d)/g,'CLOVERDECIMALPOINTTOKEN').replace(/\+/g,'CLOVERPLUSTOKEN');
+    return Matcher.sanitize(protectedValue).replace(/CLOVERDECIMALPOINTTOKEN/g,'.').replace(/CLOVERPLUSTOKEN/g,'+');
   }
   function pureProductCore(value) {
     return String(value||'').normalize('NFKC')
@@ -181,6 +183,8 @@
   }
   function orderedSupplierSearchTerms(order,customTerms=null) {
     const rawNames=[order?.name,...(order?.aliases||[])],manualTerms=[order?.manualSearchTerm,...(customTerms||[])].filter(Boolean),codeTerm=order?.commonComparison&&!Matcher.comparison.validCode(order.code)?'':normalizeInsuranceCode(order?.code);
+    const equivalence=Matcher.medicineNames.fallbackQueries(order?.name);
+    if(equivalence.length)return [...new Set([...(codeTerm?[codeTerm]:[]),...equivalence,...manualTerms].map(sanitizeSupplierSearchTerm).filter(Boolean))];
     const basic=[...rawNames,...manualTerms].map(sanitizeSupplierSearchTerm).filter(Boolean);
     const withoutDose=rawNames.map(value=>String(value||'').normalize('NFKC')
       .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)|\{[^}]*(?:\}|$)/g,' ')
@@ -465,7 +469,7 @@
     return korean>=2||english>=3;
   }
   function tjpCanonical(value) {
-    return String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');
+    return Matcher.medicineNames.toKorean(value).toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu,'');
   }
   function tjpNameBase(value) {
     return tjpCanonical(String(value||'').normalize('NFKC').replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g,' ')
@@ -668,7 +672,7 @@
     return row[right.length];
   }
   function tjpNameScore(productName,order) {
-    const product=normalize(productName);if(!product)return 0;
+    const product=nameKey(productName);if(!product)return 0;
     const names=orderNameTerms(order);
     return names.reduce((best,name)=>{
       if(name===product)return 1;
@@ -703,7 +707,7 @@
     const deadline=Date.now()+timeoutMs;
     while(Date.now()<deadline){
       const name=query('#ItemName'),quantity=query('#setPqty');
-      const selectedName=normalize(valueOf(name)),targetName=normalize(expectedName);
+      const selectedName=nameKey(valueOf(name)),targetName=nameKey(expectedName);
       const nameMatches=selectedName&&(selectedName===targetName||selectedName.includes(targetName)||targetName.includes(selectedName));
       if(name&&quantity&&visible(name)&&visible(quantity)&&nameMatches&&String(valueOf(quantity)).trim())return {name,quantity};
       await sleep(120);
@@ -812,7 +816,7 @@
       .map(match=>`${String(match[1]).replace(',','.')}${units[match[2].toLocaleLowerCase('en')]||match[2].toLocaleLowerCase('en')}`))].sort().join('|');
   }
   function externalProductNameBase(value) {
-    return normalize(String(value||'').normalize('NFKC').replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g,' ')
+    return nameKey(String(value||'').normalize('NFKC').replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g,' ')
       .replace(/\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l)(?![a-z])/gi,' '));
   }
   function baekjeExternalUnitMatch(item,order) {
@@ -1046,7 +1050,7 @@
     const tbody=info.table.querySelector('tbody');
     if(!tbody||!visible(tbody))return false;
     const text=tbody.innerText||tbody.textContent||'';
-    return /검색된\s*결과가\s*없|검색\s*결과가\s*없|해당\s*상품이\s*없|조회된\s*상품이\s*없/i.test(text);
+    return /검색된\s*결과가\s*없|검색\s*결과가\s*없|해당\s*상품이\s*없|조회된\s*상품이\s*없|(?:검색|조회)(?:된)?\s*(?:결과|상품|데이터)(?:가|이)?\s*없/i.test(text);
   }
   function baekjeSearchDebugInfo() {
     const docs=baekjeDocuments();
@@ -1199,57 +1203,71 @@
     return rows.some(row=>{
       const cells=[...row.querySelectorAll('td')],rowCode=(textOf(cells[2]).match(/\d+/g)||[]).join('');
       if(code&&rowCode===code)return true;
-      const rowName=normalize(textOf(cells[1]));
+      const rowName=nameKey(textOf(cells[1]));
       return names.some(name=>name===rowName||name.includes(rowName)||rowName.includes(name));
     });
   }
-  function hasEmptyProductMessage(rows) { return /no\s*data\.?|해당\s*상품이\s*없|검색\s*결과가\s*없|검색된\s*상품이\s*없|조회된\s*상품이\s*없/i.test(rows.map(row=>row.innerText||row.textContent||'').join('\n')); }
+  function hasEmptyProductMessage(rows) { return /no\s*data\.?|해당\s*상품이\s*없|검색\s*결과가\s*없|검색된\s*상품이\s*없|조회된\s*상품이\s*없|(?:검색|조회)(?:된)?\s*(?:결과|상품|데이터)(?:가|이)?\s*없/i.test(rows.map(row=>row.innerText||row.textContent||'').join('\n')); }
   function chungoneStock(row) {
     const cell=[...row.querySelectorAll('td')].find(td=>/재고|stock|inven/i.test(String(td.className||'')))||row.querySelector('[data-stock],[class*="stock"],[class*="inven"],[class*="재고"]');
     if(!cell)return null;
     return parseSupplierStock(textOf(cell));
   }
+  async function beginChungoneProbe(term) {
+    let timer;try{
+      const response=await Promise.race([chrome.runtime.sendMessage({type:'ARM_CHUNGONE_SEARCH_PROBE',term}),new Promise(resolve=>{timer=setTimeout(()=>resolve(null),800);})]);
+      return response?.ok&&response.token?{token:response.token,started:false,completed:false}:null;
+    }finally{clearTimeout(timer);}
+  }
   async function searchChungone(name,order,byCode=false) {
     const nameField=query('#s_c11_med_nm'),companyField=query('#s_w11_mk_ven_nm'),codeField=query('#s_w11_med_cd'),button=query('#search_form .search-button');
     if(!nameField||!button||!visible(button)||button.disabled)throw new Error('청원양행 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
-    const previous=chungoneSignature(),root=chungoneSearchTable()||document.body,observer=observeMutations(root),separateCode=byCode&&codeField&&visible(codeField)&&!codeField.disabled;
+    const submitted=byCode?String(name).replace(/\D/g,''):cleanChungoneSearchTerm(name),separateCode=byCode&&codeField&&visible(codeField)&&!codeField.disabled;
     if(companyField)setField(companyField,'');
-    if(codeField)setField(codeField,separateCode?String(name).replace(/\D/g,''):'');
-    setField(nameField,separateCode?'':byCode?String(name).replace(/\D/g,''):cleanChungoneSearchTerm(name));button.click();
+    if(codeField)setField(codeField,separateCode?submitted:'');
+    setField(nameField,separateCode?'':submitted);
+    const probe=await beginChungoneProbe(submitted);activeChungoneProbe=probe;
+    const previous=chungoneSignature(),table=chungoneSearchTable(),root=table?.parentElement||table||document.body,observer=observeMutations(root);
     const started=Date.now(),deadline=started+20000;let last=null,stableSince=0,sawLoading=false;
     try{
+      assertRunActive();button.click();
       while(Date.now()<deadline){
-        const signature=chungoneSignature(),rows=chungoneRows().filter(visible),loading=vendorPageLoading();
+        const currentTable=chungoneSearchTable(),signature=chungoneSignature(),raw=chungoneRows().filter(visible),rows=raw.filter(row=>!hasEmptyProductMessage([row])),loading=vendorPageLoading()||!!(probe?.started&&!probe.completed);
+        const response=probe?.completed&&probe.status>=200&&probe.status<300;
+        if(probe?.completed&&(!response||probe.loginRequired||!probe.hasBody&&(rows.length||!currentTable)))throw new Error(probe.loginRequired?'[청원양행] 로그인이 필요합니다.':'청원양행 읽기 실패 · 검색 응답 오류 또는 빈 화면');
+        if(response&&!currentTable)throw new Error('청원양행 읽기 실패 · 검색 표가 없는 빈 화면');
+        if(response&&rows.length&&rows.every(row=>!textOf(row.querySelectorAll?.('td')?.[1])))throw new Error('청원양행 읽기 실패 · 로딩 행 텍스트 없음');
         if(loading){sawLoading=true;stableSince=0;}
         else if(signature!==last||!stableSince)stableSince=Date.now();
-        const stable=!loading&&stableSince&&Date.now()-stableSince>=500;
-        const safe=rows.length&&matchChungoneRows(rows,order).item;
-        // Exact code+pack still needs a refreshed search cycle; stale rows are not zero results.
-        if(stable&&safe&&(signature!==previous||observer.changed||sawLoading)&&Date.now()-started>=800)return {rows,matched:true};
-        if(stable&&(signature!==previous||observer.changed||sawLoading))return {rows,matched:false,empty:hasEmptyProductMessage(rows)};
+        const stable=!loading&&stableSince&&Date.now()-stableSince>=500,fresh=response&&rows.length===0||signature!==previous||observer.changed||sawLoading;
+        if(stable&&fresh&&currentTable)return {rows,matched:false,empty:rows.length===0};
         last=signature;await sleep(150);
       }
       throw new Error('청원양행 상품조회 결과 로딩 시간이 초과되었습니다. 이전 행을 검색 0건으로 처리하지 않았습니다.');
-    }finally{observer.disconnect();}
+    }finally{
+      observer.disconnect();if(probe)window.postMessage({source:'cloverorder-chungone-search-control',token:probe.token},location.origin);
+      if(activeChungoneProbe===probe)activeChungoneProbe=null;
+    }
   }
   function cleanChungoneSearchTerm(value) {
     return sanitizeSupplierSearchTerm(value);
   }
   function chungoneSearchTerms(order) {
-    const staged=orderedSupplierSearchTerms(order);
-    // Chungone's catalogue commonly concatenates the medicine name and
-    // strength without spaces. Try compact forms as well, then ensure the
-    // formulation-stripped core names are present as short fallbacks.
-    const compact=[...staged,...drugNameSearchTerms(order)].map(term=>sanitizeSupplierSearchTerm(term).replace(/\s+/g,''));
-    const codeTerm=normalizeInsuranceCode(order?.code);
-    return [...new Set([...(codeTerm?[codeTerm]:[]),...compact,...staged].filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))))];
+    const equivalence=Matcher.medicineNames.fallbackQueries(order?.name),code=normalizeInsuranceCode(order?.code);
+    if(equivalence.length)return [...new Set([...(code?[code]:[]),...equivalence].map(sanitizeSupplierSearchTerm).filter(Boolean))];
+    const staged=orderedSupplierSearchTerms(order),compact=[...staged,...drugNameSearchTerms(order)].map(term=>sanitizeSupplierSearchTerm(term).replace(/\s+/g,''));
+    return [...new Set([...(code?[code]:[]),...compact,...staged].filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))))];
   }
   function matchChungoneRows(rows,order) {
     const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')],name=textOf(cells[1]),pack=preferredPackSpecification(textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),name),codes=chungoneRowInsuranceCodes(row);return {row,company:textOf(cells[0]),name,pack,code:codes[0]||'',codes,stock:chungoneStock(row)};}).filter(item=>visible(item.row));
-    const saved=savedMatchForOrder(items.map(item=>({...item,pack:preferredPackSpecification(textOf(item.row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),item.name)})),order);if(saved)return {item:saved,method:'저장된 도매상 매칭',outOfStock:saved.stock===0};
+    const strictAlias=Matcher.medicineNames.hasAlias(order.name);
+    if(strictAlias&&!normalizeInsuranceCode(order.code))return {error:'기준가코드 미등록: 동치명 보조 검색 결과는 기준가코드 확인 후 선택합니다.'};
+    const equivalent=item=>Matcher.comparison.name(item.name,item.pack)===Matcher.comparison.name(order.name,order.pack);
+    const saved=savedMatchForOrder(items.map(item=>({...item,pack:preferredPackSpecification(textOf(item.row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),item.name)})),order);if(saved&&(!strictAlias||equivalent(saved)))return {item:saved,method:'저장된 도매상 매칭',outOfStock:saved.stock===0};
     const code=normalizeInsuranceCode(order.code);
     const conforms=item=>baekjeStrengthMatches(item,order)&&(orderPackMatches(item.pack,order,item.code)||orderPackMatches(item.name,order,item.code));
-    const exact=code?items.filter(item=>item.codes.includes(code)):[];
+    const coded=code?items.filter(item=>item.codes.includes(code)):[],exact=coded.filter(item=>!strictAlias||equivalent(item));
+    if(strictAlias&&coded.length&&!exact.length)return {error:'동치 약품명·함량 불일치: 기준가코드 일치 행의 약품명·함량을 확인해주세요.'};
     const exactChoice=chooseExactCodeRows(exact,order,'청원양행',item=>orderPackMatches(item.pack,order,code)||unitPackCodeMatch({...item,code},order,exact.length));
     if(exactChoice?.item)return {item:exactChoice.item,method:'보험코드·함량·규격',outOfStock:!!exactChoice.outOfStock,selectionReason:exactChoice.selectionReason};
     if(exactChoice?.error)return exactChoice;
@@ -2073,7 +2091,7 @@
     const cells=[...row.querySelectorAll(':scope > td')];if(cells.length<3)return false;
     const code=normalizeInsuranceCode(textOf(cells[0])),wantedCode=normalizeInsuranceCode(order.code);
     if(wantedCode)return code===wantedCode;
-    const name=normalize(textOf(cells[2])),wantedNames=orderNameTerms(order);
+    const name=nameKey(textOf(cells[2])),wantedNames=orderNameTerms(order);
     return wantedNames.some(wanted=>wanted===name||wanted.includes(name)||name.includes(wanted));
   }
   class UpharmSearchChanged extends Error {constructor(message){super(`신덕 검색 응답 순서 오류 · ${message}`);}}
@@ -2146,7 +2164,7 @@
     const validRows=info.rows.filter(row=>row.querySelectorAll(':scope > td').length>=9);
     const expectedCode=normalizeInsuranceCode(order.code),hasCode=/^\d{6,}$/.test(expectedCode),codeRows=hasCode?validRows.filter(row=>normalizeInsuranceCode(textOf(row.querySelectorAll(':scope > td')[codeIndex]))===expectedCode):[];
     const nameTerms=orderNameTerms(order);
-    const nameRows=validRows.filter(row=>{const cells=[...row.querySelectorAll(':scope > td')],rowCode=normalizeInsuranceCode(textOf(cells[codeIndex])),rowName=normalize(textOf(cells[nameIndex]));return (!hasCode||rowCode===expectedCode)&&nameTerms.some(term=>term===rowName||term.includes(rowName)||rowName.includes(term));});
+    const nameRows=validRows.filter(row=>{const cells=[...row.querySelectorAll(':scope > td')],rowCode=normalizeInsuranceCode(textOf(cells[codeIndex])),rowName=nameKey(textOf(cells[nameIndex]));return (!hasCode||rowCode===expectedCode)&&nameTerms.some(term=>term===rowName||term.includes(rowName)||rowName.includes(term));});
     const nameCandidates=hasCode?(codeRows.length?codeRows:nameRows):nameRows;
     const stockOf=row=>parseSupplierStock(textOf(row.querySelector(':scope > td:nth-child(7)')));
     const manualMapping=order.manualMapping;

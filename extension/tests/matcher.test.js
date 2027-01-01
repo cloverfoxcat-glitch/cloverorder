@@ -20,7 +20,7 @@ function wholesaleMatcher(overrides={}) {
     ...overrides,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'wholesale-content.js'), 'utf8');
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),withTjpCartConfirm,waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,matchGeopharmRows,readGeoComparisonDetail,saveGeoComparisonQuote,geoComparisonDetailSnapshot,searchChungone,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.testMatcher={inside:code=>eval(code),withTjpCartConfirm,matchChungoneRows,chungoneSearchTerms,waitForTjpSearch,waitForTjpOverlayClear,searchTjpProducts,matchTjpProduct,matchBaekjeRows,extractUnitPrice,matchingUpharmRows,assertUpharmRequestedPack,chooseExactCodeRows,orderPackMatches,parseSupplierStock,upharmSearchTerms,searchOrderRows,report,rearmDialogCapture,visibleVendorAlertText,waitForGeoList,waitForBaekjeResults,searchBaekjeComparison,matchGeopharmRows,readGeoComparisonDetail,saveGeoComparisonQuote,geoComparisonDetailSnapshot,searchChungone,runBaekjeQueue,runChungoneQueue,runTjpQueueNow,tjpSearchControls,tjpVerifiedIdle,tjpFreshResponse,tjpCanUseRenderedEmpty,assertTjpSearchResponse,setRunner:runner=>{runQueue=runner;vendorLoginCheck=()=>({loginRequired:false});},getCapture:()=>activeDialogCapture};})();'), context);
   return {...context.testMatcher,context,windowHandlers,messages,listeners,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -36,7 +36,7 @@ function backgroundMatcher(overrides={}){
     chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){},removeListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
     ...overrides,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={setMainWorldDialogInterception,inspectCartRequestStates,readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={armChungoneSearchProbe,setMainWorldDialogInterception,inspectCartRequestStates,readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
   return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -1620,6 +1620,70 @@ test('티제이팜 출고 confirm 0.1.82: 예외·중지·45초 상한·배경 f
     }
     assert.equal(f.win.confirm,f.originalConfirm);await f.bg.setMainWorldDialogInterception(7,false);assert.equal(f.timers.size,0);
   }
+});
+
+test('공통 표기 0.1.84: 경계/접미 동치 양방향, 함량·포장 및 원본 이름 유지',()=>{
+  const cases=[['M','엠'],['DUO','듀오'],['PLUS','플러스'],['+','플러스'],['COMBI','콤비'],['FORTE','포르테'],['MAX','맥스'],['MINI','미니'],['PRO','프로'],['TRIPLE','트리플'],['ER','이알'],['SR','에스알'],['XR','엑스알'],['CR','씨알'],['DR','디알'],['OD','오디'],['DS','디에스'],['F','에프'],['H','에이치'],['S','에스'],['D','디'],['C','씨'],['G','지'],['L','엘'],['V','브이']];
+  for(const [latin,korean] of cases){
+    const a=Object.freeze({name:`검증${latin}정 10mg`,pack:'30T',quantity:1}),b=Object.freeze({name:`검증${korean}정10MG`,pack:'30T',stock:5});
+    assert.equal(matcher.medicineNames.key(a.name),matcher.medicineNames.key(b.name),latin);assert.equal(matcher.comparison.sameName(a,b),true,latin);assert.equal(matcher.comparison.sameName(b,a),true,latin);
+    assert.equal(matcher.matchRows(a,[b]).item,b,latin);assert.equal(a.name,`검증${latin}정 10mg`);assert.equal(b.name,`검증${korean}정10MG`);
+  }
+  assert.equal(matcher.medicineNames.key(' 검증(ER)정 '),matcher.medicineNames.key('검증이알정'));
+  assert.equal(matcher.comparison.sameName({name:'검증M정 5/1000mg',pack:'30T'},{name:'검증엠정 10/1000mg',pack:'30T'}),false);
+});
+
+test('공통 표기 0.1.84: ER/일반·서방/일반 차단, 단어 내부·함량/포장 단위·산술 + 보호',()=>{
+  for(const text of ['METFORMIN','PROZAC','HYPER','MINIMUM','엠티정','프로게스테론','디아제팜','10G','30C','3L','10+5mg','3ml+1kit'])assert.equal(matcher.medicineNames.key(text),text.toLowerCase(),text);
+  assert.notEqual(matcher.medicineNames.key('M티정'),matcher.medicineNames.key('엠티정'));
+  for(const release of ['검증ER정','검증정ER','검증이알정','검증서방정']){
+    assert.equal(matcher.matchRows({name:'검증정',pack:'30T'},[{name:release,pack:'30T',stock:5}]).item,undefined,release);
+    assert.equal(matcher.matchRows({name:release,pack:'30T'},[{name:'검증정',pack:'30T',stock:5}]).item,undefined,release);
+  }
+});
+
+function chungoneNameRow(name,code){
+  const cells=['종근당',name,code,'0','15,360','',''].map(text=>({innerText:text,className:'',getAttribute:()=>null}));
+  const table={querySelectorAll:()=>['제약사','상품명/규격','기준가코드','%','기준가','재고수량',''].map(innerText=>({innerText}))};
+  return {innerText:cells.map(c=>c.innerText).join(' '),querySelectorAll:()=>cells,querySelector:()=>null,closest:()=>table};
+}
+
+test('청원 0.1.84: 코드→원본→한글 동치→어간 각 1회, 5행 중 정확 코드·동치명·복합 함량·30T만 선택',async()=>{
+  const api=wholesaleMatcher();api.inside('visible=()=>true');
+  const order=Object.freeze({id:'alias',supplier:'청원양행',name:'엑시글루M서방정 10/1000mg',code:'643309170',pack:'30T',quantity:1});
+  const rows=[chungoneNameRow('엑시글루엠서방정10/1000MG 30T','643309170'),chungoneNameRow('엑시글루엠서방정5/1000MG 30T','643309160'),chungoneNameRow('엑시글루엠서방정5/500MG 30T','643309150'),chungoneNameRow('엑시글루정10MG 30T','643309110'),chungoneNameRow('엑시글루엠서방정10/1000MG 90T','643309170')];
+  assert.equal(api.matchChungoneRows(rows,order).item.row,rows[0]);
+  for(const name of ['엑시글루엠서방정5/1000MG 30T','엑시글루엠서방정5/500MG 30T','엑시글루정10/1000MG 30T','엑시글루엠서방정10/1000MG 90T'])assert.equal(api.matchChungoneRows([chungoneNameRow(name,order.code)],order).item,undefined,name);
+  const terms=api.chungoneSearchTerms(order);assert.deepEqual(Array.from(terms),['643309170','엑시글루M서방정','엑시글루엠서방정','엑시글루']);
+  const queries=[];const found=await api.searchOrderRows(order,async term=>{queries.push(term);return {rows:term==='엑시글루'?rows:[],empty:term!=='엑시글루'};},api.matchChungoneRows,{terms,exactTerms:true});
+  assert.deepEqual(queries,Array.from(terms));assert.equal(found.matched.item.row,rows[0]);assert.equal(order.name,'엑시글루M서방정 10/1000mg');
+});
+
+test('청원 0.1.84: 현재 정상 응답 0건은 DOM 무변화여도 1초 내 종료, 빈 화면/통신 실패는 0건으로 숨기지 않음',async()=>{
+  for(const mode of ['empty','blank','error','loading']){
+    const api=wholesaleMatcher({...fastClock(),MutationObserver:class {observe(){} disconnect(){}}});api.context.mode=mode;
+    api.inside(`globalThis.field={value:''},table={},button={click(){if(mode!=='loading')Object.assign(activeChungoneProbe,{started:true,completed:true,status:mode==='error'?500:200,hasBody:mode!=='blank'});}},calls=0;
+      document.body={};query=s=>s==='#search_form .search-button'?button:field;visible=()=>true;setField=(el,v)=>el.value=v;chungoneRows=()=>[];chungoneSignature=()=>'';chungoneSearchTable=()=>mode==='blank'?null:table;vendorPageLoading=()=>mode==='loading';beginChungoneProbe=async()=>({token:'fresh',started:false,completed:false});window.postMessage=()=>{};`);
+    const start=api.inside('Date.now()'),pending=api.searchChungone('엑시글루',{},false);
+    if(mode==='empty'){const result=await pending;assert.equal(result.empty,true);assert.equal(result.rows.length,0);assert.ok(api.inside('Date.now()')-start<1500);}
+    else await assert.rejects(pending,mode==='loading'?/로딩 시간이 초과/:/읽기 실패/);
+  }
+});
+
+test('청원 0.1.84: MAIN 검색 응답 추적은 현재 검색어/토큰만 완료로 기록하고 원본 요청·응답을 변경하지 않음',async()=>{
+  const bg=backgroundMatcher();
+  bg.evaluate(`globalThis.events=[];globalThis.handlers={};globalThis.location={origin:'https://p.chungone.co.kr',href:'https://p.chungone.co.kr/order/order_list.asp'};globalThis.URLSearchParams=globalThis.paramsCtor;
+    class XHR {open(method,url){this.url=url;return 'open-result';}addEventListener(type,fn){this.done=fn;}send(body){this.sent=body;return 'send-result';}};
+    globalThis.window={XMLHttpRequest:XHR,postMessage(data){events.push(data);},addEventListener(type,fn){handlers[type]=fn;}};
+    chrome.scripting={executeScript:async({world,func,args=[]})=>{if(world!=='MAIN')throw Error('wrong world');return [{result:func(...args)}];}};`);
+  bg.context.paramsCtor=URLSearchParams;bg.evaluate('globalThis.URLSearchParams=paramsCtor');
+  const sender={tab:{id:7,url:'https://p.chungone.co.kr/order/order_list.asp'}};
+  const first=await bg.armChungoneSearchProbe(sender,'검증M서방정');assert.equal(first.ok,true);
+  bg.evaluate(`globalThis.old=new window.XMLHttpRequest();old.open('POST','/goods');globalThis.sendResult=old.send('s_c11_med_nm='+encodeURIComponent('검증M서방정'));`);assert.equal(bg.evaluate('sendResult'),'send-result');
+  const second=await bg.armChungoneSearchProbe(sender,'검증엠서방정');bg.context.secondToken=second.token;
+  bg.evaluate(`events=[];old.status=200;old.responseText='<table></table>';old.done();globalThis.fresh=new window.XMLHttpRequest();fresh.open('POST','/goods');fresh.send('s_c11_med_nm='+encodeURIComponent('검증엠서방정'));fresh.status=200;fresh.responseText='<table><tr><td>검색 결과가 없습니다</td></tr></table>';fresh.done();`);
+  const events=bg.evaluate('events');assert.equal(events.length,2);assert.equal(events.every(e=>e.token===second.token),true);assert.equal(events[1].completed,true);assert.equal(events[1].hasBody,true);assert.equal(Object.hasOwn(events[1],'responseText'),false);
+  assert.equal((await bg.armChungoneSearchProbe({tab:{id:9,url:'https://example.invalid/'}},'검증')).ok,false);
 });
 
 async function main(){

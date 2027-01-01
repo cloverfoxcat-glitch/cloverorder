@@ -10,7 +10,7 @@ function renderQuickOrderProductResults(query) {
     return;
   }
   const matches = state.master
-    .filter((product) => canonical([product.name, product.code].join(' ')).includes(needle))
+    .filter((product) => canonical([product.name, product.code].join(' ')).includes(needle) || globalThis.CloverOrderMatcher.medicineNames.key(product.name).includes(globalThis.CloverOrderMatcher.medicineNames.key(query)))
     .slice(0, 8);
   target.innerHTML = matches
     .map(
@@ -155,7 +155,7 @@ function masterSearchEntries(query) {
           ]
             .join(' ')
             .toLocaleLowerCase('ko')
-            .includes(query),
+            .includes(query) || globalThis.CloverOrderMatcher.medicineNames.key(p.name).includes(globalThis.CloverOrderMatcher.medicineNames.key(query)),
         )
         .sort((a, b) => a.name.localeCompare(b.name, 'ko', { sensitivity: 'base' }))
     : [];
@@ -285,7 +285,7 @@ function renderProductNameOptions(query) {
     return;
   }
   const matches = state.master
-    .filter((product) => canonical(product.name).includes(text))
+    .filter((product) => canonical(product.name).includes(text) || globalThis.CloverOrderMatcher.medicineNames.key(product.name).includes(globalThis.CloverOrderMatcher.medicineNames.key(query)))
     .sort((a, b) => a.name.localeCompare(b.name, 'ko', { sensitivity: 'base' }))
     .slice(0, 10);
   target.innerHTML = matches

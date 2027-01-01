@@ -400,21 +400,11 @@ function saveMaster(
 }
 
 function medicineNameVariants(value) {
-  const original = String(value || '').trim();
-  if (!original) return [];
-  const variants = new Set([original]),
-    add = (pattern, replacement) => {
-      for (const name of [...variants]) {
-        const next = name.replace(pattern, replacement);
-        if (next !== name) variants.add(next);
-      }
-    };
-  add(/([가-힣])엠(?=[가-힣\d\s]|$)/g, '$1M');
-  add(/([가-힣])M(?=[가-힣\d\s]|$)/gi, '$1엠');
-  add(/에스알/gi, 'SR');
-  add(/sr/gi, '에스알');
-  add(/연질캡슐(?=$|\s|\d)/i, '연질C');
-  add(/연질c(?=$|\s|\d)/i, '연질캡슐');
+  const variants = new Set(globalThis.CloverOrderMatcher.medicineNames.variants(value));
+  for (const name of [...variants]) {
+    variants.add(name.replace(/연질캡슐(?=$|\s|\d)/i, '연질C'));
+    variants.add(name.replace(/연질c(?=$|\s|\d)/i, '연질캡슐'));
+  }
   return [...variants];
 }
 
@@ -423,13 +413,15 @@ function medicineNameKeys(values) {
     ...new Set(
       (Array.isArray(values) ? values : [values])
         .flatMap(medicineNameVariants)
-        .map(canonical)
+        .map(name => canonical(globalThis.CloverOrderMatcher.medicineNames.toKorean(name)))
         .filter(Boolean),
     ),
   ];
 }
 
 function medicineNamesStartCompatible(leftValues, rightValues) {
+  const primary=value=>Array.isArray(value)?value[0]:value;
+  if(globalThis.CloverOrderMatcher.medicineNames.release(primary(leftValues))!==globalThis.CloverOrderMatcher.medicineNames.release(primary(rightValues)))return false;
   const left = medicineNameKeys(leftValues),
     right = medicineNameKeys(rightValues);
   return left.some((a) =>

@@ -4,6 +4,7 @@ const { join, resolve } = require('node:path');
 // Keep one browser scope and one script request. In particular, function declarations
 // remain hoisted before state loads from localStorage, as in the original app.
 const APP_SOURCE_FILES = Object.freeze([
+  '../extension/matcher-core.js',
   'src/state.js',
   'src/helpers.js',
   'src/catalog.js',

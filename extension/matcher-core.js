@@ -5,9 +5,61 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  // Shared by the web bundle and extension. Only derived search/comparison text
+  // changes; catalogue/order display names are never assigned here.
+  const medicineNames = (() => {
+    const pairs = [['TRIPLE','트리플'],['COMBI','콤비'],['FORTE','포르테'],['PLUS','플러스'],['DUO','듀오'],['MAX','맥스'],['MINI','미니'],['PRO','프로'],['ER','이알'],['SR','에스알'],['XR','엑스알'],['CR','씨알'],['DR','디알'],['OD','오디'],['DS','디에스'],['M','엠'],['F','에프'],['H','에이치'],['S','에스'],['D','디'],['C','씨'],['G','지'],['L','엘'],['V','브이']];
+    const latin = new Map(pairs), korean = new Map(pairs.map(([a,b])=>[b,a]));
+    const form = /^(?:서방정|서방캡슐|장용정|장용캡슐|구강붕해정|필름코팅정|연질캡슐|캡슐제|캡슐|정제|정|과립|산제|산|시럽|액제|액|주사제|주사|주|연고|크림|겔|젤|패치|흡입제)(?=$|[\s\d()[\]{}.,/+\-])/i;
+    const text = value => String(value??'').normalize('NFKC').trim();
+    function boundary(source, offset, token) {
+      const before=source.slice(0,offset),after=source.slice(offset+token.length);
+      // G/L/C following a number are measurement/package units, never name suffixes.
+      if(token.length===1&&/\d$/.test(before))return false;
+      if(/[a-z]$/i.test(before)&&/^[a-z]/i.test(token))return false;
+      return !after||/^[\s\d()[\]{}.,/+\-]/.test(after)||form.test(after);
+    }
+    function toKorean(value) {
+      let source=text(value);
+      source=source.replace(/\+/g,(token,offset)=>{
+        const left=source.slice(0,offset).trimEnd(),right=source.slice(offset+1).trimStart();
+        return /\d\s*(?:mg|mcg|ug|g|ml|l|t|c|%|iu)?$/i.test(left)&&/^\d/.test(right)?token:'플러스';
+      });
+      return source.replace(/[a-z]+/gi,(token,offset)=>{
+        const replacement=latin.get(token.toUpperCase());
+        return replacement&&boundary(source,offset,token)?replacement:token;
+      });
+    }
+    const key = value => toKorean(value).toLocaleLowerCase('ko').replace(/[\s()[\]{}_-]/g,'');
+    function toLatin(value) {
+      const source=text(value),pattern=new RegExp([...korean.keys()].sort((a,b)=>b.length-a.length).join('|'),'g');
+      return source.replace(pattern,(token,offset)=>boundary(source,offset,token)?korean.get(token):token);
+    }
+    function variants(value) {
+      const original=text(value);if(!original)return [];
+      const canonical=key(original);
+      return [...new Set([original,toKorean(original),toLatin(original)])].filter(value=>key(value)===canonical);
+    }
+    const hasAlias = value => variants(value).length>1||text(value)!==toKorean(value);
+    function fallbackQueries(value) {
+      const original=text(value),base=original.split(/\d/)[0].replace(/[()[\]{}]/g,' ').replace(/\s+/g,' ').trim();
+      if(!hasAlias(base))return [];
+      const translated=toKorean(base)!==base?toKorean(base):toLatin(base),stem=toLatin(base).match(/^[가-힣]{2,}/)?.[0]||'';
+      return [...new Set([base,translated,stem].filter(term=>term.length>=2))];
+    }
+    function release(value) {
+      const source=toKorean(value),tokens=[];
+      for(const match of source.matchAll(/이알|에스알|엑스알|씨알|디알|서방|장용/g)){
+        if(['서방','장용'].includes(match[0])?/^(?:정|캡슐)/.test(source.slice(match.index+match[0].length)):boundary(source,match.index,match[0]))tokens.push(match[0]);
+      }
+      return [...new Set(tokens)].sort().join('|');
+    }
+    return {key,toKorean,toLatin,variants,hasAlias,fallbackQueries,release};
+  })();
+
   const FALLBACK_ORDER = Object.freeze(['신덕', '지오팜', '티제이팜', '백제약품']);
   const normalizeCode = value => String(value || '').normalize('NFKC').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
-  const normalizeText = value => String(value || '').normalize('NFKC').toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu, '');
+  const normalizeText = value => medicineNames.toKorean(value).toLocaleLowerCase('ko').replace(/[\s\p{P}\p{S}]/gu, '');
   function sanitize(value) {
     return String(value || '').normalize('NFKC')
       .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)|\{[^}]*(?:\}|$)/g, ' ')
@@ -88,6 +140,7 @@
     const isSingleUnit = value => /^(?:1\s*)?(?:ea|개|통|병|tube|튜브)$/i.test(String(value || '').normalize('NFKC').replace(/\s+/g, ''));
     const strengthTokens = value => [...String(value || '').normalize('NFKC').toLocaleLowerCase('en').matchAll(/\d+(?:[.,]\d+)?\s*(?:mcg|μg|µg|ug|㎍|mg|kg|g|ml|㎖|l|iu|%|meq)/gi)].map(m => m[0].replace(/\s+/g, '').replace(',', '.'));
     const candidates = eligible.filter(row => {
+      if(medicineNames.release(order?.name)!==medicineNames.release(row.name))return false;
       const nameMatches = wantedNames.some(name => {
         const actual = normalizeText(row.name);
         return actual.includes(name) || name.includes(actual);
@@ -103,7 +156,7 @@
     const picked = selectCandidates(candidates);
     return picked ? { item: picked, reason: 'name-pack-stocked' } : { error: candidates.length ? '재고0품절' : '일치행없음' };
   }
-  const cartNameKey=value=>String(value||'').normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g,'');
+  const cartNameKey=value=>medicineNames.toKorean(value).toLocaleLowerCase('ko').replace(/\s+/g,'');
   function cartPackKey(value){
     const key=packKey(String(value||'').replace(/\s+/g,''));
     const dose=key.match(/(?:^|\/)(\d+(?:\.\d+)?)(?:doses?|회)$/i);
@@ -122,7 +175,7 @@
       return flag(value);
     };
     const actual=strip(row?.name,row?.pack);
-    return actual.length>=3&&[order?.name,...(order?.aliases||[])].some(name=>strip(name,order?.pack)===actual);
+    return actual.length>=3&&[order?.name,...(order?.aliases||[])].some(name=>medicineNames.key(strip(name,order?.pack))===medicineNames.key(actual));
   }
   function withCartSelection(order,selection){
     const code=normalizeCode(order?.code),pack=cartPackKey(order?.pack);
@@ -205,7 +258,7 @@
       let text=String(value||'').normalize('NFKC').toLowerCase().replace(/[µμ]g/g,'ug').replace(/(?:\*향|\/퇴장)\s*$/,'');
       text=text.replace(/[([]([^()\[\]]+)[)\]]/g,(token,inside)=>pack(inside)===pack(unit)||pack(inside)===pack(unit).split('|')[0]?'':token);
       text=text.replace(/\s*[([]?\s*\d+(?:\.\d+)?\s*(?:tablets?|tabs?|t|tb|정제병|정병|정제|정|capsules?|caps?|c|cb|캡슐제병|캡슐병|캡슐제|캡슐|캡|doses?|회|ml|mg|g|ea|개|병|v|s|a|p|포|매)\s*[)\]]?\s*$/i,token=>pack(token.replace(/[()[\]]/g,''))===pack(unit)||pack(token.replace(/[()[\]]/g,''))===pack(unit).split('|')[0]?'':token);
-      return text.replace(/(?:\*향|\/퇴장)\s*$/,'').replace(/mcg/g,'ug').replace(/(\d+(?:\.\d+)?)\s*(ug|mg|g|ml|iu|%)/g,(_,number,unit)=>`${Number(number)}${unit}`).replace(/[^\p{L}\p{N}.%/]/gu,'').replace(/정제$/,'정');
+      return medicineNames.toKorean(text).replace(/(?:\*향|\/퇴장)\s*$/,'').replace(/mcg/g,'ug').replace(/(\d+(?:\.\d+)?)\s*(ug|mg|g|ml|iu|%)/g,(_,number,unit)=>`${Number(number)}${unit}`).replace(/[^\p{L}\p{N}.%/]/gu,'').replace(/정제$/,'정');
     };
     const sameName=(item,order)=>{
       const requestedStrength=strength(name(order.name,order.pack));
@@ -378,5 +431,5 @@
     }
     return {validCode,pack,packageSpec,name,strength,sameName,identity,summary,select,cartOrder,rowIdentity,confirms,geoInfo,geoIdentity,geoDetailPack,catalogIdentity,catalogSelect,containerOf};
   })();
-  return { comparison, FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, withCartSelection, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
+  return { medicineNames, comparison, FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, withCartSelection, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
 });

@@ -324,6 +324,53 @@ async function readUpharmSearchState(sender,{searchToken='',searchTerm='',beginS
   }});
   return result?.[0]?.result||{ok:false};
 }
+async function armChungoneSearchProbe(sender,term) {
+  if(!isChungoneDomainTab(sender.tab)||!String(term||'').trim())return {ok:false};
+  const token=crypto.randomUUID();
+  const result=await chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',args:[String(term||'').slice(0,160),token],func:(term,token)=>{
+    const key='__cloverOrderChungoneSearchProbeV1',clean=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').toLowerCase();
+    let probe=window[key];
+    if(!probe){
+      probe=window[key]={current:null,sequence:0};
+      const matches=(url,body)=>{
+        const values=[],collect=(value,depth=0)=>{if(value&&typeof value==='object'&&depth<3)for(const v of Object.values(value))collect(v,depth+1);else values.push(clean(value));};
+        try{values.push(...[...new URL(url,location.href).searchParams.values()].map(clean));}catch{}
+        if(typeof body==='string'){try{collect(JSON.parse(body));}catch{try{values.push(...[...new URLSearchParams(body).values()].map(clean));}catch{}}}
+        else if(body?.values)try{values.push(...[...body.values()].map(clean));}catch{}
+        else collect(body);
+        return probe.current&&values.includes(probe.current.term);
+      };
+      const begin=()=>{const active=probe.current;if(!active)return null;active.requestId=++probe.sequence;window.postMessage({source:'cloverorder-chungone-search',token:active.token,started:true,completed:false},location.origin);return {...active};};
+      const finish=(active,status,body)=>{
+        if(!active||probe.current?.token!==active.token||probe.current?.requestId!==active.requestId)return;
+        window.postMessage({source:'cloverorder-chungone-search',token:active.token,started:true,completed:true,status:Number(status)||0,hasBody:typeof body==='string'&&body.trim().length>0,loginRequired:/로그인(?:이)?\s*필요|type\s*=\s*["']password["']/i.test(body||'')},location.origin);
+      };
+      const proto=window.XMLHttpRequest?.prototype;
+      if(proto){
+        const open=proto.open,send=proto.send,urls=new WeakMap();
+        proto.open=function(method,url,...rest){urls.set(this,url);return open.call(this,method,url,...rest);};
+        proto.send=function(body){
+          const active=matches(urls.get(this),body)?begin():null;
+          if(active)this.addEventListener('loadend',()=>{let text='';try{text=this.responseText;}catch{}finish(active,this.status,text);},{once:true});
+          return send.call(this,body);
+        };
+      }
+      if(typeof window.fetch==='function'){
+        const fetch=window.fetch;
+        window.fetch=function(input,options){
+          const active=matches(typeof input==='string'?input:input?.url,options?.body)?begin():null;
+          const pending=fetch.apply(this,arguments);
+          if(active)void pending.then(response=>{try{return response.clone().text().then(body=>finish(active,response.status,body),()=>finish(active,response.status,''));}catch{finish(active,response.status,'');}},()=>finish(active,0,'')).catch(()=>{});
+          return pending;
+        };
+      }
+      window.addEventListener('message',event=>{if(event.source===window&&event.origin===location.origin&&event.data?.source==='cloverorder-chungone-search-control'&&event.data.token===probe.current?.token)probe.current=null;});
+    }
+    probe.current={term:clean(term),token,requestId:0};return {ok:true,token};
+  }});
+  return result?.[0]?.result||{ok:false};
+}
+
 async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
   if(!isTjpDomainTab(sender.tab))return {ok:false,reason:'티제이팜 탭에서만 확인할 수 있습니다.'};
   const results=await chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',args:[{searchTerm:String(searchTerm).slice(0,120),beginSearch:beginSearch===true}],func:(arm={})=>{
@@ -1144,6 +1191,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if(message?.type==='UPHARM_QUEUE_STOPPED'){void stopUpharmQueue(message,sender).then(reply,()=>reply({ok:false}));return true;}
   if(message?.type==='READ_UPHARM_SEARCH_STATE'){void readUpharmSearchState(sender,message).then(reply,()=>reply({ok:false}));return true;}
   if(message?.type==='PING'){reply({ok:true,version:chrome.runtime.getManifest().version,cartEvidenceProtocol:1,queueStateProtocol:1,queueControlProtocol:1,commonComparisonProtocol:1});return;}
+  if(message?.type==='ARM_CHUNGONE_SEARCH_PROBE'){void armChungoneSearchProbe(sender,message.term).then(reply,()=>reply({ok:false}));return true;}
   if(message?.type==='READ_TJP_SEARCH_STATE'){
     void readTjpSearchState(sender,message).then(reply,()=>reply({ok:false,reason:'티제이팜 요청 상태 확인 불가'}));return true;
   }
