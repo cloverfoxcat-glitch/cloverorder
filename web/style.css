@@ -6417,3 +6417,27 @@ main > .tabs { gap: 8px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; }
   .finance-ledger-input { grid-template-columns: minmax(0, 1fr) auto; }
   .finance-ledger-input label { grid-column: 1 / -1; }
 }
+
+/* Main command labels and supplier colors, without changing control heights. */
+.tabs .date-tools .date-pill { font-size: 10.8px; width: max-content; flex-shrink: 0; }
+.vendor-supplier-option,
+.vendor-supplier-option.active {
+  background: color-mix(in srgb, var(--supplier-accent) 10%, white);
+  color: #111;
+}
+.vendor-supplier-option * { color: #111 !important; }
+.vendor-cart-group > header,
+.vendor-cart-group > header .vendor-cart-summary-line,
+.vendor-cart-group > header .vendor-cart-summary-line *,
+.vendor-header-actions .cart-sort-option,
+.vendor-header-actions .cart-sort-fixed,
+.vendor-header-actions [data-delete-vendor-pending],
+.vendor-header-actions [data-delete-vendor-completed] { font-size: 11px; }
+.vendor-header-actions .cart-sort-options { flex-basis: 90px; width: 90px; }
+.cart-stage .order-stage-heading,
+.cart-stage .order-stage-heading .button,
+.cart-stage .order-stage-heading .cart-search-top,
+.cart-stage .order-stage-heading .all-out-of-stock-button,
+.cart-stage .order-stage-heading .all-out-of-stock-button #all-out-of-stock-count,
+.cart-stage .order-stage-heading .monthly-order-total,
+.cart-stage .order-stage-heading #send-cart-orders { font-size: 11px; }

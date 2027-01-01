@@ -62,10 +62,10 @@ function syncStatus(label = '') {
     $('sync-status').textContent = state.syncDataError ? `서버 동기화 오류 · ${state.syncDataError}` : label || badge;
     $('sync-status').classList.toggle('is-online', connected);
   }
-  if ($('local-badge-text')) $('local-badge-text').textContent = badge;
+  if ($('local-badge-text')) $('local-badge-text').textContent = `실시간 동기화 ${connected ? 'O' : 'X'}`;
   if ($('local-badge')) {
     $('local-badge').classList.toggle('is-synced', connected);
-    $('local-badge').title = `동기화 Code: ${state.syncConfig.roomKey} · 구독: ${state.syncRealtimeStatus} · 서버 조회: ${state.syncLastSnapshotAt || '미확인'}`;
+    $('local-badge').title = `상태: ${badge} · 동기화 Code: ${state.syncConfig.roomKey} · 구독: ${state.syncRealtimeStatus} · 서버 조회: ${state.syncLastSnapshotAt || '미확인'}`;
   }
 }
 

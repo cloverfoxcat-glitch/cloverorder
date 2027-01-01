@@ -1033,9 +1033,9 @@ test('삭제 동기화: 전날 완료는 오늘 화면에서만 숨기고 서버
 test('서버 재동기화: 구독만 성공해도 조회 오류·끊긴 소켓·전송 대기는 초록불 금지',()=>{
   const {run,element}=app();
   run(`state.syncConfig.anonKey='test-only';state.syncChannel={state:'joined'};state.syncClient={realtime:{isConnected:()=>true}};state.syncRealtimeStatus='SUBSCRIBED';state.syncSnapshotReady=true;syncStatus();`);
-  assert.equal(run('state.syncReady'),true);
+  assert.equal(run('state.syncReady'),true);assert.equal(element('local-badge-text').textContent,'실시간 동기화 O');
   run(`state.syncDataError='조회 실패';syncStatus();`);
-  assert.equal(run('state.syncReady'),false);assert.equal(element('local-badge-text').textContent,'서버 동기화 오류');
+  assert.equal(run('state.syncReady'),false);assert.equal(element('local-badge-text').textContent,'실시간 동기화 X');assert.match(element('local-badge').title,/서버 동기화 오류/);
   run(`state.syncDataError='';state.syncClient.realtime.isConnected=()=>false;syncStatus();`);
   assert.equal(run('state.syncReady'),false);
   run(`state.syncClient.realtime.isConnected=()=>true;state.syncRealtimeStatus='TIMED_OUT';syncStatus();`);
@@ -1043,9 +1043,9 @@ test('서버 재동기화: 구독만 성공해도 조회 오류·끊긴 소켓·
   run(`state.syncRealtimeStatus='SUBSCRIBED';state.syncChannel.state='errored';syncStatus();`);
   assert.equal(run('state.syncReady'),false);
   run(`state.syncChannel.state='joined';state.syncPendingOrders.add('pending');syncStatus();`);
-  assert.equal(run('state.syncReady'),false);assert.match(element('local-badge-text').textContent,/전송 대기/);
+  assert.equal(run('state.syncReady'),false);assert.equal(element('local-badge-text').textContent,'실시간 동기화 X');assert.match(element('local-badge').title,/전송 대기/);
   run(`state.syncPendingOrders.clear();state.deferredRemoteEvents=[{kind:'orderRows'}];syncStatus();`);
-  assert.equal(run('state.syncReady'),false);assert.match(element('local-badge-text').textContent,/반영 대기/);
+  assert.equal(run('state.syncReady'),false);assert.equal(element('local-badge-text').textContent,'실시간 동기화 X');assert.match(element('local-badge').title,/반영 대기/);
 });
 
 test('서버 재동기화: 다른 창의 최신 outbox 수량·신규 품목을 옛 메모리로 덮지 않음',async()=>{
