@@ -6267,3 +6267,15 @@ main > .tabs {
 .cart-progress-controls { display:flex; align-items:center; gap:8px; }
 .cart-progress-controls p { flex:1; min-width:0; }
 #stop-cart-queue { flex:none; padding:4px 10px; font-size:11px; margin-top:4px; }
+
+/* An auto-height inner grid makes every result match the tallest card, across rows. */
+.master-list-dialog[open] #master-rows { display: block; }
+.master-results-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-rows: 1fr; gap: 9px; }
+.master-list-dialog[open] .master-results-grid .master-item { align-self: stretch; height: 100%; min-width: 0; }
+.master-item-title > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.master-item-actions { display: flex; flex: none; gap: 8px; }
+.master-item-meta .master-item-wide { grid-column: 1 / -1; }
+@media (max-width: 560px) { .master-results-grid { grid-template-columns: minmax(0,1fr); } }
+
+#product-delete { margin-right: auto; }
+#product-delete[hidden] { display: none; }

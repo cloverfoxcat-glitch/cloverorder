@@ -180,12 +180,14 @@ function bind() {
   $('product-supplier').oninput = () => {
     $('product-supplier').dataset.packSupplierEdited = 'true';
   };
+  $('product-delete').onclick = () => deleteMasterProduct($('product-id').value);
   $('product-form').onsubmit = (e) => {
     e.preventDefault();
     const id = $('product-id').value || crypto.randomUUID(),
       previous = state.master.find((x) => x.id === id),
       scope = $('product-pack-scope').value.trim(),
       supplier = $('product-supplier').value.trim();
+    if (deletingMasterProducts.has(id)) return toast('약품 삭제 처리 중입니다.');
     if (scope && previous) {
       const key = packSettingKey(scope),
         barcodes = list($('product-barcodes').value),
@@ -222,21 +224,7 @@ function bind() {
         persistSupplierSettingsLocally(new Date().toISOString());
         void syncSupplierSettingsToSupabase();
       }
-      const price = Number($('product-unit-price').value),
-        priceKey = normalizeUnitPriceKey(previous.code, scope);
-      if (
-        priceKey &&
-        $('product-unit-price').value.trim() &&
-        Number.isFinite(price) &&
-        price >= 0
-      ) {
-        state.unitPrices = {
-          ...state.unitPrices,
-          [priceKey]: { price, date: todayLocal(), source: '수동' },
-        };
-        persistUnitPrices();
-        void syncSupplierSettingsToSupabase();
-      }
+      saveProductInsurancePrice(previous.code, scope, $('product-unit-price').value);
       for (const barcode of barcodes) saveBarcodePackMapping(barcode, scope);
       saveMaster([id]);
       $('product-dialog').close();

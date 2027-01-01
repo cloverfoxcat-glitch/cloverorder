@@ -193,18 +193,21 @@ function renderMaster(force = false) {
   state.masterPage = Math.min(state.masterPage, Math.max(0, pageCount - 1));
   const start = state.masterPage * pageSize,
     visibleEntries = entries.slice(start, start + pageSize);
-  $('master-rows').innerHTML =
-    visibleEntries
-      .map((entry) => {
-        const p = state.masterSettingsMode ? entry.product : entry,
-          pack = state.masterSettingsMode ? entry.pack : '',
-          config = pack ? packSettingsFor(p, pack) : null,
-          price = pack ? state.unitPrices[normalizeUnitPriceKey(p.code, pack)]?.price : null,
-          supplier = normalizeOrderSupplier(config?.supplier || p.supplier);
-        return `<article class="master-item" data-id="${escapeHtml(p.id)}"${pack ? ` data-pack="${escapeHtml(pack)}"` : ''}><div class="master-item-title"><div><strong>${escapeHtml(p.name)}${pack ? ` (${escapeHtml(pack)})` : ''}</strong><small>${escapeHtml(p.code || '보험 Code 미등록')}</small></div><div><button class="text-button edit-product" data-id="${escapeHtml(p.id)}" data-pack="${escapeHtml(pack)}">상세 수정</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(pack || p.packs.join(', ') || '미등록')}</p></div>${supplier ? `<div><span>주거래도매처</span><p>${escapeHtml(supplier)}</p></div>` : ''}${price !== null ? `<div><span>보험 약가</span><p>${escapeHtml(Number(price).toLocaleString('ko-KR'))}원</p></div>` : ''}${config?.lowestPriceCompare ? '<div><span>비교 설정</span><p>최저가 비교</p></div>' : ''}</div></article>`;
-      })
-      .join('') ||
-    `<p class="master-search-empty">${query ? (state.master.length ? '검색 결과가 없습니다.' : '등록된 약품이 없습니다.') : '검색어를 입력하면 관련 약품이 표시됩니다.'}</p>`;
+  const cards = visibleEntries.map((entry) => {
+    const p = state.masterSettingsMode ? entry.product : entry,
+      pack = state.masterSettingsMode ? entry.pack : '',
+      config = pack ? packSettingsFor(p, pack) : null,
+      price = pack ? positiveInsurancePrice(unitPriceFor(p.code, pack)?.price) : null,
+      supplier = normalizeOrderSupplier(config?.supplier || p.supplier),
+      barcodes = [...new Set([...(p.barcodes || []), ...(config?.barcodes || [])])],
+      containerNames = { bottle: '병(B)', ptp: 'PTP(P)', any: '무관' },
+      containers = (pack ? [pack] : p.packs).map(value =>
+        `${value}: ${containerNames[packSettingsFor(p, value)?.defaultContainer] || '미지정'}`);
+    return `<article class="master-item" data-id="${escapeHtml(p.id)}"${pack ? ` data-pack="${escapeHtml(pack)}"` : ''}><div class="master-item-title"><div><strong>${escapeHtml(p.name)}${pack ? ` (${escapeHtml(pack)})` : ''}</strong><small>${escapeHtml(p.code || '보험 Code 미등록')}</small></div><div class="master-item-actions"><button type="button" class="text-button edit-product" data-id="${escapeHtml(p.id)}" data-pack="${escapeHtml(pack)}">상세 수정</button><button type="button" class="text-button danger-text delete-product" data-id="${escapeHtml(p.id)}">삭제</button></div></div><div class="master-item-meta"><div><span>기본 규격</span><p>${escapeHtml(pack || p.packs.join(', ') || '미등록')}</p></div><div><span>주거래도매처</span><p>${escapeHtml(supplier || '미등록')}</p></div><div><span>제약사</span><p>${escapeHtml(p.manufacturer || '미등록')}</p></div><div><span>보험 약가</span><p>${!pack && p.packs.length ? '규격별 상세 확인' : price === null ? '미등록' : `${escapeHtml(price.toLocaleString('ko-KR'))}원`}</p></div><div class="master-item-wide"><span>Barcode/QR</span><p>${escapeHtml(barcodes.join(', ') || '미등록')}</p></div><div class="master-item-wide"><span>기본 용기(규격별)</span><p>${containers.length ? containers.map(escapeHtml).join('<br>') : '규격 미등록 · 용기 미지정'}</p></div><div><span>비교 설정</span><p>${(config?.lowestPriceCompare ?? p.lowestPriceCompare) ? '최저가 비교' : '미설정'}</p></div></div></article>`;
+  }).join('');
+  $('master-rows').innerHTML = cards
+    ? `<div class="master-results-grid">${cards}</div>`
+    : `<p class="master-search-empty">${query ? (state.master.length ? '검색 결과가 없습니다.' : '등록된 약품이 없습니다.') : '검색어를 입력하면 관련 약품이 표시됩니다.'}</p>`;
   $('master-dialog-count').textContent = entries.length;
   $('master-page-indicator').textContent = entries.length
     ? `${start + 1}–${Math.min(start + pageSize, entries.length)} / ${entries.length}`
@@ -229,6 +232,47 @@ function renderMaster(force = false) {
       (button) =>
         (button.onclick = () => openProduct(button.dataset.id, button.dataset.pack || '')),
     );
+  $('master-rows').querySelectorAll('.delete-product').forEach(button => {
+    button.disabled = deletingMasterProducts.has(button.dataset.id);
+    button.onclick = () => deleteMasterProduct(button.dataset.id);
+  });
+}
+
+const deletingMasterProducts = new Set();
+async function deleteMasterProduct(id) {
+  if (deletingMasterProducts.has(id) || state.syncServerResetting) return false;
+  const product = state.master.find(item => item.id === id);
+  if (!product) return false;
+  const packs = product.packs?.length ? `\n등록 규격: ${product.packs.join(', ')}${product.packs.length > 1 ? ' (모든 규격 함께 삭제)' : ''}` : '';
+  if (!window.confirm(`${product.name}${packs}\n이 약품을 약품 목록에서 삭제할까요? 기존 주문 내역은 유지됩니다.`)) return false;
+  deletingMasterProducts.add(id);
+  const room = state.syncConfig.roomKey;
+  try {
+    // Drain existing master writes before using the established room-scoped delete path.
+    if (state.syncInFlight) await state.syncInFlight.catch(() => {});
+    await state.syncMasterQueue.catch(() => {});
+    if (state.syncConfig.roomKey !== room || state.syncServerResetting) throw new Error('동기화 설정이 변경됐습니다. 다시 시도해주세요.');
+    if (state.syncClient || state.syncConfig.anonKey) {
+      const client = state.syncClient || await ensureSyncClient(state.syncConfig);
+      await ensureSyncFeatures(client);
+      const { error } = await syncedDeleteQuery('pharmacy_master', client).eq('id', id).eq('room_key', room);
+      if (error) throw error;
+      let verification = client.from('pharmacy_master').select('id').eq('id', id).eq('room_key', room);
+      if (state.syncSoftDelete.pharmacy_master) verification = verification.is('deleted_at', null);
+      const { data, error: verifyError } = await verification;
+      if (verifyError) throw verifyError;
+      if (data?.length) throw new Error('서버에 약품이 남아 있습니다. 삭제 권한을 확인해주세요.');
+    }
+    if (state.syncConfig.roomKey !== room) throw new Error('동기화 설정이 변경됐습니다. 현재 목록을 다시 확인해주세요.');
+    state.syncPendingMasters.delete(id);
+    state.master = state.master.filter(item => item.id !== id);
+    storeMasterCache({ deduplicate: false });
+    if ($('product-id').value === id) $('product-dialog').close();
+    renderMaster(true);updateCounts();
+    toast('약품을 삭제했습니다.');return true;
+  } catch (error) {
+    toast(`약품 삭제 실패 · ${error.message || '연결을 확인해주세요.'}`);return false;
+  } finally { deletingMasterProducts.delete(id); }
 }
 
 function renderProductNameOptions(query) {
@@ -265,6 +309,7 @@ function renderProductNameOptions(query) {
       $('product-type').value = product.orderType;
       $('product-supplier').value = product.supplier;
       $('product-dialog-title').textContent = '약품 정보 수정';
+      $('product-delete').hidden = false;
       target.hidden = true;
     };
   });
@@ -291,6 +336,7 @@ function openProduct(id = '', pack = '') {
   $('product-form').reset();
   renderProductSupplierOptions();
   $('product-id').value = p?.id || '';
+  $('product-delete').hidden = !p;
   $('product-pack-scope').value = scopedPack;
   $('product-dialog-title').textContent = p
     ? `약품 정보 수정${scopedPack ? ` · ${scopedPack}` : ''}`
@@ -311,7 +357,7 @@ function openProduct(id = '', pack = '') {
     $('product-lowest-price-compare').checked = config?.lowestPriceCompare ?? p.lowestPriceCompare;
     $('product-supplier').value = config?.supplier ?? p.supplier;
     $('product-unit-price').value = scopedPack
-      ? (state.unitPrices[normalizeUnitPriceKey(p.code, scopedPack)]?.price ?? '')
+      ? (positiveInsurancePrice(unitPriceFor(p.code, scopedPack)?.price) ?? '')
       : '';
   }
   $('product-supplier').dataset.originalSupplier = $('product-supplier').value;

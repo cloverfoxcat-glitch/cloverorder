@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.82')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.83')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1206,4 +1206,48 @@ test('티제이팜 0.1.82: 완료 카드에 평택센터 익일배송과 분당/
   const {run}=app();run(`state.orders[0].cartedAt=todayLocal();state.orders[0].extensionMessage='티제이팜 장바구니 수량 반영 확인 · 평택센터 출고(익일배송) · 분당 0 / 평택 1';`);
   assert.match(run('extensionFailureMarkup(state.orders[0])'),/평택센터 출고\(익일배송\) · 분당 0 \/ 평택 1/);
   run(`state.orders[0].extensionMessage='장바구니 담기 완료';`);assert.equal(run('extensionFailureMarkup(state.orders[0])'),'');
+});
+
+test('약품 설정 0.1.83: 삭제 취소는 유지, 확인 1회 뒤 정확한 ID만 기존 서버 소프트 삭제·검증하고 주문은 유지',async()=>{
+  const {run,json}=app();
+  run(`state.master=[normalizeProduct({id:'target',name:'설정검증정',packs:['30T','300T']}),normalizeProduct({id:'other',name:'설정검증정',packs:['500T']})];
+    state.syncPendingMasters=new Set(['target','other']);state.syncConfig.anonKey='';globalThis.calls=[];globalThis.confirms=[];window.confirm=text=>{confirms.push(text);return false;};
+    globalThis.originalOrders=JSON.stringify(state.orders);`);
+  assert.equal(await run(`deleteMasterProduct('target')`),false);assert.deepEqual(json('state.master.map(p=>p.id)'),['target','other']);assert.equal(run('confirms.length'),1);
+  run(`window.confirm=text=>{confirms.push(text);return true;};ensureSyncFeatures=async()=>{};state.syncSoftDelete={pharmacy_master:true};
+    state.syncClient={from(table){const call={table,filters:[]};calls.push(call);const q={update(v){call.update=v;return q;},delete(){call.deleted=true;return q;},select(v){call.select=v;return q;},eq(k,v){call.filters.push([k,v]);return q;},is(k,v){call.filters.push([k,v]);return q;},then(resolve){return Promise.resolve(resolve({data:[],error:null}));}};return q;}};`);
+  assert.equal(await run(`deleteMasterProduct('target')`),true);assert.equal(run('confirms.length'),2);assert.match(run('confirms[1]'),/30T, 300T.*모든 규격 함께 삭제/);
+  assert.deepEqual(json('state.master.map(p=>p.id)'),['other']);assert.deepEqual(json('[...state.syncPendingMasters]'),['other']);assert.equal(run('JSON.stringify(state.orders)===originalOrders'),true);
+  assert.deepEqual(json('calls.map(c=>[c.table,c.filters])'),[['pharmacy_master',[['id','target'],['room_key','clover']]],['pharmacy_master',[['id','target'],['room_key','clover'],['deleted_at',null]]]]);
+  assert.equal(run(`typeof calls[0].update.deleted_at`),'string');
+});
+
+test('약품 설정 0.1.83: 삭제 오류·서버 잔존 시 품목 유지, 중복 클릭은 확인창을 늘리지 않음',async()=>{
+  for(const failure of ['error','remaining']){
+    const {run,json}=app();run(`state.syncConfig.anonKey='';globalThis.confirms=0;window.confirm=()=>{confirms++;return true;};ensureSyncFeatures=async()=>{};globalThis.failure=${JSON.stringify(failure)};
+      state.syncClient={from(){const q={update(){return q;},delete(){return q;},select(){return q;},eq(){return q;},is(){return q;},then(resolve){return Promise.resolve(resolve(failure==='error'?{error:{message:'삭제 오류'}}:{data:[{id:'aselion'}],error:null}));}};return q;}};globalThis.deleting=deleteMasterProduct('aselion');`);
+    assert.equal(await run(`deleteMasterProduct('aselion')`),false);assert.equal(await run('deleting'),false);assert.deepEqual(json('state.master.map(p=>p.id)'),['aselion']);assert.equal(run('confirms'),1);
+  }
+});
+
+test('약품 설정 0.1.83: 미입력·비숫자·0·음수 약가는 미등록으로 정규화하고 해당 규격만 비움',()=>{
+  const {run,json}=app();run(`globalThis.bad=[undefined,null,'',' ','NaN','abc',NaN,Infinity,0,-1,true];`);
+  assert.deepEqual(json('bad.map(positiveInsurancePrice)'),Array(11).fill(null));
+  run(`state.unitPrices={'693902650|30C':{price:5370,date:todayLocal(),source:'수동'},'693902650|300C':{price:53700,date:todayLocal(),source:'수동'}};`);
+  for(const invalid of ['', '문자', 0, -1]){
+    run(`saveProductInsurancePrice('693902650','30C',${JSON.stringify(invalid)});`);assert.equal(run(`state.unitPrices['693902650|30C']`),undefined);assert.equal(run(`state.unitPrices['693902650|300C'].price`),53700);
+  }
+  run(`saveProductInsurancePrice('693902650','30C','5400');`);assert.equal(run(`state.unitPrices['693902650|30C'].price`),5400);
+  run(`globalThis.rawPrices=Object.fromEntries(bad.map((price,i)=>['123456789|'+i+'T',{price,date:todayLocal(),source:'수동'}]));`);
+  assert.deepEqual(json('normalizeUnitPrices(rawPrices)'),{});
+});
+
+test('약품 설정 0.1.83: 카드의 삭제·제약사·Barcode/QR·규격별 용기 표시와 NaN 방어',()=>{
+  const {run,element}=app();
+  run(`state.masterSettingsMode=true;state.master=[normalizeProduct({id:'display',name:'설정검증정',code:'123456789',manufacturer:'제약사<검증>',barcodes:['8801234567890','QR&검증'],packs:['30T','300T'],packSettings:{'30T':{defaultContainer:'ptp',barcodes:['SCOPED-30']},'300T':{defaultContainer:'bottle'}}}),normalizeProduct({id:'uncoded',name:'설정검증정 미등록',packs:['500T']})];state.unitPrices={'123456789|30T':{price:'NaN'},'123456789|300T':{price:5000}};`);
+  element('master-search').value='설정검증';run('renderMaster(true)');
+  const html=element('master-rows').innerHTML;
+  assert.doesNotMatch(html,/NaN원|undefined원|Infinity원/);assert.match(html,/보험 약가<\/span><p>미등록/);assert.match(html,/5,000원/);
+  assert.match(html,/제약사&lt;검증&gt;/);assert.match(html,/SCOPED-30/);assert.match(html,/8801234567890/);assert.match(html,/QR&amp;검증/);assert.match(html,/Barcode\/QR/);assert.match(html,/30T: PTP\(P\)/);assert.match(html,/300T: 병\(B\)/);
+  assert.equal((html.match(/class="text-button danger-text delete-product"/g)||[]).length,3);assert.match(html,/master-results-grid/);
 });

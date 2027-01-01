@@ -1,5 +1,11 @@
 // Shared browser scope: prices. Built together as one classic script.
 
+function positiveInsurancePrice(value) {
+  if (!['number', 'string'].includes(typeof value) || String(value).trim() === '') return null;
+  const price = Number(value);
+  return Number.isFinite(price) && price > 0 ? price : null;
+}
+
 function normalizeUnitPriceKey(code, pack) {
   const insuranceCode = productCodeKey(code);
   const unit = String(pack || '')
@@ -25,14 +31,13 @@ function normalizeUnitPrices(value) {
   )) {
     const [code, ...packParts] = String(raw || '').split('|'),
       key = normalizeUnitPriceKey(code, packParts.join('|'));
-    const price = Number(entry?.price),
+    const price = positiveInsurancePrice(entry?.price),
       date = String(entry?.date || '').trim(),
       rawSource = String(entry?.source || '').trim();
     const source = rawSource === '수동' ? '수동' : normalizeOrderSupplier(rawSource);
     if (
       !key ||
-      !Number.isFinite(price) ||
-      price < 0 ||
+      price === null ||
       !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date) ||
       !(source === '수동' || ORDER_SUPPLIERS.includes(source))
     )
@@ -112,6 +117,14 @@ function summarizeOrderPrices(orders) {
     else unknown++;
   }
   return { total, unknown };
+}
+
+function saveProductInsurancePrice(code, pack, value) {
+  const key = normalizeUnitPriceKey(code, pack), price = positiveInsurancePrice(value);
+  if (!key) return;
+  if (price === null) delete state.unitPrices[key];
+  else state.unitPrices = { ...state.unitPrices, [key]: { price, date: todayLocal(), source: '수동' } };
+  persistUnitPrices();
 }
 
 function persistUnitPrices() {
