@@ -131,17 +131,6 @@ function updateBottomBar() {
           : '클릭하면 확장프로그램 연결을 확인합니다.';
     sendButton.setAttribute('aria-label', sendButton.title);
   }
-  document.querySelectorAll('[data-send-vendor]').forEach((button) => {
-    const hasPending = ordersForSupplier(button.dataset.sendVendor).some(
-      (order) => !order.cartedAt,
-    );
-    button.disabled = !hasPending;
-    button.title = hasPending
-      ? state.extensionConnected
-        ? `${button.dataset.sendVendor} 대기 품목을 담습니다.`
-        : '클릭하면 확장프로그램 연결을 확인합니다.'
-      : '담기 대기 품목이 없습니다.';
-  });
 }
 
 function refreshOrders(force = false) {
@@ -349,13 +338,9 @@ function renderVendorCartGroups(orders) {
     cartListMode === 'completed'
       ? '<span class="cart-sort-fixed">가나다순</span>'
       : `<span class="cart-sort-options" role="group" aria-label="주문 정렬"><button type="button" class="cart-sort-option ${cartOrderSort === 'entry' ? 'active' : ''}" data-cart-sort="entry" aria-pressed="${cartOrderSort === 'entry'}">입력순</button><button type="button" class="cart-sort-option ${cartOrderSort === 'name' ? 'active' : ''}" data-cart-sort="name" aria-pressed="${cartOrderSort === 'name'}">가나다순</button></span>`;
-  const sendButton =
-    cartListMode === 'pending'
-      ? `<button type="button" class="button secondary vendor-send" data-send-vendor="${supplier}" ${!group.length ? 'disabled' : ''}>장바구니 담기</button>`
-      : '';
   const pendingDeleteButton = `<button type="button" class="button danger-quiet bulk-delete" data-delete-vendor-pending="${supplier}" ${pendingOrders.length ? '' : 'disabled'} title="현재 거래처의 대기 목록만 삭제합니다.">대기 삭제${pendingOrders.length ? ` (${pendingOrders.length})` : ''}</button>`,
     completedDeleteButton = `<button type="button" class="button danger-quiet bulk-delete" data-delete-vendor-completed="${supplier}" ${completedOrders.length ? '' : 'disabled'} title="현재 거래처의 완료 목록만 삭제합니다.">완료 삭제${completedOrders.length ? ` (${completedOrders.length})` : ''}</button>`;
-  target.innerHTML = `<nav class="vendor-cart-supplier-list" aria-label="거래처 선택">${supplierList}</nav><div class="vendor-cart-detail"><section class="vendor-cart-group"><header><div class="vendor-cart-title"><div class="vendor-cart-summary-line supplier-summary" data-supplier="${escapeHtml(supplier)}"><strong>${supplier}</strong><span class="amount ${selectedEstimate.total > 0 ? '' : 'is-zero'}">일 ${money(selectedEstimate.total)}</span><span class="cart-numeric">(${allGroup.length})</span></div><div class="vendor-cart-status-group" role="group" aria-label="대기 및 완료 주문"><button type="button" class="vendor-cart-summary-line cart-view-toggle ${cartListMode === 'pending' ? 'active' : ''}" data-cart-view="pending" aria-pressed="${cartListMode === 'pending'}"><span>대기 (${pendingOrders.length})</span><span class="amount ${pendingEstimate.total > 0 ? '' : 'is-zero'}">${money(pendingEstimate.total)}</span></button><button type="button" class="vendor-cart-summary-line cart-view-toggle ${cartListMode === 'completed' ? 'active' : ''}" data-cart-view="completed" aria-pressed="${cartListMode === 'completed'}"><span>완료 (${completedOrders.length})</span><span class="amount ${completedEstimate.total > 0 ? '' : 'is-zero'}">${money(completedEstimate.total)}</span></button></div></div><div class="vendor-header-actions">${sortControls}${pendingDeleteButton}${completedDeleteButton}${sendButton}</div></header><div class="vendor-cart-list">${rows}</div>${group.length > pageSize ? `<div class="vendor-cart-pagination"><button type="button" class="button secondary" data-cart-page="prev" ${selectedCartPage === 0 ? 'disabled' : ''}>← 이전 25개</button><span>${selectedCartPage * pageSize + 1}–${Math.min((selectedCartPage + 1) * pageSize, group.length)} / ${group.length}</span><button type="button" class="button secondary" data-cart-page="next" ${selectedCartPage >= pageCount - 1 ? 'disabled' : ''}>다음 25개 →</button></div>` : ''}</section></div>`;
+  target.innerHTML = `<nav class="vendor-cart-supplier-list" aria-label="거래처 선택">${supplierList}</nav><div class="vendor-cart-detail"><section class="vendor-cart-group"><header><div class="vendor-cart-title"><div class="vendor-cart-summary-line supplier-summary" data-supplier="${escapeHtml(supplier)}"><strong>${supplier}</strong><span class="amount ${selectedEstimate.total > 0 ? '' : 'is-zero'}">일 ${money(selectedEstimate.total)}</span><span class="cart-numeric">(${allGroup.length})</span></div><div class="vendor-cart-status-group" role="group" aria-label="대기 및 완료 주문"><button type="button" class="vendor-cart-summary-line cart-view-toggle ${cartListMode === 'pending' ? 'active' : ''}" data-cart-view="pending" aria-pressed="${cartListMode === 'pending'}"><span>대기 (${pendingOrders.length})</span><span class="amount ${pendingEstimate.total > 0 ? '' : 'is-zero'}">${money(pendingEstimate.total)}</span></button><button type="button" class="vendor-cart-summary-line cart-view-toggle ${cartListMode === 'completed' ? 'active' : ''}" data-cart-view="completed" aria-pressed="${cartListMode === 'completed'}"><span>완료 (${completedOrders.length})</span><span class="amount ${completedEstimate.total > 0 ? '' : 'is-zero'}">${money(completedEstimate.total)}</span></button></div></div><div class="vendor-header-actions">${sortControls}${pendingDeleteButton}${completedDeleteButton}</div></header><div class="vendor-cart-list">${rows}</div>${group.length > pageSize ? `<div class="vendor-cart-pagination"><button type="button" class="button secondary" data-cart-page="prev" ${selectedCartPage === 0 ? 'disabled' : ''}>← 이전 25개</button><span>${selectedCartPage * pageSize + 1}–${Math.min((selectedCartPage + 1) * pageSize, group.length)} / ${group.length}</span><button type="button" class="button secondary" data-cart-page="next" ${selectedCartPage >= pageCount - 1 ? 'disabled' : ''}>다음 25개 →</button></div>` : ''}</section></div>`;
   target.querySelectorAll('[data-select-vendor]').forEach(
     (button) =>
       (button.onclick = () => {
@@ -412,14 +397,6 @@ function renderVendorCartGroups(orders) {
           input?.select();
         });
       }),
-  );
-  target.querySelectorAll('[data-send-vendor]').forEach(
-    (button) =>
-      (button.onclick = () =>
-        sendCartOrders(
-          ordersForSupplier(button.dataset.sendVendor).filter((order) => !order.cartedAt),
-          button.dataset.sendVendor,
-        )),
   );
   target
     .querySelectorAll('[data-delete-vendor-pending]')
