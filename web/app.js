@@ -298,6 +298,7 @@ function bind() {
   };
   $('missing-unit-prices-save').onclick = saveMissingUnitPricesDialog;
   $('copy-failed-cart-diagnostics').onclick = copyFailedCartDiagnostics;
+  $('stop-cart-queue').onclick=stopCartQueue;
   $('send-cart-orders').onclick = () => sendCartOrders(readyCartOrders());
   window.addEventListener('online', () => { syncStatus(); requestSyncResync(); });
   window.addEventListener('offline', () => { state.syncRealtimeStatus = 'OFFLINE'; syncStatus('실시간 연결 끊김 · Offline'); });

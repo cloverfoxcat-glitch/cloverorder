@@ -10,6 +10,10 @@
   if(previousListener?.listener)try{chrome.runtime.onMessage.removeListener(previousListener.listener);}catch{};
   const runtime={version:listenerVersion,listener:null,pending:0,requests:new Map(),queue:Promise.resolve()};
 
+  const cancelledJobs=previousListener?.cancelledJobs||new Set();runtime.cancelledJobs=cancelledJobs;
+  let activeRun=null;
+  class VendorQueueStopped extends Error {constructor(){super('사용자 중지 · 담기 동작 차단');this.name='VendorQueueStopped';}}
+  function assertRunActive(message=activeRun){if(message&&(cancelledJobs.has(message.jobId)||message.comparisonExpired))throw new VendorQueueStopped();}
   let activeDialogCapture=null;
   let activeTjpCartWaitCleanup=null;
   let tjpQueuePromise=Promise.resolve();
@@ -22,7 +26,9 @@
   const searchDiagnostics=new Map();
   class PageDialogInterrupt extends Error { constructor(message){super(`도매상 팝업 알림: ${message}`);this.name='PageDialogInterrupt';} }
   const sleep = ms => new Promise((resolve,reject)=>{
-    const timer=setTimeout(resolve,ms),capture=activeDialogCapture;
+    try{assertRunActive();}catch(error){reject(error);return;}
+    const timer=setTimeout(resolve,ms),capture=activeDialogCapture,run=activeRun;
+    if(run?.cancelSignal)run.cancelSignal.then(()=>{clearTimeout(timer);reject(new VendorQueueStopped());});
     if(capture)capture.signal.then(message=>{if(activeDialogCapture!==capture)return;clearTimeout(timer);reject(new PageDialogInterrupt(message));});
   });
   const dialogListener=event=>{
@@ -69,12 +75,14 @@
     if (!selector) return null;
     try { return root.querySelector(selector); } catch { throw new Error(`잘못된 CSS 선택자: ${selector}`); }
   }
-  function assertBasketOnlyControl(el) {
+  function assertBasketOnlyControl(el,message=activeRun) {
+    assertRunActive(message);
     const label=[el?.innerText,el?.textContent,el?.getAttribute?.('aria-label'),el?.title,el?.id,el?.className,el?.value].filter(Boolean).join(' ');
     if(/주문\s*(?:하기|전송|등록)|최종\s*주문|발주\s*확정|결제\s*하기|(?:place|submit|send)\s*order|order\s*(?:submit|send|register)|check\s*out/i.test(label))throw new Error('최종 주문 전송 버튼은 자동으로 누르지 않습니다.');
   }
   function valueOf(el) { return el?.value ?? el?.textContent ?? ''; }
   function setField(el, value) {
+    assertRunActive();
     if (!el) throw new Error('설정한 입력 선택자를 찾지 못했습니다.');
     const view=el.ownerDocument?.defaultView;
     if (view?.HTMLSelectElement&&el instanceof view.HTMLSelectElement) {
@@ -333,6 +341,7 @@
     return candidates.slice(0,12);
   }
   async function report(message, order, status, text, candidates=[],stockAvailable,cartEvidence=null) {
+    assertRunActive(message);
     if(message.comparisonExpired&&message.quoteOnly)return false;
     const verifiedCart=status==='carted'&&cartEvidence&&Matcher.comparison.confirms(cartEvidence.before,cartEvidence.after,{...order,selectionVerified:cartEvidence.selectionVerified===true});
     const verifiedStock=['failed','manual_review'].includes(status)&&['out_of_stock','stock_shortage'].includes(Matcher.failureKind(text,status))&&(/실패사유:\s*재고0품절/.test(String(text||''))||Number.isFinite(stockAvailable)&&stockAvailable>=0);
@@ -405,7 +414,7 @@
         const cartRoot=s.cartContainer?query(s.cartContainer):null;
         if(!cartRoot)throw new Error('장바구니 담기 완료를 확인할 기준이 없어 품목을 대기 상태로 유지합니다. selectors.cartContainer를 설정하세요.');
         const cartBefore=cartRowsSnapshot([cartRoot]);
-        assertBasketOnlyControl(add);add.click();
+        assertBasketOnlyControl(add,message);add.click();
         const receiptDeadline=Date.now()+(Number(s.afterAddTimeoutMs)||7000);let cartAfter=null;
         while(Date.now()<receiptDeadline){const after=cartRowsSnapshot([cartRoot]);if(Matcher.confirmsCartSnapshotAdd(cartBefore,after,{...order,selectionVerified:true})){cartAfter=after;break;}await new Promise(resolve=>setTimeout(resolve,150));}
         if(!cartAfter)throw new Error('장바구니에서 같은 품목·규격의 요청 수량 증가를 확인하지 못했습니다. 대기에 유지합니다.');
@@ -723,14 +732,14 @@
         const save=query('#btnBasketSave');
         if(!save){await report(message,order,'manual_review','#btnBasketSave 장바구니 버튼을 확인하지 못했습니다. 수동 확인 필요');continue;}
         if(save.disabled){await report(message,order,'manual_review','티제이팜 장바구니 버튼을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
-        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature(),cartBefore=tjpCartSnapshot(order);await saveCartBaseline(message,order,'tjp-darami',cartBefore);assertBasketOnlyControl(save);cartAttempted=true;save.click();
+        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature(),cartBefore=tjpCartSnapshot(order);await saveCartBaseline(message,order,'tjp-darami',cartBefore);assertBasketOnlyControl(save,message);cartAttempted=true;save.click();
         // Re-snapshot immediately after the click so fast AJAX updates and duplicate
         // quantity increments are observed before any dialog polling delay.
         const duplicate=await waitForTjpDuplicateModal();
         if(duplicate){
           const confirm=query('#ModalCartAdd_Btn',duplicate)||query('#ModalCartAdd_Btn');
           if(!confirm||confirm.disabled)throw new Error('중복 상품 수량 합산 버튼 #ModalCartAdd_Btn을 사용할 수 없습니다.');
-          assertBasketOnlyControl(confirm);confirm.click();
+          assertBasketOnlyControl(confirm,message);confirm.click();
         }
         const cartAfter=await waitForTjpCartUpdate(order,cartBefore,successBefore);
         if(!cartAfter)throw new Error('티제이팜 장바구니에서 같은 품목·규격의 요청 수량 증가를 확인하지 못했습니다. 품목 존재·전체 건수·금액만으로는 완료 처리하지 않고 대기를 유지합니다.');
@@ -1130,7 +1139,7 @@
         const cartBefore=baekjeCartState(order);
         const checkpoint=await chrome.runtime.sendMessage({type:'VENDOR_CART_CHECKPOINT',adapter:'baikje',jobId:message.jobId,groupId:message.groupId,itemId:order.id,selection:matched.item&&{name:matched.item.name,code:matched.item.code,pack:matched.item.pack},snapshot:cartBefore});
         if(checkpoint?.ok!==true)throw new Error('백제약품 반영 확인 정보를 저장하지 못해 담기를 중지했습니다.');
-        setField(quantity,order.quantity);assertBasketOnlyControl(add);add.click();
+        setField(quantity,order.quantity);assertBasketOnlyControl(add,message);add.click();
         const cartAfter=await waitForBaekjeCart(order,cartBefore);
         if(!cartAfter){await report(message,order,'manual_review','백제약품 오른쪽 장바구니에 품목이 추가된 것을 확인하지 못했습니다. 화면을 확인하세요.');continue;}
         await report(message,order,'carted',`백제약품 장바구니 수량 반영 확인 (${matched.method}).`,[],undefined,{before:cartBefore,after:cartAfter,selectionVerified:true});
@@ -1336,7 +1345,7 @@
         let rightUpdated=false;const observer=new MutationObserver(()=>{rightUpdated=true;});
         observer.observe(section,{subtree:true,childList:true,characterData:true,attributes:true});
         let quantity;
-        try{matched.item.row.click();quantity=await waitForChungoneOrderCount(before,()=>rightUpdated);}
+        try{assertRunActive(message);matched.item.row.click();quantity=await waitForChungoneOrderCount(before,()=>rightUpdated);}
         finally{observer.disconnect();}
         setField(quantity,order.quantity);
         const selectedOrder=selectedCartOrder(order,matched.item);
@@ -1344,6 +1353,7 @@
         const beforeAdd=chungoneOrderSnapshot(order);
         const checkpointReply=await chrome.runtime.sendMessage({type:'CHUNGONE_CART_CHECKPOINT',jobId:message.jobId,groupId:message.groupId,itemId:order.id,selection:{name:matched.item.name,code:matched.item.code,pack:matched.item.pack},order:{id:String(order.id||''),name:String(order.name||''),aliases:Array.isArray(order.aliases)?order.aliases:[],code:String(order.code||''),pack:String(order.pack||''),selectionVerified:true,quantity:Number(order.quantity)||0},snapshot:beforeAdd});
         if(checkpointReply?.ok!==true)throw new Error('청원양행 반영 확인 정보를 저장하지 못해 중복 담기 방지를 위해 중지했습니다.');
+        assertRunActive(message);
         for(const type of ['keydown','keypress','keyup'])quantity.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
         const afterAdd=await waitForChungoneCartAdded({...order,selectionVerified:true},beforeAdd);
         if(!afterAdd)throw new Error('청원양행 장바구니 반영을 확인하지 못했습니다. 주문은 대기 상태로 유지합니다.');
@@ -1576,7 +1586,7 @@
           const verified=Matcher.comparison.select([detail.selection],order,{rawCount:1});
           if(!verified.item)throw new Error('지오팜 재검증 실패: '+verified.error);
           if(!detail.quantity||!detail.add||detail.add.disabled)throw new Error('지오팜 장바구니 입력 컨트롤 확인 필요');
-          setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot();await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add);detail.add.click();
+          setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot();await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add,message);detail.add.click();
           const cartAfter=await waitForGeoCartCompletion(order,cartBefore);if(!cartAfter)throw new Error('지오팜 장바구니 반영 확인 실패: 요청 수량 증가 미확인');
           await report(message,order,'carted','지오팜 검증한 상세 품목·규격의 장바구니 수량 증가 확인',[],undefined,{before:cartBefore,after:cartAfter,selectionVerified:true});continue;
         }
@@ -1588,7 +1598,7 @@
         catch(error){if(!Matcher.transientSearchFailure(error))throw error;activeDialogCapture=null;await sleep(1500);rearmDialogCapture(order);detail=await openDetail();}
         if(message.quoteOnly){if(quoteEligible(matched.item,order)){const price=extractUnitPrice(detail.form);quotes.push({supplier:'지오팜',price:Number.isFinite(price)&&price>0?price:null,stockAvailable:matched.item.stock});}continue;}
         if(detail.add.disabled)throw new Error('#btn_add_cart가 비활성화되어 있어 주문담기를 진행할 수 없습니다.');
-        setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot();await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add);detail.add.click();
+        setField(detail.quantity,order.quantity);const cartBefore=geoCartSnapshot();await saveCartBaseline(message,order,'geopharm',cartBefore);assertBasketOnlyControl(detail.add,message);detail.add.click();
         const cartAfter=await waitForGeoCartCompletion(order,cartBefore);if(!cartAfter)throw new Error('지오팜 장바구니 반영 확인 실패: 같은 상품·규격의 요청 수량 증가를 확인하지 못했습니다. 중복 방지를 위해 대기 상태를 유지합니다.');
         await report(message,order,'carted',`지오팜 장바구니 요청 수량 증가 확인 (${matched.method}). 최종 주문하기는 누르지 않았습니다.`,[],undefined,{before:cartBefore,after:cartAfter,selectionVerified:true});
       }catch(error){await report(message,order,'failed',error.message||'지오팜 처리 실패');}
@@ -2354,13 +2364,13 @@
         setField(quantityInput, order.quantity);
         assertUpharmSearchCurrent(activeSearch,row);
         await requireUpharmProgress(message,order,'cart',activeSearch);
-        assertUpharmRequestedPack(row,order);assertBasketOnlyControl(cart);
+        assertUpharmRequestedPack(row,order);assertBasketOnlyControl(cart,message);
         cartBefore=observeCartBeforeAdd();await saveCartBaseline(message,order,'upharm-wos',cartBefore.snapshot);
         assertUpharmSearchCurrent(activeSearch,row);
         try{assertUpharmRequestedPack(row,order);}catch(error){cartBefore.observer.disconnect();throw new UpharmSearchChanged(`담기 직전 검색 행이 바뀌었습니다: ${error.message}`);}
         const liveCart=upharmRowCartButton(row),liveQuantity=[...row.querySelectorAll(':scope > td:nth-child(8) input:not([type="hidden"])')].find(visible);
         if(!liveCart||liveCart.disabled||!liveQuantity||liveQuantity.disabled){cartBefore.observer.disconnect();throw new UpharmSearchChanged('담기 직전 수량 입력칸 또는 버튼이 바뀌었습니다.');}
-        setField(liveQuantity,order.quantity);assertUpharmSearchCurrent(activeSearch,row);assertUpharmRequestedPack(row,order);assertBasketOnlyControl(liveCart);
+        setField(liveQuantity,order.quantity);assertUpharmSearchCurrent(activeSearch,row);assertUpharmRequestedPack(row,order);assertBasketOnlyControl(liveCart,message);
         if(!liveCart.isConnected){cartBefore.observer.disconnect();throw new UpharmSearchChanged('담기 버튼이 이전 검색 행에 남아 있습니다.');}
         cartAttempted=true;liveCart.click();
         const added = await waitForCartUpdate(cartBefore,order);
@@ -2384,7 +2394,7 @@
   const wholesaleListener=(message, _sender, sendResponse) => {
     let responded=false;
     const reply=value=>{if(responded)return;responded=true;try{sendResponse(value);}catch{}};
-    if(message?.type==='PING'){reply({ok:true,version:listenerVersion,upharmClaimProtocol:1,upharmSearchProtocol:1});return;}
+    if(message?.type==='PING'){reply({ok:true,version:listenerVersion,upharmClaimProtocol:1,upharmSearchProtocol:1,queueControlProtocol:1,pendingQueueCount:runtime.pending});return;}
     if(message?.type==='RUN_VENDOR_LOGIN_ASSIST'){
       void runVendorLoginAssist().catch(error=>logAutoLogin('skipped',`unexpected-error:${error?.name||'Error'}`));reply({ok:true});return;
     }
@@ -2406,13 +2416,24 @@
     if(message?.type==='CHECK_UPHARM_ORDER_TABLE'){
       try{reply(checkUpharmOrderTable());}catch(error){reply({loginRequired:false,tableReady:false,error:error?.message||'주문 화면 확인 실패'});}return;
     }
+    if(message?.type==='STOP_VENDOR_QUEUE'){
+      if(typeof message.jobId!=='string'){reply({ok:false});return;}
+      cancelledJobs.add(message.jobId);
+      if(activeRun?.jobId===message.jobId)activeRun.cancelResolve?.();
+      reply({ok:true,stopped:true});return;
+    }
     if(message?.type!=='RUN_VENDOR_QUEUE')return;
+    if(cancelledJobs.has(message.jobId)||activeRun&&cancelledJobs.has(activeRun.jobId)){
+      reply({ok:false,error:'이전 작업 중지 정리 중 · 이 거래처 탭 F5 새로고침 필요'});return;
+    }
     let replied=false;const respond=message.quoteOnly&&message.orders?.some(order=>order.commonComparison)?value=>{if(replied)return;replied=true;try{reply(value);}catch{console.info('[CloverOrder comparison] 조회 응답 채널 종료');}}:reply;
     const key=JSON.stringify([message.jobId,message.groupId,message.adapter,!!message.quoteOnly,!!message.tjpOverlayRecoveryAttempt,!!message.comparisonReconnect,message.executionId||'',(message.orders||[]).map(order=>[order.id,order.code,order.pack,order.quantity])]);
     let task=runtime.requests.get(key);
     if(!task){
       runtime.pending++;
       task=runtime.queue.catch(()=>{}).then(async()=>{
+      assertRunActive(message);
+      message.cancelSignal=new Promise(resolve=>{message.cancelResolve=resolve;});activeRun=message;
       const loginCheck=vendorLoginCheck(message.adapter||'');
       if(loginCheck.loginRequired){
         const vendor=String(message.supplier||'거래처').trim();
@@ -2435,6 +2456,7 @@
       if(Number.isInteger(result?.tjpOverlayFailedFrom))return {ok:true,tjpOverlayFailedFrom:result.tjpOverlayFailedFrom,quotes:[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[]};
       return {ok:true,quotes:Array.isArray(result)?result:[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[],comparisonChecks:message.comparisonChecks||[]};
       });
+      task=task.finally(()=>{if(activeRun===message)activeRun=null;});
       runtime.requests.set(key,task);
       runtime.queue=task.catch(()=>{}).finally(()=>{runtime.pending--;});
       // Prune only this settled request. An active/queued request must remain deduplicated.

@@ -1113,7 +1113,7 @@ test('공통 비교 구버전 확장 차단은 급여약 일반 담기를 막지
   run(`state.orders=[{...state.orders[0],id:'insured'},{...state.orders[1],id:'uninsured',code:'',name:'신규검증정',pack:'4T'}];state.unitPrices['693902650|30C']={price:5370,date:todayLocal(),source:'수동'};state.extensionCommonComparisonProtocol=0;ensureExtensionConnection=async()=>true;window.postMessage=m=>globalThis.sentMixed=m;`);
   await run('sendCartOrders(state.orders)');
   assert.deepEqual(json('sentMixed.orders.map(o=>o.id)'),['insured']);
-  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.80')`),true);
+  assert.equal(run(`state.orders.find(o=>o.id==='uninsured').extensionMessage.includes('0.1.81')`),true);
 });
 
 test('공통 비교 단가는 재조회 뒤에도 유지하고 보험가로 저장하지 않아 다음 비교가 꺼지지 않음',()=>{
@@ -1176,4 +1176,27 @@ test('청원 0.1.79 카드 요약은 시간초과/미완료를 이전 검색0건
   for(const error of errors)assert.equal(run(`shortOrderFailureSummary(${JSON.stringify(error)})`),'청원양행 로딩 시간초과');
   assert.equal(run(`shortOrderFailureSummary('[청원양행] 로딩 미완료 · 이전 조회 행 미갱신')`),'청원양행 로딩 미완료');
   assert.equal(run(`shortOrderFailureSummary('[청원양행] 실패사유: 검색0건')`),'청원양행 검색0건');
+});
+
+
+test('큐 0.1.81: 확장/재확인 대기 전 즉시 준비·실행 중 사유·경과 시간을 표시',async()=>{
+  const {run,element}=app();
+  run(`globalThis.releasePrepare=null;ensureExtensionConnection=()=>new Promise(r=>releasePrepare=r);globalThis.prepareResult=sendCartOrders(state.orders,'신덕');`);
+  assert.equal(element('cart-progress').hidden,false);assert.match(element('cart-progress-label').textContent,/시작 준비 중.*경과 0초/);
+  run(`cartPreparation.startedAt-=5000;cartProgressState={current:{supplier:'청원양행',name:'앞선 큐검증정'}};renderCartProgress();`);
+  assert.match(element('cart-progress-label').textContent,/현재 청원양행 · 앞선 큐검증정 실행 중.*완료 후 진행.*경과 5초/);
+  run(`cartPreparation.cancelled=true;cartProgressState=null;releasePrepare(true);`);await run('prepareResult');
+});
+
+test('큐 0.1.81: 준비 중 중지는 지연된 전송을 막고, 확실한 미실행만 다시 실행 가능',async()=>{
+  const {run,json}=app();
+  run(`globalThis.posts=[];window.postMessage=m=>{posts.push(m);if(m.type==='CLOVERORDER_STOP_CART_QUEUE')pendingCartDiagnostics.get(m.requestId)({ok:true,jobs:[]});};state.extensionQueueControlProtocol=1;globalThis.releasePrepare=null;ensureExtensionConnection=()=>new Promise(r=>releasePrepare=r);globalThis.prepareResult=sendCartOrders(state.orders);`);
+  await run('stopCartQueue()');run('releasePrepare(true)');await run('prepareResult');
+  assert.equal(run(`posts.some(m=>m.type==='CLOVERORDER_APPROVED_MANUAL_ORDERS')`),false);
+  run(`markCartRequests(state.orders);const req=loadPendingCartRequests();Object.values(req).forEach(r=>r.jobId='stopped');savePendingCartRequests(req);applyStoppedCartQueue([{jobId:'stopped',orderIds:['order-0','order-1'],unexecutedOrderIds:['order-1'],message:'사용자 중지'}]);`);
+  assert.deepEqual(json('state.orders.map(o=>[o.id,o.status])'),[['order-0','거래처 확인 필요'],['order-1','확정']]);
+  assert.match(run('state.orders[0].extensionMessage'),/담기확인필요.*자동 재전송하지 않습니다/);assert.equal(run(`pendingCartRequest('order-1')`),null);
+  run(`ensureExtensionConnection=async()=>true;recoverStoppedCartOrders=async()=>{};reconcileSelectedUnconfirmedCarts=async()=>({recovered:0});`);
+  await run("sendCartOrders([state.orders[1]],'신덕')");
+  assert.deepEqual(json(`posts.find(m=>m.type==='CLOVERORDER_APPROVED_MANUAL_ORDERS').orders.map(o=>o.id)`),['order-1']);
 });

@@ -7,11 +7,12 @@
   if (!trustedPage()) return;
 
   const source = 'cloverorder-extension';
-  const bridgeVersion='0.1.80';
+  const bridgeVersion='0.1.81';
   const nonces = new Set();
   const sendPageMessage = (payload, targetOrigin) => window.postMessage({ source, ...payload }, targetOrigin);
 
   chrome.runtime.onMessage.addListener(message => {
+    if(message?.type==='APP_QUEUE_STOPPED')sendPageMessage({type:'CLOVERORDER_QUEUE_STOPPED',...message.payload},location.origin);
     if (message?.type === 'APP_QUEUE_PROGRESS') {
       sendPageMessage({ type: 'CLOVERORDER_QUEUE_PROGRESS', ...message.payload }, location.origin);
     }
@@ -38,7 +39,7 @@
         if (!response?.ok) return;
         nonces.add(message.nonce);
         if (nonces.size > 8) nonces.delete(nonces.values().next().value);
-        sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1, extensionVersion: String(response.version||''),bridgeVersion,cartDiagnosticProtocol:1,cartEvidenceProtocol:Number(response.cartEvidenceProtocol)||0,queueStateProtocol:Number(response.queueStateProtocol)||0,commonComparisonProtocol:Number(response.commonComparisonProtocol)||0 }, event.origin);
+        sendPageMessage({ type: 'CLOVERORDER_EXTENSION_PONG', nonce: message.nonce, version: 1, extensionVersion: String(response.version||''),bridgeVersion,cartDiagnosticProtocol:1,cartEvidenceProtocol:Number(response.cartEvidenceProtocol)||0,queueControlProtocol:Number(response.queueControlProtocol)||0,queueStateProtocol:Number(response.queueStateProtocol)||0,commonComparisonProtocol:Number(response.commonComparisonProtocol)||0 }, event.origin);
         if(Array.isArray(message.resultsFor)&&message.resultsFor.length){const stored=await chrome.runtime.sendMessage({type:'GET_CONFIRMED_CART_RESULTS',queries:message.resultsFor});if(stored?.ok)sendPageMessage({type:'CLOVERORDER_CONFIRMED_CART_RESULTS',results:stored.results||[]},event.origin);}
       } catch {
         // Extension runtime may be shutting down; the page will retry its ping.
@@ -46,6 +47,10 @@
       return;
     }
 
+    if(message.type==='CLOVERORDER_STOP_CART_QUEUE'&&nonces.has(message.nonce)){
+      let result;try{result=await chrome.runtime.sendMessage({type:'STOP_CART_QUEUE'});}catch(error){result={ok:false,error:error?.message||'중지 연결 실패'};}
+      sendPageMessage({type:'CLOVERORDER_STOP_CART_QUEUE',requestId:message.requestId,result},event.origin);return;
+    }
     if(message.type==='CLOVERORDER_CART_REQUEST_STATES'&&nonces.has(message.nonce)){
       let result;try{result=await chrome.runtime.sendMessage({type:'GET_CART_REQUEST_STATES',orders:message.orders});}catch{result={ok:false};}
       sendPageMessage({type:'CLOVERORDER_CART_REQUEST_STATES',requestId:message.requestId,result},event.origin);return;
@@ -67,6 +72,7 @@
         ok: !!response?.ok,
         count: response?.count || 0,
         jobId: response?.jobId || '',
+        queueMessage:response?.queueMessage||'',
         error: response?.error || '',
         loginRequired: response?.loginRequired || [],
         issues: response?.issues || [],

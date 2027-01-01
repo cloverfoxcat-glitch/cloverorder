@@ -6263,3 +6263,7 @@ main > .tabs {
   color: #718276;
   font-size: 11px;
 }
+
+.cart-progress-controls { display:flex; align-items:center; gap:8px; }
+.cart-progress-controls p { flex:1; min-width:0; }
+#stop-cart-queue { flex:none; padding:4px 10px; font-size:11px; margin-top:4px; }

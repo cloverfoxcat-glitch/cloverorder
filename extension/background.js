@@ -12,6 +12,68 @@ const LOGIN_PREFLIGHT_ORDER = ['신덕','지오팜','티제이팜','백제약품
 const AUTOMATIC_FALLBACK_ORDER = ['신덕','지오팜','티제이팜','백제약품'];
 let jobQueue = Promise.resolve();
 const scheduledJobs=new Set();
+// A lease is renewed by actual item progress, not by pings or queued requests.
+const QUEUE_IDLE_MS=120000,jobControls=new Map(),quarantinedTabs=new Set();
+class QueueStopped extends Error {constructor(message='작업 중지'){super(message);this.name='QueueStopped';}}
+function assertJobActive(jobId){if(jobControls.get(jobId)?.stopped)throw new QueueStopped();}
+function touchJob(jobId){const control=jobControls.get(jobId);if(control&&!control.stopped){clearTimeout(control.timer);control.activityAt=Date.now();control.timer=setTimeout(()=>{void stopQueuedJobs([jobId],'진행 신호 120초 시간초과 · 잠금 만료');},QUEUE_IDLE_MS);control.timer?.unref?.();}}
+function createJobControl(jobId){let resolve;const stopped=new Promise(done=>{resolve=done;});const control={stopped:false,signal:stopped,resolve,timer:null};jobControls.set(jobId,control);return control;}
+function withJobControl(jobId,promise){const control=jobControls.get(jobId);return control?Promise.race([promise,control.signal.then(()=>{throw new QueueStopped();})]):promise;}
+function stopQueuedJobs(ids,reason='사용자 중지'){
+  const targets=ids.filter(id=>!jobControls.get(id)?.stopped);
+  for(const id of targets)if(!jobControls.has(id))Object.assign(createJobControl(id),{recovered:true});
+  for(const id of targets){const c=jobControls.get(id);if(c){c.stopped=true;clearTimeout(c.timer);}}
+  const stopping=stopQueuedJobsActive(targets,reason).finally(()=>{for(const id of targets)jobControls.get(id)?.resolve();});
+  for(const id of targets){const c=jobControls.get(id);if(c)c.stopCompletion=stopping;}
+  return stopping;
+}
+async function stopQueuedJobsActive(targets,reason){
+  const notices=await serializeVendorProgress(async()=>{
+    const state=await readState(),notices=[];
+    for(const job of state.jobs.filter(job=>targets.includes(job.id))){
+      job.stoppedAt=Date.now();job.stopReason=reason;
+      const orders=new Map(),unexecuted=new Set(),uncertain=new Set();
+      for(const group of job.groups||[]){
+        group.executionId='';
+        for(const item of group.orders||[]){
+          if(item.status==='carted'&&item.cartConfirmed)continue;
+          const safe=(!jobControls.get(job.id)?.recovered&&!group.dispatchedAt)||(!group.tabId&&group.status==='waiting')||group.quoteOnly||group.upharmClaimProtocol===1&&item.status==='waiting'&&!item.cartStarted&&!item.cartCheckpoint;
+          if(!orders.has(item.id)||!safe)orders.set(item.id,item);
+          if(safe)unexecuted.add(item.id);else uncertain.add(item.id);
+          item.status='manual_review';item.retryable=false;item.stockConfirmed=false;
+          item.message=safe?`${reason} · 미실행 대기`:`${reason} · 담기확인필요 · 이미 담겼을 수 있어 자동 재전송하지 않습니다.`;
+        }
+        if(group.status!=='carted')group.status='manual_review';
+      }
+      for(const item of job.compareOrders||[]){
+        if(item.status==='carted'&&item.cartConfirmed)continue;
+        orders.set(item.id,item);if(!item.comparisonCartAttempted)unexecuted.add(item.id);else unexecuted.delete(item.id);
+        item.status='manual_review';item.retryable=false;item.message=item.comparisonCartAttempted?`${reason} · 담기확인필요`:`${reason} · 비교 조회 중지 · 미실행 대기`;
+      }
+      for(const id of uncertain)unexecuted.delete(id);
+      job.stopUnexecutedOrderIds=[...unexecuted];
+      notices.push({jobId:job.id,sourceTabId:job.sourceTabId,tabIds:[...new Set(job.groups.filter(g=>g.tabId&&(g.dispatchedAt||jobControls.get(job.id)?.recovered)).map(g=>g.tabId))],orderIds:[...orders.keys()],unexecutedOrderIds:[...unexecuted],message:reason});
+    }
+    await writeState(state);return notices;
+  });
+  await Promise.all(notices.map(async notice=>{
+    // Stop is a separate message, so it can interrupt a pending RUN response.
+    await Promise.allSettled(notice.tabIds.map(async tabId=>{
+      quarantinedTabs.add(tabId);
+      let acknowledged=false;
+      try{const ack=await comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,{type:'STOP_VENDOR_QUEUE',jobId:notice.jobId}),1500);acknowledged=ack?.ok===true&&ack.stopped===true;}catch{}
+      if(acknowledged)quarantinedTabs.delete(tabId);
+      else{
+        // An older/disconnected content engine cannot acknowledge cancellation.
+        // End that page's script once; any already-sent add remains unconfirmed.
+        try{await comparisonResponseDeadline(chrome.tabs.reload(tabId),1500);}catch{}
+      }
+    }));
+    scheduledJobs.delete(notice.jobId);
+    if(notice.sourceTabId)try{await comparisonResponseDeadline(chrome.tabs.sendMessage(notice.sourceTabId,{type:'APP_QUEUE_STOPPED',payload:notice}),1500);}catch{}
+  }));
+  return {ok:true,jobs:notices.map(({sourceTabId,tabIds,...notice})=>notice)};
+}
 const chungoneCartCheckpoints=new Map();
 let vendorProgressQueue=Promise.resolve();
 function serializeVendorProgress(operation){const pending=vendorProgressQueue.catch(()=>{}).then(operation);vendorProgressQueue=pending;return pending;}
@@ -75,11 +137,11 @@ async function mutateGroupUnlocked(jobId, groupId, mutate) {
   const state = await readState();
   const job = state.jobs.find(x => x.id === jobId); const group = job?.groups.find(x => x.id === groupId);
   if (!group) return;
-  mutate(group); await writeState(state);
+  assertJobActive(jobId);mutate(group); await writeState(state);
 }
 function appendJobGroup(jobId,group){return serializeVendorProgress(async()=>{
   const state=await readState(),job=state.jobs.find(item=>item.id===jobId);if(!job)return false;
-  if(!job.groups.some(item=>item.id===group.id))job.groups.push(structuredClone(group));
+  assertJobActive(jobId);if(!job.groups.some(item=>item.id===group.id))job.groups.push(structuredClone(group));
   await writeState(state);return true;
 });}
 function mutateSavedOrder(jobId,groupId,orderId,mutate){return serializeVendorProgress(async()=>{
@@ -119,7 +181,7 @@ async function reportQueueProgressToApp(job,group) {
 function claimUpharmProgress(message,sender){return serializeVendorProgress(()=>claimUpharmProgressUnlocked(message,sender));}
 async function claimUpharmProgressUnlocked(message,sender) {
   const state=await readState(),job=state.jobs.find(item=>item.id===message.jobId),group=job?.groups.find(item=>item.id===message.groupId);
-  if(!group||!isUpharmDomainTab(sender.tab)||group.tabId!==sender.tab.id||!message.executionId||group.executionId!==message.executionId)return {ok:false};
+  if(job?.stoppedAt||!group||!isUpharmDomainTab(sender.tab)||group.tabId!==sender.tab.id||!message.executionId||group.executionId!==message.executionId)return {ok:false};
   const order=group.orders.find(item=>item.id===message.itemId);if(!order)return {ok:false};
   if(message.phase==='claim'){
     if(order.status!=='waiting')return {ok:false};
@@ -136,7 +198,7 @@ async function claimUpharmProgressUnlocked(message,sender) {
     if(message.phase==='cart')order.cartStarted=true;
     else if(message.phase!=='search')return {ok:false};
   }
-  group.progressAt=Date.now();await writeState(state);await reportQueueProgressToApp(job,group);
+  touchJob(job.id);group.progressAt=Date.now();await writeState(state);await reportQueueProgressToApp(job,group);
   return {ok:true};
 }
 function interruptUpharmExecution(jobId,groupId,detail,options){return serializeVendorProgress(()=>interruptUpharmExecutionUnlocked(jobId,groupId,detail,options));}
@@ -164,6 +226,7 @@ async function waitForUpharmGroup(jobId,groupId,tabId,timeoutMs=180000) {
   chrome.tabs.onUpdated.addListener(onUpdated);
   try{
     while(true){
+      assertJobActive(jobId);
       const state=await readState(),job=state.jobs.find(item=>item.id===jobId),group=job?.groups.find(item=>item.id===groupId);
       if(!group||!group.executionId&&group.status==='manual_review')return {done:true};
       if(group.orders.length&&group.orders.every(order=>['carted','failed','login_required','manual_review'].includes(order.status)))return {done:true};
@@ -340,6 +403,7 @@ function comparisonResponseDeadline(promise,timeoutMs=90000) {
   let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('비교 조회 응답 시간초과 · 새로고침 필요')),timeoutMs);})]).finally(()=>clearTimeout(timer));
 }
 async function reconnectGeoComparison(tabId,message){
+  assertJobActive(message.jobId);
   const tab=await chrome.tabs.get(tabId);
   if(!tab||tab.discarded||!tab.url||/^(?:about:blank|chrome:|edge:)/i.test(tab.url)||!isGeopharmDomainTab(tab))throw new Error('지오팜 탭 비정상/새로고침 필요');
   if(isLoginUrl(tab.url))throw new Error('[지오팜] 로그인이 필요합니다.');
@@ -347,12 +411,14 @@ async function reconnectGeoComparison(tabId,message){
   const check=await comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,{type:'CHECK_VENDOR_LOGIN',adapter:'geopharm'}),10000);
   if(check?.loginRequired)throw new Error('[지오팜] 로그인이 필요합니다.');
   if(check?.empty||check?.ready===false)throw new Error('지오팜 탭 비정상/새로고침 필요');
-  return comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,{...message,comparisonReconnect:true}));
+  assertJobActive(message.jobId);return comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,{...message,comparisonReconnect:true}));
 }
 async function sendWholesaleMessage(tabId,message) {
+  if(message?.jobId)assertJobActive(message.jobId);
   const geoRead=message?.type==='RUN_VENDOR_QUEUE'&&message.quoteOnly===true&&message.adapter==='geopharm'&&message.orders?.every(order=>order.commonComparison);
   try { return await (message?.quoteOnly?comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,message)):chrome.tabs.sendMessage(tabId,message)); }
   catch (error) {
+    if(message?.jobId)assertJobActive(message.jobId);
     if(geoRead&&isClosedTabMessageChannel(error))return reconnectGeoComparison(tabId,message);
     if(!isUnavailableWholesaleReceiver(error))throw error;
     // A disconnected receiver may have already clicked a basket button. Never
@@ -373,7 +439,7 @@ function storeVendorCartCheckpoint(message,sender){return serializeVendorProgres
   const vendor=group&&vendorFor(state.vendors,group.vendorKey||group.supplier);
   const checker={'chungone':isChungoneDomainTab,'baikje':isBaekjeDomainTab,'tjp-darami':isTjpDomainTab,'upharm-wos':isUpharmDomainTab,'geopharm':isGeopharmDomainTab}[message.adapter];
   const sourceMatches=!!checker&&checker(sender.tab);
-  if(!item||!sourceMatches||vendor?.adapter!==message.adapter||group.tabId!==sender.tab.id||!Array.isArray(message.snapshot?.rows))return {ok:false};
+  if(job?.stoppedAt||!item||!sourceMatches||vendor?.adapter!==message.adapter||group.tabId!==sender.tab.id||!Array.isArray(message.snapshot?.rows))return {ok:false};
   if(group.upharmSearchProtocol===1&&(group.executionId!==message.executionId||group.activeItemId!==item.id||!item.cartStarted||!item.searchToken||message.searchToken!==item.searchToken||message.searchToken!==group.searchToken))return {ok:false};
   const selected=Matcher.withCartSelection(item,message.selection);
   if(selected!==item)item.aliases=selected.aliases;
@@ -691,7 +757,11 @@ async function prepareSupplierTab(vendor,state) {
 async function getReusableTjpTab() {
   return getReusableSupplierTab(isTjpDomainTab,isTjpOrderTab);
 }
-async function processGroup(jobId, groupId) {
+async function processGroup(jobId,groupId){
+  assertJobActive(jobId);touchJob(jobId);
+  return withJobControl(jobId,processGroupActive(jobId,groupId));
+}
+async function processGroupActive(jobId, groupId) {
   const state = await readState(); const job = state.jobs.find(x => x.id === jobId); const group = job?.groups.find(x => x.id === groupId);
   if (!group) return;
   if(!group.quoteOnly&&group.orders.length&&group.orders.every(order=>order.status==='carted'&&order.cartConfirmed===true))return {ok:true,quotes:[],diagnostics:[]};
@@ -750,27 +820,34 @@ async function processGroup(jobId, groupId) {
         orders=orders.filter(order=>{const item=stored?.orders.find(item=>item.id===order.id);return item&&!(item.status==='carted'&&item.cartConfirmed===true);});
         if(!orders.length){await mutateGroup(jobId,groupId,g=>{g.status='carted';g.message='실제 목록 확인 완료 · 재전송 없음';});return {ok:true,quotes:[],diagnostics:[]};}
       }
-      sentOrders=orders;
+      assertJobActive(jobId);sentOrders=orders;
       const receiver=await prepareWholesaleTabForRetry(tab.id);
+      assertJobActive(jobId);
+      if(quarantinedTabs.has(tab.id)){
+        if(receiver.queueControlProtocol!==1||receiver.pendingQueueCount>0)throw new Error('이전 작업 중지 확인 불가 · 이 거래처 탭 F5 새로고침 필요');
+        quarantinedTabs.delete(tab.id);
+      }
+      if(receiver.queueControlProtocol!==1)throw new Error('큐 중지 모듈 업데이트 필요 · 거래처 탭을 F5로 새로고침하세요.');
       let executionId='';
       if(vendor.adapter==='upharm-wos'&&!group.quoteOnly){
         if(receiver.upharmClaimProtocol!==1)throw new Error('신덕 연결 모듈 업데이트가 필요합니다. 확장 새로고침 후 신덕 탭을 F5로 새로고침하세요.');
         executionId=crypto.randomUUID();
         await mutateGroup(jobId,groupId,g=>{g.executionId=executionId;g.upharmClaimProtocol=1;g.upharmSearchProtocol=receiver.upharmSearchProtocol===1?1:0;g.lastSearchSequence=0;g.activeItemId='';g.searchToken='';g.progressAt=Date.now();});
       }
-      dialogTabId=tab.id;
+      assertJobActive(jobId);dialogTabId=tab.id;
       await setMainWorldDialogInterception(tab.id,true);
-      let keepActive=false;
+      await mutateGroup(jobId,groupId,g=>{g.dispatchedAt=Date.now();});
+      assertJobActive(jobId);touchJob(jobId);let keepActive=false;
       try{const response=await sendWholesaleMessage(tab.id,{type:'RUN_VENDOR_QUEUE',adapter:vendor.adapter||'generic',jobId,groupId,supplier:group.supplier,orders,quoteOnly:!!group.quoteOnly,selectors:vendor.selectors||{},tjpOverlayRecoveryAttempt,executionId,upharmSearchProtocol:vendor.adapter==='upharm-wos'?receiver.upharmSearchProtocol||0:0});keepActive=vendor.adapter==='upharm-wos'&&!group.quoteOnly&&response?.accepted===true;return response;}
       catch(error){if(vendor.adapter==='chungone'&&!group.quoteOnly&&isUnavailableWholesaleReceiver(error))return recoverChungoneReload(tab.id,jobId,groupId,orders);throw error;}
       finally{if(!keepActive)await setMainWorldDialogInterception(tab.id,false).catch(()=>{});}
     };
-    let result=await sendVendorQueue(group.orders);
+    let result=await sendVendorQueue(group.orders);assertJobActive(jobId);
     // Read-only common comparison may reset an unfinished previous search once,
     // only when the current item has not clicked Search or any cart control.
     if(vendor.adapter==='tjp-darami'&&group.quoteOnly&&group.orders.every(order=>order.commonComparison)&&result?.tjpComparisonResetRequired){
       await chrome.tabs.reload(tab.id);await waitForTab(tab.id);tab=await chrome.tabs.get(tab.id);
-      result=await sendVendorQueue(group.orders,true);
+      result=await sendVendorQueue(group.orders,true);assertJobActive(jobId);
     }
     if(vendor.adapter==='upharm-wos'&&!group.quoteOnly&&Number.isInteger(result?.upharmStoppedFrom)){await interruptUpharmExecution(jobId,groupId,'선행 품목 검색·담김 결과 확인 필요',{resume:false});return;}
     if(vendor.adapter==='upharm-wos'&&!group.quoteOnly&&result?.accepted){
@@ -796,6 +873,7 @@ async function processGroup(jobId, groupId) {
     if (!result?.ok) throw new Error(result?.error || '도매몰 자동 처리 엔진을 시작하지 못했습니다.');
     if(group.quoteOnly)return {quotes:result.quotes||[],diagnostics:result.diagnostics||[],comparisonChecks:result.comparisonChecks||[]};
   } catch (error) {
+    if(error instanceof QueueStopped||jobControls.get(jobId)?.stopped)throw new QueueStopped();
     const message = error.message || '도매몰 탭 처리 실패';
     if(isClosedTabMessageChannel(error)&&vendor.adapter==='upharm-wos')await interruptUpharmExecution(jobId,groupId,message);
     else if(isClosedTabMessageChannel(error))await notifyVendorTabDisconnected(jobId,groupId,message);
@@ -807,13 +885,15 @@ async function processGroup(jobId, groupId) {
 async function processJob(jobId) {
   const state = await readState(); const job = state.jobs.find(x => x.id === jobId);
   if (!job) return;
+  assertJobActive(jobId);
   const initialGroups=[...job.groups];
-  for (const group of initialGroups) await processGroup(job.id, group.id);
+  for (const group of initialGroups){assertJobActive(jobId);await processGroup(job.id,group.id);}
   const fallbackOrder=AUTOMATIC_FALLBACK_ORDER;
   if(!job.sourceTabId)for(const initialGroup of initialGroups){
     const currentState=await readState(),currentJob=currentState.jobs.find(item=>item.id===jobId),storedGroup=currentJob?.groups.find(item=>item.id===initialGroup.id);
     if(!storedGroup||storedGroup.quoteOnly||storedGroup.comparisonAttempt)continue;
     for(const original of [...(storedGroup.orders||[])]){
+      assertJobActive(jobId);
       if(!['failed','manual_review'].includes(original.status)||/로그인 필요/i.test(original.message||'')||!supplierFallbackReason(original.message))continue;
       const priority=fallbackOrder;
       const normalizedPriority=[...new Set(priority.map(name=>vendorFor(currentState.vendors,name)?.adapter||String(name).replace(/[\s._-]/g,'').toLowerCase()))];
@@ -822,6 +902,7 @@ async function processJob(jobId) {
       const attempted=new Set([...(original.attemptedSuppliers||[]).map(name=>vendorFor(currentState.vendors,name)?.adapter||String(name).replace(/[\s._-]/g,'').toLowerCase()),originalAdapter]);
       const attempts=[`${storedGroup.supplier}: ${original.message||'최초 거래처 실패'}`];let recovered=false,eligibleComplete=true,allStockConfirmed=original.stockConfirmed===true;
       for(const adapter of ordered){
+        assertJobActive(jobId);
         if(attempted.has(adapter))continue;
         const supplier=fallbackOrder.find(name=>(vendorFor(currentState.vendors,name)?.adapter||'')===adapter)||adapter;
         attempted.add(adapter);
@@ -846,12 +927,13 @@ async function processJob(jobId) {
       }
     }
   }
-  for(const order of job.compareOrders||[])await compareSupplierPrices(jobId,order);
+  for(const order of job.compareOrders||[]){assertJobActive(jobId);await compareSupplierPrices(jobId,order);}
 }
 
 async function compareSupplierPrices(jobId,order) {
   const suppliers=AUTOMATIC_FALLBACK_ORDER,offers=[],checks=[];
   const persist=()=>serializeVendorProgress(async()=>{
+    assertJobActive(jobId);
     const state=await readState(),job=state.jobs.find(item=>item.id===jobId);if(!job)return null;
     const stored=job.compareOrders?.find(item=>item.id===order.id);if(stored)Object.assign(stored,order);
     await writeState(state);return job;
@@ -963,9 +1045,11 @@ async function queueOrdersUnlocked(orders, sourceTabId) {
   };
   state.jobs = [job, ...state.jobs].filter((item,index)=>index<15||scheduledJobs.has(item.id)||item.groups?.some(group=>group.orders?.some(order=>!(order.status==='carted'&&order.cartConfirmed))));
   await writeState(state);
-  scheduledJobs.add(job.id);
-  jobQueue=jobQueue.catch(()=>{}).then(()=>processJob(job.id)).catch(error=>console.error('주문 대기열 처리 실패',error)).finally(()=>scheduledJobs.delete(job.id));
-  return { ok: true, count: normalized.length, jobId: job.id, orderIds:normalized.map(order=>order.id) };
+  const ahead=active.flatMap(j=>j.groups||[]).find(g=>g.status==='searching'),aheadOrder=ahead?.orders.find(o=>o.status==='searching')||ahead?.orders[0];
+  const queueMessage=active.length?`현재 ${ahead?.supplier||'앞선 거래처'}${aheadOrder?.name?' · '+aheadOrder.name:''} 실행 중 — 완료 후 진행`: '시작 준비 중 · 거래처 연결';
+  scheduledJobs.add(job.id);const control=createJobControl(job.id);
+  jobQueue=jobQueue.catch(()=>{}).then(()=>{assertJobActive(job.id);touchJob(job.id);return withJobControl(job.id,processJob(job.id));}).catch(error=>{if(!(error instanceof QueueStopped))console.error('주문 대기열 처리 실패',error);}).finally(async()=>{if(control.stopCompletion)await control.stopCompletion.catch(()=>{});clearTimeout(control.timer);scheduledJobs.delete(job.id);if(!control.stopped)jobControls.delete(job.id);});
+  return {ok:true,count:normalized.length,jobId:job.id,orderIds:normalized.map(order=>order.id),queueMessage};
 }
 function updateItemStatus(message,sender,options={}){return serializeVendorProgress(()=>updateItemStatusUnlocked(message,sender,options));}
 async function updateItemStatusUnlocked(message, sender, {readOnlyRecovery=false}={}) {
@@ -973,6 +1057,7 @@ async function updateItemStatusUnlocked(message, sender, {readOnlyRecovery=false
   const state = await readState(); const job = state.jobs.find(x => x.id === message.jobId);
   const group = job?.groups.find(x => x.id === message.groupId);
   if (!group || (group.tabId && group.tabId !== tabId)) return {accepted:false};
+  if(job.stoppedAt&&!readOnlyRecovery)return {accepted:false,stopped:true};
   const item = group.orders.find(x => x.id === message.itemId);
   if (!item || !['searching', 'carted', 'failed', 'login_required', 'manual_review'].includes(message.status)) return {accepted:false};
   const evidence=message.cartEvidence;
@@ -984,7 +1069,7 @@ async function updateItemStatusUnlocked(message, sender, {readOnlyRecovery=false
   const acceptedStatus=message.status==='carted'&&!evidenceVerified?'manual_review':message.status;
   if(acceptedStatus==='carted'){delete item.cartCheckpoint;}
   if(acceptedStatus==='carted')chungoneCartCheckpoints.delete(chungoneCheckpointKey(message.jobId,message.groupId,message.itemId));
-  group.progressAt=Date.now();
+  touchJob(job.id);group.progressAt=Date.now();
   item.status = acceptedStatus; item.message = String(acceptedStatus==='manual_review'&&message.status==='carted'?'장바구니 반영 완료 신호를 확인하지 못했습니다. 품목은 대기 상태로 유지합니다.':message.message || '').slice(0, 1200);
   item.failureKind=Matcher.failureKind(item.message,acceptedStatus);
   item.stockConfirmed=message.stockConfirmed===true&&['out_of_stock','stock_shortage'].includes(item.failureKind);
@@ -1019,9 +1104,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if(message?.type==='UPHARM_QUEUE_STOPPED'){void stopUpharmQueue(message,sender).then(reply,()=>reply({ok:false}));return true;}
   if(message?.type==='READ_UPHARM_SEARCH_STATE'){void readUpharmSearchState(sender,message).then(reply,()=>reply({ok:false}));return true;}
-  if(message?.type==='PING'){reply({ok:true,version:chrome.runtime.getManifest().version,cartEvidenceProtocol:1,queueStateProtocol:1,commonComparisonProtocol:1});return;}
+  if(message?.type==='PING'){reply({ok:true,version:chrome.runtime.getManifest().version,cartEvidenceProtocol:1,queueStateProtocol:1,queueControlProtocol:1,commonComparisonProtocol:1});return;}
   if(message?.type==='READ_TJP_SEARCH_STATE'){
     void readTjpSearchState(sender,message).then(reply,()=>reply({ok:false,reason:'티제이팜 요청 상태 확인 불가'}));return true;
+  }
+  if(message?.type==='STOP_CART_QUEUE'){
+    if(!trustedAppSender(sender)){reply({ok:false,error:'허용된 앱에서만 중지할 수 있습니다.'});return;}
+    void serializeVendorProgress(async()=>{const state=await readState();return state.jobs.filter(job=>scheduledJobs.has(job.id)||!job.stoppedAt&&[...(job.compareOrders||[]),...(job.groups||[]).flatMap(g=>g.orders||[])].some(o=>['waiting','searching'].includes(o.status))).map(job=>job.id);}).then(ids=>stopQueuedJobs(ids)).then(reply,error=>reply({ok:false,error:error?.message||'중지 상태 저장 실패'}));return true;
   }
   if(message?.type==='QUEUE_APPROVED_ORDERS'){
     if(!trustedAppSender(sender)){reply({ok:false,error:'허용된 약국 주문작업대 페이지에서만 주문을 받을 수 있습니다.'});return;}
@@ -1155,6 +1244,9 @@ async function inspectCartRequestStates(message,sender) {
   if(!trustedAppSender(sender))return {ok:false};
   const state=await readState();let changed=false;
   const items=(Array.isArray(message.orders)?message.orders.slice(0,250):[]).map(expected=>{
+    const stopped=state.jobs.find(job=>job.id===expected.jobId&&job.stoppedAt);
+    const stoppedItem=stopped&&[...(stopped.compareOrders||[]),...(stopped.groups||[]).flatMap(g=>g.orders||[])].find(item=>String(item.id)===String(expected.id)&&Matcher.normalizeCode(item.code)===Matcher.normalizeCode(expected.code)&&Matcher.comparison.pack(item.pack)===Matcher.comparison.pack(expected.pack)&&Number(item.quantity)===Number(expected.quantity));
+    if(stoppedItem&&!(stoppedItem.status==='carted'&&stoppedItem.cartConfirmed))return {id:expected.id,jobId:stopped.id,state:(stopped.stopUnexecutedOrderIds||[]).includes(expected.id)?'unexecuted':'needs_confirmation'};
     const adapter=vendorFor(state.vendors,expected.supplier)?.adapter;
     const candidates=(state.jobs||[]).flatMap(job=>(job.groups||[]).filter(group=>!group.quoteOnly&&!group.comparisonAttempt&&vendorFor(state.vendors,group.supplier)?.adapter===adapter).flatMap(group=>(group.orders||[]).filter(item=>String(item.id)===String(expected.id)&&Matcher.normalizeCode(item.code)===Matcher.normalizeCode(expected.code)&&String(item.pack||'').normalize('NFKC').trim().toUpperCase()===String(expected.pack||'').normalize('NFKC').trim().toUpperCase()&&Number(item.quantity)===Number(expected.quantity)).map(item=>({job,group,item}))));
     const match=candidates.find(({job})=>expected.jobId?job.id===expected.jobId:Number(expected.lastAddedAt)>0&&Date.parse(job.createdAt||'')>=Number(expected.lastAddedAt)-5000);
