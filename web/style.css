@@ -6441,3 +6441,14 @@ main > .tabs { gap: 8px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; bo
 .cart-stage .order-stage-heading .all-out-of-stock-button #all-out-of-stock-count,
 .cart-stage .order-stage-heading .monthly-order-total,
 .cart-stage .order-stage-heading #send-cart-orders { font-size: 11px; }
+
+/* Show the out-of-stock count as ordinary text, including nonzero counts. */
+.cart-stage .all-out-of-stock-button #all-out-of-stock-count {
+  display: inline;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+}
