@@ -486,6 +486,7 @@ test('직접 인식·완료 카드 재스캔도 합산된 카드만 강조하고
   const { run, json } = supplierRuleApp();
   run(`state.master[0].packs=['30T'];state.orders=[state.orders[0]];
     state.orders[0].cartedAt=todayLocal();state.orders[0].status='장바구니 담기 완료';
+    state.orders[0].gtin14=normalizeGtin14('8806435078000');
     globalThis.revealed=[];revealScannedOrder=order=>revealed.push(order.id);
     addDesktopScannedProduct(state.master[0],'8806435078000');`);
   assert.deepEqual(json('revealed'), ['rosuzet30T']);

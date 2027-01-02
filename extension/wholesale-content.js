@@ -1345,7 +1345,11 @@
       const nameNode=row.querySelector('[data-product-name],.td-prd_cart,.td-prd_name,.product-name,.item-name,.cart-item-name,[class*=prd_name]');
       const cellName=cellFor(/품명|품목|약품|제품명|상품명/i)||nameNode?.getAttribute('data-product-name')||textOf(nameNode)||row.getAttribute('data-product-name')||rowText;
       const rawPack=row.getAttribute('data-pack')||cellFor(/규격|포장|단위/i)||textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]'));
-      const pack=preferredPackSpecification(rawPack,cellName);
+      let pack=preferredPackSpecification(rawPack,cellName);
+      if(options.splitPenPack&&/\d+\s*pens?(?![a-z])/i.test(rawPack)){
+        const tail=String(rawPack).normalize('NFKC').match(/(?:\d+(?:\.\d+)?\s*(?:ml\s*[*×]|(?:iu|ui)\s*\/))?\s*\d+\s*pens?\s*$/i)?.[0];
+        if(tail)pack=tail.trim();
+      }
       let name=chkName||cellName;
       if(!chkName&&options.splitCombinedPack&&pack&&cellElement(/상품명|품목|품명/i)===cellElement(/규격/i)&&cellElement(/상품명|품목|품명/i)){
         name=String(name).split(/\r?\n/)[0].trim();
@@ -1364,7 +1368,10 @@
     if(verified===order)return snapshot;
     // A code-less cart row may inherit the code only from an exact name+pack
     // match to the currently loaded, independently code-verified catalogue row.
-    const rows=snapshot.rows.map(row=>!row.code&&Matcher.cartSnapshotHasQuantity({rows:[row]},{...verified,quantity:1,selectionVerified:true})?{...row,code:normalizeInsuranceCode(selected.code),identitySource:'catalog-code-pack'}:row);
+    const rows=snapshot.rows.map(row=>{
+      const chungoneSelectedName=adapter==='chungone'&&Matcher.comparison.name(row.name,row.pack)===Matcher.comparison.name(selected.name,selected.pack)&&Matcher.comparison.pack(row.pack)===Matcher.comparison.pack(selected.pack)&&Number(row.quantity)>0;
+      return !row.code&&(chungoneSelectedName||Matcher.cartSnapshotHasQuantity({rows:[row]},{...verified,quantity:1,selectionVerified:true}))?{...row,code:normalizeInsuranceCode(selected.code),identitySource:'catalog-code-pack'}:row;
+    });
     return {...snapshot,rows,signature:JSON.stringify(rows)};
   }
   function chungoneCartRoots() {
@@ -2267,7 +2274,7 @@
   }
   function upharmCartSnapshot(){
     const roots=upharmCartRoots();
-    return cartRowsSnapshot(roots,new Set(),'',{splitCombinedPack:true,headersFor:(table,count,cells)=>upharmDetachedCartHeaders(table,count,roots,cells)});
+    return cartRowsSnapshot(roots,new Set(),'',{splitCombinedPack:true,splitPenPack:true,headersFor:(table,count,cells)=>upharmDetachedCartHeaders(table,count,roots,cells)});
   }
   function observeCartBeforeAdd() {
     const cart = query('#cartList'), count = query('#totalItemCnt');

@@ -1878,6 +1878,31 @@ test('청원 함량 생략은 일반 단위 mg/g/mcg/IU와 양방향 캡슐 음�
  }
 });
 
+
+test('청원 검증된 검색 행 원문을 코드 없는 장바구니에 연결: 캅셀·추가 함량의 실제 수량 증가만 완료',()=>{
+ const api=wholesaleMatcher();
+ api.inside(`globalThis.selected={name:'검증디에스장용캅셀250MG 300C',code:'123456789',pack:'300C'};chungoneRows=()=>[];matchChungoneRows=()=>({item:selected});`);
+ const order={name:'검증DS장용캡슐',code:'123456789',pack:'300C',quantity:1,selectionVerified:true};
+ for(const [patch,expected] of [[{},true],[{pack:'100C'},false],[{name:'다른디에스장용캅셀250MG'},false],[{code:'123456788'},false]]){
+  api.context.row={name:'검증디에스장용캅셀250MG',code:'',pack:'300C',quantity:1,...patch};api.context.order=order;
+  const after=api.inside(`bindCartCatalogIdentity({rows:[row]},order,'chungone')`);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},after,order),expected);
+  assert.equal(matcher.confirmsCartSnapshotAdd(after,after,order),false);
+  if(expected)assert.equal(after.rows[0].identitySource,'catalog-code-pack');
+ }
+ api.inside(`selected.code='123456788'`);assert.equal(api.inside(`bindCartCatalogIdentity({rows:[{name:'검증디에스장용캅셀250MG',code:'',pack:'300C',quantity:1}]},order,'chungone').rows[0].code`),'');
+});
+
+
+test('명시한 개별 거래처 정책은 비급여도 지정 경로 유지, 구버전/미승인 표시는 기존 4곳 비교 유지',()=>{
+ const bg=backgroundMatcher();bg.context.raw={name:'검증정',code:'123456789',pack:'8T',quantity:1,supplier:'지오팜',insurancePrice:null};
+ assert.equal(bg.evaluate('safeOrder(raw).commonComparison'),true);
+ assert.equal(bg.evaluate("safeOrder({...raw,supplierRulePolicy:'individual',fixedSupplier:true,manualSupplierSelection:true}).commonComparison"),false);
+ assert.equal(bg.evaluate("safeOrder({...raw,supplierRulePolicy:'individual',fixedSupplier:false,manualSupplierSelection:true}).commonComparison"),true);
+ assert.equal(bg.evaluate("safeOrder({...raw,supplier:'알수없는곳',supplierRulePolicy:'individual',fixedSupplier:true,manualSupplierSelection:true}).commonComparison"),true);
+ assert.equal(bg.evaluate("safeOrder({...raw,supplierRulePolicy:'compare',fixedSupplier:true,manualSupplierSelection:true}).commonComparison"),true);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

@@ -257,6 +257,7 @@ function normalizePackSettings(value) {
       barcodes = list(entry.barcodes || []);
     result[key] = {
       supplier: ORDER_SUPPLIERS.includes(supplier) ? supplier : '',
+      ...(Object.hasOwn(entry, 'supplierRulePolicy') ? { supplierRulePolicy: ['compare','individual'].includes(entry.supplierRulePolicy) ? entry.supplierRulePolicy : '' } : {}),
       supplierSource: String(entry.supplierSource || '').trim(),
       supplierOverride: !!entry.supplierOverride,
       manualWholesaler: !!entry.manualWholesaler && ORDER_SUPPLIERS.includes(supplier),
@@ -277,6 +278,35 @@ function packSettingsFor(product, pack) {
   return product?.packSettings?.[packSettingKey(pack)] || null;
 }
 
+function supplierRoutingPolicy(product, pack = '') {
+  return packSettingsFor(product, pack)?.supplierRulePolicy || '';
+}
+function saveSupplierRoutingPolicy(product, pack, policy, supplier) {
+  const scopes = pack ? [pack] : product.packs, resetIds = [];
+  for (const scope of scopes) {
+    const key = packSettingKey(scope), entry = product.packSettings?.[key] || {};
+    if (!policy && !Object.hasOwn(entry, 'supplierRulePolicy')) continue;
+    product.packSettings = { ...(product.packSettings || {}), [key]: {
+      ...entry, supplierRulePolicy: policy,
+      ...(policy ? { supplier: policy === 'compare' ? FALLBACK_SUPPLIERS[0] : supplier,
+        supplierSource: policy === 'individual' ? 'manual' : '', supplierOverride: true,
+        manualWholesaler: policy === 'individual', fixedSupplier: policy === 'individual',
+        lowestPriceCompare: policy === 'compare', orderType: policy === 'compare' ? 'lowest_price' : 'manual' } :
+        { manualWholesaler:false, fixedSupplier:false, supplierOverride:true, lowestPriceCompare:false, orderType:'manual' }),
+    } };
+  }
+  if (!policy) for (const order of state.orders) {
+    if ((order.productId === product.id || productCodeKey(product.code) && productCodeKey(order.code) === productCodeKey(product.code)) && (!pack || packSettingKey(order.pack) === packSettingKey(pack)) && isPendingOrder(order) && errorResolutionKind(order) !== 'cart-confirmation' && !pendingCartRequest(order.id)) {
+      order.supplierManuallySelected = false; order.lowestPriceCompare = false; order.orderType = 'manual'; resetIds.push(order.id);
+    }
+  }
+  state.packProductSettings = {...state.packProductSettings, [product.id]: product.packSettings};
+  persistSupplierSettingsLocally(new Date().toISOString());
+  void syncSupplierSettingsToSupabase();
+  applySupplierRulesToOrders();
+  if (resetIds.length) saveOrders(resetIds);
+}
+
 function manualWholesalerKeys(product, pack = '') {
   const scoped = packSettingKey(pack);
   return [
@@ -293,6 +323,7 @@ function manualWholesalerKeys(product, pack = '') {
 
 function configuredManualWholesaler(product, pack = '') {
   if (!product) return '';
+  if (supplierRoutingPolicy(product, pack) === 'compare') return '';
   const scoped = packSettingsFor(product, pack),
     scopedSupplier = normalizeOrderSupplier(scoped?.supplier || '');
   if (scoped?.supplierOverride)
@@ -817,6 +848,7 @@ function findCompiledSupplierRule(text, index = compiledSupplierRules()) {
 
 function defaultOrderSupplier(productOrName, explicit = '', pack = '') {
   if (explicit) return normalizeOrderSupplier(explicit);
+  if (supplierRoutingPolicy(productOrName, pack) === 'compare') return FALLBACK_SUPPLIERS[0];
   return (
     configuredManualWholesaler(productOrName, pack) ||
     supplierRuleFor(productOrName)?.supplier ||
@@ -835,16 +867,18 @@ function applySupplierRulesToOrders(
   for (const order of orders || []) {
     if (!isPendingOrder(order) || isGloballyOutOfStock(order) || pendingCartRequest(order.id))
       continue;
-    if (order.supplierManuallySelected && !order.supplierRuleKeyword) continue;
     const product =
       (String(order.code || '').trim() ? findProduct(order) : productsById.get(order.productId)) ||
       findProduct(order);
+    const policy = supplierRoutingPolicy(product, order.pack);
+    if (policy && errorResolutionKind(order) === 'cart-confirmation') continue;
+    if (order.supplierManuallySelected && !order.supplierRuleKeyword && !policy) continue;
     const manualSupplier = configuredManualWholesaler(product, order.pack),
       rule =
-        product && matchedRules?.has(product.id)
+        policy ? null : product && matchedRules?.has(product.id)
           ? matchedRules.get(product.id)
           : supplierRuleForCompiled(product || order, rules);
-    const supplier = manualSupplier || rule?.supplier || (order.supplierRuleKeyword ? '신덕' : '');
+    const supplier = policy === 'compare' ? FALLBACK_SUPPLIERS[0] : manualSupplier || rule?.supplier || (order.supplierRuleKeyword ? '신덕' : '');
     if (!supplier) continue;
     const keyword = manualSupplier ? '' : rule?.keyword || '',
       fixed = !!(manualSupplier || rule),
@@ -854,10 +888,12 @@ function applySupplierRulesToOrders(
       !supplierChanged &&
       order.supplierRuleKeyword === keyword &&
       !!order.fixedSupplier === fixed &&
-      !!order.supplierManuallySelected === manual
+      !!order.supplierManuallySelected === manual &&
+      (!policy || !!order.lowestPriceCompare === (policy === 'compare'))
     )
       continue;
     order.supplier = supplier;
+    if (policy) { order.lowestPriceCompare = policy === 'compare'; order.orderType = policy === 'compare' ? 'lowest_price' : 'manual'; }
     order.fixedSupplier = fixed;
     order.supplierManuallySelected = manual;
     order.supplierRuleKeyword = keyword;

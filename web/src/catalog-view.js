@@ -363,6 +363,8 @@ function openProduct(id = '', pack = '') {
       ? (productHasNoInsurancePrice(p, scopedPack) ? '' : positiveInsurancePrice(unitPriceFor(p.code, scopedPack)?.price) ?? '')
       : '';
   }
+  $('product-supplier-rule-policy').value = scopedPack ? supplierRoutingPolicy(p, scopedPack) : (p?.packs?.length && p.packs.every(pack=>supplierRoutingPolicy(p,pack)===supplierRoutingPolicy(p,p.packs[0])) ? supplierRoutingPolicy(p,p.packs[0]) : '');
+  $('product-supplier-rule-policy').dataset.edited = 'false';
   $('product-supplier').dataset.originalSupplier = $('product-supplier').value;
   $('product-supplier').dataset.packSupplierEdited = 'false';
   if (!scopedPack) $('product-unit-price').value = '';

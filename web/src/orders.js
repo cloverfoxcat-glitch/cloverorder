@@ -45,12 +45,14 @@ function orderInsurancePrice(order) {
 }
 
 function orderNeedsLowestPriceCompare(order) {
-  if (order?.lowestPriceCompare || order?.orderType === 'lowest_price') return true;
   const byId = state.master.find(item => item.id === order?.productId),
     code = productCodeKey(order?.code),
     product = !code || productCodeKey(byId?.code) === code ? byId : state.master.find(item => productCodeKey(item.code) === code),
     scoped = packSettingsFor(product, order?.pack),
     explicit = scoped ? scoped.lowestPriceCompare || scoped.orderType === 'lowest_price' : product?.lowestPriceCompare || product?.orderType === 'lowest_price';
+  const policy = supplierRoutingPolicy(product, order?.pack);
+  if (policy) return policy === 'compare';
+  if (order?.lowestPriceCompare || order?.orderType === 'lowest_price') return true;
   if (explicit) return true;
   const rawCode = String(order?.code || product?.code || '').normalize('NFKC').replace(/[\s-]/g,''),
     validCode = /^\d{9}$/.test(rawCode) && !/^0+$/.test(rawCode),

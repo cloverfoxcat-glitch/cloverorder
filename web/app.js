@@ -202,6 +202,12 @@ function bind() {
   $('product-supplier').oninput = () => {
     $('product-supplier').dataset.packSupplierEdited = 'true';
   };
+  $('product-supplier-rule-policy').onchange = () => {
+    const policy = $('product-supplier-rule-policy').value;
+    $('product-supplier-rule-policy').dataset.edited = 'true';
+    if (policy) $('product-lowest-price-compare').checked = policy === 'compare';
+    if (policy === 'compare') $('product-supplier').value = FALLBACK_SUPPLIERS[0];
+  };
   $('product-insurance-none').onchange = () => { $('product-unit-price').disabled = !$('product-pack-scope').value || $('product-insurance-none').checked; };
   $('product-delete').onclick = () => deleteMasterProduct($('product-id').value);
   $('product-barcodes').addEventListener('input', renderGtinPackagingEditor);
@@ -210,7 +216,9 @@ function bind() {
     const id = $('product-id').value || crypto.randomUUID(),
       previous = state.master.find((x) => x.id === id),
       scope = $('product-pack-scope').value.trim(),
-      supplier = $('product-supplier').value.trim();
+      supplier = $('product-supplier').value.trim(),
+      routingPolicy = $('product-supplier-rule-policy').value;
+    if (routingPolicy === 'individual' && !ORDER_SUPPLIERS.includes(normalizeOrderSupplier(supplier))) return toast('개별 주거래처를 선택해주세요.');
     if (deletingMasterProducts.has(id)) return toast('약품 삭제 처리 중입니다.');
     if (scope && previous) {
       const name = $('product-name').value.trim();
@@ -246,17 +254,20 @@ function bind() {
       previous.barcodes = [...new Set([...(previous.barcodes || []), ...barcodes])];
       state.packProductSettings = { ...state.packProductSettings, [id]: previous.packSettings };
       previous.packs = [...new Set([...(previous.packs || []), scope])];
-      if (manualWholesaler || supplierEdited)
-        saveManualWholesalerConfiguration(previous, manualWholesaler ? supplier : '', scope);
-      else {
-        state.manualWholesalers = normalizeManualWholesalers(state.manualWholesalers);
-        for (const manualKey of manualWholesalerKeys(previous, scope))
-          delete state.manualWholesalers[manualKey];
-        persistSupplierSettingsLocally(new Date().toISOString());
-        void syncSupplierSettingsToSupabase();
+      if (!routingPolicy && !existing.supplierRulePolicy && $('product-supplier-rule-policy').dataset.edited !== 'true') {
+        if (manualWholesaler || supplierEdited)
+          saveManualWholesalerConfiguration(previous, manualWholesaler ? supplier : '', scope);
+        else {
+          state.manualWholesalers = normalizeManualWholesalers(state.manualWholesalers);
+          for (const manualKey of manualWholesalerKeys(previous, scope))
+            delete state.manualWholesalers[manualKey];
+          persistSupplierSettingsLocally(new Date().toISOString());
+          void syncSupplierSettingsToSupabase();
+        }
       }
       saveProductInsurancePrice(previous.code, scope, $('product-insurance-none').checked ? '' : $('product-unit-price').value);
       for (const barcode of barcodes) saveBarcodePackMapping(barcode, scope);
+      if (routingPolicy || $('product-supplier-rule-policy').dataset.edited === 'true') saveSupplierRoutingPolicy(previous, scope, routingPolicy, normalizeOrderSupplier(supplier));
       saveMaster([id]);
       $('product-dialog').close();
       toast(`${scope} 설정을 저장했습니다.`);
@@ -291,6 +302,7 @@ function bind() {
     if (i < 0) state.master.push(product);
     else state.master[i] = product;
     saveManualWholesalerConfiguration(product, manualWholesaler ? supplier : '');
+    if (routingPolicy || $('product-supplier-rule-policy').dataset.edited === 'true') saveSupplierRoutingPolicy(product, '', routingPolicy, normalizeOrderSupplier(supplier));
     saveMaster([id]);
     $('product-dialog').close();
     toast('전체 약품 목록에 저장했습니다.');

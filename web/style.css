@@ -514,6 +514,7 @@ dialog form > label {
   margin: 12px 0;
 }
 dialog form > label input,
+#product-supplier-rule-policy,
 .key-row input {
   display: block;
   width: 100%;
@@ -1370,6 +1371,7 @@ dialog form > label {
   font-size: 12px;
 }
 dialog form > label input,
+#product-supplier-rule-policy,
 .key-row input {
   min-height: 50px;
   font-size: 16px !important;

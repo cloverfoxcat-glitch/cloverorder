@@ -26,10 +26,10 @@ function financeApp(initial = []) {
 function fixture() {
  const app=financeApp();app.run(`globalThis.g1='01234567890123';globalThis.g2='11234567890123';state.master=[normalizeProduct({id:'pkg',name:'검증정 HR',code:'123456789',packs:['100T'],barcodes:[g1,g2],supplier:'신덕',supplierSource:'manual',manualWholesaler:true,orderType:'manual'})];state.gtinPackaging={[g1]:{packType:'PTP',pack:'100T',version:1,actor:'a'},[g2]:{packType:'B',pack:'100T',version:2,actor:'a'}};state.unitPrices={'123456789|100T':{price:1000,date:todayLocal(),source:'수동'}};saveMaster=()=>{};revealScannedOrder=()=>{};`);return app;
 }
-test('GTIN: GS1 괄호·FNC1·Digital Link·원문14자리의 앞자리 0 보존, EAN13/EDI는 추측 확장하지 않음',()=>{
+test('GTIN: GS1 괄호·FNC1·Digital Link·원문14자리의 앞자리 0 보존, EAN13은 앞 0을 추가하고 EDI는 확장하지 않음',()=>{
  const {run}=fixture();
  for(const raw of ['(01)01234567890123(17)280101(10)LOT','\x1d010123456789012317280101','https://example.invalid/01/01234567890123/21/test','01234567890123'])assert.equal(run(`scannedGtin14(${JSON.stringify(raw)})`),'01234567890123');
- assert.equal(run(`scannedGtin14('1234567890123')`),'');assert.equal(run(`scannedGtin14('123456789')`),'');
+ assert.equal(run(`scannedGtin14('1234567890123')`),'01234567890123');assert.equal(run(`scannedGtin14('123456789')`),'');
 });
 test('GTIN: 동일 EDI/100T의 PTP·병은 별도 행, 같은 GTIN 반복은 해당 행만 합산',()=>{
  const {run,json}=fixture();run(`addScannedProduct(state.master[0],'(01)'+g1);addScannedProduct(state.master[0],'(01)'+g2);addScannedProduct(state.master[0],'(01)'+g1);`);

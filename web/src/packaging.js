@@ -1,7 +1,7 @@
 // Physical package identity is independent of EDI, display names and insurance prices.
 function normalizeGtin14(value) {
   const text = String(value || '').normalize('NFKC').trim();
-  return /^\d{14}$/.test(text) ? text : '';
+  return /^\d{13}$/.test(text) ? '0'+text : /^\d{14}$/.test(text) ? text : '';
 }
 function scannedGtin14(value) { return normalizeGtin14(extractScannedCode(value)); }
 function normalizePackType(value) { return ['PTP', 'B'].includes(value) ? value : ''; }
@@ -14,6 +14,7 @@ function normalizeGtinPackaging(value) {
   for (const [key, entry] of Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {})) {
     const gtin = normalizeGtin14(key);
     if (!gtin || !entry || typeof entry !== 'object') continue;
+    if (result[gtin] && result[gtin].version > (Number(entry.version)||0)) continue;
     result[gtin] = { packType: normalizePackType(entry.packType), pack: normalizeOrderPack(entry.pack),
       version: Number.isSafeInteger(entry.version) && entry.version >= 0 ? entry.version : 0, actor: String(entry.actor || '').slice(0,160) };
   }
