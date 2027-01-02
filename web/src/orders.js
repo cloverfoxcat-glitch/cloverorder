@@ -14,7 +14,7 @@ function shouldShowOrderOnTodayScreen(order) {
 
 function normalizeStoredOrder(order) {
   if (!order) return order;
-  const normalized = { ...order, pack: normalizeOrderPack(order.pack) };
+  const normalized = { ...order, ...packageIdentity(order), pack: normalizeOrderPack(order.pack) };
   return { ...normalized, lowestPriceCompare: !!order.lowestPriceCompare || order.orderType === 'lowest_price' };
 }
 

@@ -68,6 +68,8 @@ function packForScannedBarcode(product, scanCode) {
   const key = normalizeBarcodeKey(scanCode),
     mappings = normalizeBarcodePackMap(state.barcodePacks),
     verified = normalizeBarcodePackVerified(state.barcodePackVerified, mappings);
+  const gtin = scannedGtin14(scanCode), configured = gtin && state.gtinPackaging?.[gtin]?.pack;
+  if (configured && product.packs.some(pack=>canonical(pack)===canonical(configured))) return configured;
   if (key && verified[key] && mappings[key] === verified[key]) return verified[key];
   return product.packs.length === 1 ? product.packs[0] : '';
 }
@@ -96,6 +98,7 @@ function addScannedProduct(product, scanCode) {
     fixedSupplier: !!manualSupplier,
     attemptedSuppliers: [],
     scannedBarcode: extractScannedCode(scanCode),
+    ...scannedPackageIdentity(scanCode),
     barcodeScan: true,
     status: '검토 필요',
     compareStatus: '',
@@ -460,6 +463,7 @@ function revealScannedOrder(order) {
 function addDesktopScannedProduct(product, scanCode) {
   rememberScannedBarcode(product, scanCode);
   const incoming = {
+    ...scannedPackageIdentity(scanCode),
     productId: product.id,
     code: product.code || scanCode,
     name: product.name,

@@ -193,7 +193,7 @@ function orderToRow(order) {
     order_mode: lowestPriceCompare ? 'lowest_price' : order.orderType || 'unclassified',
     wholesaler: order.supplier || '',
     approved: order.status === '확정',
-    status: `${baseStatus}${barcodeSuffix}${insuranceSuffix}${manualSupplierSuffix}${ruleSuffix}${arrivalSuffix}${addedSuffix}${attemptedSupplierSuffix}${retrySuffix}${attempt}${purchaseSuffix}`,
+    status: `${baseStatus}${barcodeSuffix}${insuranceSuffix}${manualSupplierSuffix}${ruleSuffix}${arrivalSuffix}${addedSuffix}${attemptedSupplierSuffix}${retrySuffix}${attempt}${purchaseSuffix}${packageIdentity(order).gtin14 || packageIdentity(order).packType ? ` · [PKG:${packageIdentity(order).gtin14}:${packageIdentity(order).packType}]` : ''}`,
     source_device: order.sourceDevice || getDeviceId(),
     updated_at: order.updatedAt || new Date().toISOString(),
   };
@@ -252,6 +252,8 @@ function remoteOrder(
     current = orderById.get(row.id),
     currentIsNewer =
       !!current && pendingLocalOrder(current.id);
+  const packageMarker = String(row.status || '').match(/ · \[PKG:(\d{14})?:(PTP|B)?\]/);
+  const identity = packageMarker ? packageIdentity({gtin14:packageMarker[1],packType:packageMarker[2]}) : packageIdentity(current);
   const rawStatus = String(row.status || '검토 필요'),
     insuranceMarker = rawStatus.match(/ · \[INS:(\d{6,20})\]/),
     codeFromMarker = insuranceMarker?.[1] || current?.code || '';
@@ -301,7 +303,8 @@ function remoteOrder(
       .replace(/ · \[EXT:[\d.]+:[A-Za-z0-9-]{1,64}:\d+\]/, '')
       .replace(' · [SUPPLIER:MANUAL]', '')
       .replace(/ · \[RULE:[^\]]+\]/, '')
-      .replace(/ · \[BUY:[^\]]+\]/, '');
+      .replace(/ · \[BUY:[^\]]+\]/, '')
+      .replace(/ · \[PKG:(\d{14})?:(PTP|B)?\]/, '');
   const carted = storedStatus.match(/^장바구니 담기 완료 · (\d{4}-\d{2}-\d{2}) · (.*)$/),
     failure = storedStatus.match(/^(확정|검토 필요|거래처 확인 필요|전 도매처 품절) · (.*)$/),
     status = failure?.[1] || storedStatus;
@@ -348,6 +351,7 @@ function remoteOrder(
     extensionAttemptJobId: extensionMarker?.[2] || current?.extensionAttemptJobId || '',
     extensionAttemptAt: Number(extensionMarker?.[3]) || Number(current?.extensionAttemptAt) || 0,
     scannedBarcode: current?.scannedBarcode || scanMarker?.[1] || '',
+    ...identity,
     arrivalBatchId: entryMarker?.[1] || (currentIsNewer ? current?.arrivalBatchId || '' : ''),
     arrivalBatchIndex: entryMarker
       ? Number(entryMarker[2])
@@ -1188,6 +1192,7 @@ function saveSyncConfig() {
   if (roomChanged) {
     clearTimeout(cartHistorySaveTimer);
     state.cartHistory = loadCartHistory(config.roomKey);
+    state.gtinPackaging = loadGtinPackaging(config.roomKey);
     state.supplierFinance = loadSupplierFinance(config.roomKey);
     state.monthOrders = [];
     state.monthOrdersKey = '';

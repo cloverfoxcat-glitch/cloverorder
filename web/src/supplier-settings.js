@@ -422,6 +422,7 @@ function supplierSettingsRow() {
       supplierPriority: enabledSupplierPriority(),
       supplierRules: normalizeSupplierRules(state.supplierRules),
       ...(Object.values(state.supplierFinance || {}).some(entries => Object.keys(entries).length) ? { supplierFinance: normalizeSupplierFinance(state.supplierFinance) } : {}),
+      gtinPackaging: normalizeGtinPackaging(state.gtinPackaging),
       cartHistory: normalizeCartHistory(state.cartHistory),
       supplierRuleStates: readSupplierRuleStates(state.supplierRules),
       barcodePacks: normalizeBarcodePackMap(state.barcodePacks),
@@ -513,6 +514,7 @@ function decodeSupplierSettingsRow(row) {
 
 function applySupplierSettingsPayload(payload, updatedAt) {
   if (!payload || typeof payload !== 'object') return false;
+  mergeGtinPackaging(payload.gtinPackaging);
   mergeCartHistory(payload.cartHistory);
   mergeSupplierFinance(payload.supplierFinance);
   state.supplierPriority = normalizeSupplierPriority(payload.supplierPriority);
@@ -583,6 +585,7 @@ async function syncSupplierSettingsToSupabase() {
       if (readError) throw readError;
       if (state.syncClient !== client || state.syncConfig.roomKey !== roomKey) return false;
       const latestPayload = decodeSupplierSettingsRow(latest) || {};
+      mergeGtinPackaging(latestPayload.gtinPackaging);
       mergeCartHistory(latestPayload.cartHistory);
       const financeMerge = mergeSupplierFinance(latestPayload.supplierFinance);
       if (financeMerge.changed) renderVendorCartGroups(readyCartOrders());
@@ -623,6 +626,7 @@ async function reconcileSupplierSettingsRow(row) {
     return;
   }
   const remote = decodeSupplierSettingsRow(row) || {};
+  if (mergeGtinPackaging(remote.gtinPackaging)) void syncSupplierSettingsToSupabase();
   const historyMerge = mergeCartHistory(remote.cartHistory);
   if (historyMerge.needsWriteBack) void syncSupplierSettingsToSupabase();
   const financeMerge = mergeSupplierFinance(remote.supplierFinance);

@@ -71,6 +71,7 @@ function addQuickOrder(event) {
     compareStatus: '',
     barcodeScan: !!scanCode,
     scannedBarcode: scanCode || '',
+    ...(scanCode ? scannedPackageIdentity(scanCode) : {}),
     lastAddedAt: Date.now(),
     workDate: todayLocal(),
     sourceDevice: getDeviceId(),
@@ -87,6 +88,8 @@ function addQuickOrder(event) {
 }
 
 function orderMatchesProduct(left, right) {
+  const a = packageIdentity(left), b = packageIdentity(right);
+  if (a.gtin14 !== b.gtin14 || a.packType !== b.packType) return false;
   const leftPack = canonical(String(left.pack || '').normalize('NFKC')),
     rightPack = canonical(String(right.pack || '').normalize('NFKC'));
   if (!leftPack || !rightPack || leftPack !== rightPack) return false;

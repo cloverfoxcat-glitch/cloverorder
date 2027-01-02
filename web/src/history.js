@@ -5,7 +5,8 @@ function cartHistoryStorageKey(roomKey = loadSyncConfig().roomKey) {
 }
 
 function cartHistoryEventKey(row) {
-  return JSON.stringify([row.timestamp, row.medicineName, row.code, row.pack, row.quantity, row.supplier, row.status, row.detail]);
+  const key = [row.timestamp, row.medicineName, row.code, row.pack, row.quantity, row.supplier, row.status, row.detail], identity = packageIdentity(row);
+  return JSON.stringify(identity.gtin14 || identity.packType ? [...key,identity.gtin14,identity.packType] : key);
 }
 
 function normalizeCartHistory(...sources) {
@@ -15,6 +16,7 @@ function normalizeCartHistory(...sources) {
     if (!Number.isFinite(timestamp) || timestamp <= 0 || Math.abs(now - timestamp) >= CART_HISTORY_RETENTION_MS) continue;
     const clean = {
       id: String(row.id || '').slice(0, 160), timestamp,
+      ...(row.gtin14 || row.packType ? packageIdentity(row) : {}),
       date: cartHistoryDate(timestamp),
       medicineName: String(row.medicineName || '미확인 품목').slice(0, 180),
       code: String(row.code || '').slice(0, 80), pack: String(row.pack || '').slice(0, 80),
@@ -97,6 +99,7 @@ function appendCartHistory(order, supplier, status, detail, quantity = order?.qu
     timestamp = Date.now(),
     entry = {
       id: crypto.randomUUID(),
+      ...packageIdentity(order),
       timestamp,
       date: todayLocal(),
       medicineName: String(order?.name || '미확인 품목').slice(0, 180),
@@ -165,7 +168,7 @@ function renderCartHistory() {
         [
           row.medicineName,
           row.code,
-          row.pack,
+          row.pack, row.gtin14, row.packType,
           row.quantity,
           row.supplier,
           ...(row.suppliers || []),
@@ -208,7 +211,7 @@ function renderCartHistory() {
   rowsNode.innerHTML = filtered
     .map(
       (row) =>
-        `<tr><td class="history-time">${formatTime(row.timestamp)}</td><td><strong>${escapeHtml(row.medicineName)}</strong><small>${escapeHtml(row.code || '보험코드 미등록')} · ${escapeHtml(row.pack || '규격 미등록')} · 요청 ${escapeHtml(row.quantity)}개</small></td><td>${escapeHtml(row.supplier)}</td><td><span class="history-result ${row.status === '담기 완료' ? 'is-complete' : row.status === '분할 담기' ? 'is-split' : 'is-failed'}">${escapeHtml(row.status)}</span></td><td class="history-detail">${escapeHtml(row.detail)}</td></tr>`,
+        `<tr><td class="history-time">${formatTime(row.timestamp)}</td><td><strong>${escapeHtml(row.medicineName)}</strong><small>${escapeHtml(row.code || '보험코드 미등록')} · ${escapeHtml(row.pack || '규격 미등록')}${packageIdentityMarkup(row)} · 요청 ${escapeHtml(row.quantity)}개</small></td><td>${escapeHtml(row.supplier)}</td><td><span class="history-result ${row.status === '담기 완료' ? 'is-complete' : row.status === '분할 담기' ? 'is-split' : 'is-failed'}">${escapeHtml(row.status)}</span></td><td class="history-detail">${escapeHtml(row.detail)}</td></tr>`,
     )
     .join('');
   const otherDates = visibleHistory.filter(row => row.date < selectedFrom || row.date > selectedTo).length;
@@ -237,7 +240,7 @@ function bindCartHistory() {
           '요청수량',
           '시도 도매상',
           '결과 상태',
-          '상세 사유',
+          '상세 사유', 'GTIN-14', '포장',
         ].join('\t'),
         ...rows.map((row) => {
           const parts = Object.fromEntries(
@@ -261,7 +264,7 @@ function bindCartHistory() {
             row.quantity,
             row.supplier,
             row.status,
-            row.detail,
+            row.detail, packageIdentity(row).gtin14, packageIdentity(row).packType,
           ].join('\t');
         }),
       ].join('\n');

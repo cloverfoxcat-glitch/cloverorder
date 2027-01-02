@@ -4,6 +4,7 @@ function bind() {
   bindCompositionGuards();
   document.addEventListener('keydown', handleDesktopBarcodeKeydown);
   window.addEventListener('storage', (event) => {
+    if (event.key === packagingKey(state.syncConfig.roomKey)) { mergeGtinPackaging(loadGtinPackaging(state.syncConfig.roomKey)); return; }
     if (event.key === cartHistoryStorageKey(state.syncConfig.roomKey)) {
       mergeCartHistory(loadCartHistory(state.syncConfig.roomKey));
       return;
@@ -192,6 +193,7 @@ function bind() {
   };
   $('product-insurance-none').onchange = () => { $('product-unit-price').disabled = !$('product-pack-scope').value || $('product-insurance-none').checked; };
   $('product-delete').onclick = () => deleteMasterProduct($('product-id').value);
+  $('product-barcodes').addEventListener('input', renderGtinPackagingEditor);
   $('product-form').onsubmit = (e) => {
     e.preventDefault();
     const id = $('product-id').value || crypto.randomUUID(),
@@ -204,6 +206,7 @@ function bind() {
       if (!name) return toast('약품명을 입력해주세요.');
       previous.aliases = globalThis.CloverOrderMatcher.medicineNames.searchAliases(name,previous.aliases || []).filter(alias=>name===previous.name||globalThis.CloverOrderMatcher.medicineNames.key(alias)!==globalThis.CloverOrderMatcher.medicineNames.key(previous.name));
       previous.name = name;
+      saveGtinPackagingEditor();
       const key = packSettingKey(scope),
         barcodes = list($('product-barcodes').value),
         existing = previous.packSettings?.[key] || {},
@@ -272,6 +275,7 @@ function bind() {
       packSettings: previous?.packSettings,
       updatedAt: new Date().toISOString(),
     });
+    saveGtinPackagingEditor();
     const i = state.master.findIndex((x) => x.id === id);
     if (i < 0) state.master.push(product);
     else state.master[i] = product;

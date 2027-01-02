@@ -148,6 +148,7 @@ const state = {
   scannedOrderHighlightTimer: 0,
   scannedOrderHighlightFrame: 0,
   barcodePacks: loadBarcodePacks(),
+  gtinPackaging: loadGtinPackaging(initialSyncConfig.roomKey),
   barcodePackVerified: loadBarcodePackVerified(),
   productManufacturers: loadProductManufacturers(),
   unitPrices: loadUnitPrices(),

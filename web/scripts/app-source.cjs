@@ -8,6 +8,7 @@ const APP_SOURCE_FILES = Object.freeze([
   'src/state.js',
   'src/helpers.js',
   'src/catalog.js',
+  'src/packaging.js',
   'src/prices.js',
   'src/supplier-settings.js',
   'src/settlements.js',
