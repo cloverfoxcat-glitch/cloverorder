@@ -289,14 +289,14 @@ function bind() {
   $('export-master-csv').onclick = exportMasterCsv;
   $('supplier-rule-save').onclick = saveSupplierRule;
   $('supplier-rules-apply').onclick = applySupplierRulesToMaster;
-  $('supplier-rule-keyword').onkeydown = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      saveSupplierRule();
-    }
+  $('supplier-rule-keyword').onkeydown = handleSupplierRuleKeywordKeydown;
+  $('supplier-rule-keyword').onfocus = $('supplier-rule-keyword').oninput = () => {
+    $('supplier-rule-keyword').dataset.ruleOptionsClosed = 'false';
+    renderSupplierRuleKeywordOptions($('supplier-rule-keyword').value);
   };
-  $('supplier-rule-keyword').onfocus = renderSupplierRules;
-  $('supplier-rule-keyword').oninput = renderSupplierRules;
+  $('supplier-rule-keyword').onblur = () => setTimeout(() => {
+    if (document.activeElement !== $('supplier-rule-keyword')) hideSupplierRuleKeywordOptions();
+  }, 0);
   $('duplicate-merge').onclick = () => resolveIncomingDuplicate(true);
   $('duplicate-keep').onclick = () => resolveIncomingDuplicate(false);
   $('import-master').onclick = () => {

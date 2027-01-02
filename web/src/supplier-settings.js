@@ -933,26 +933,72 @@ function renderSupplierRules() {
     );
 }
 
+function supplierRuleKeywordCandidates(query = '') {
+  const term = canonical(String(query).normalize('NFKC')), candidates = new Map();
+  for (const product of state.master) {
+    for (const [value, kind] of [[product.name, '약품'], [product.manufacturer || manufacturerFromSettings(product), '제약사']]) {
+      const text = String(value || '').trim(), key = canonical(text.normalize('NFKC'));
+      if (text && key && (!term || key.includes(term)) && !candidates.has(key)) candidates.set(key, { value: text, kind });
+    }
+  }
+  return [...candidates.values()].sort((a,b)=>{
+    const rank = value => canonical(value) === term ? 0 : canonical(value).startsWith(term) ? 1 : 2;
+    return rank(a.value)-rank(b.value) || a.value.localeCompare(b.value,'ko');
+  }).slice(0,60);
+}
+function hideSupplierRuleKeywordOptions() {
+  const target = $('supplier-rule-keyword-options'), input = $('supplier-rule-keyword');
+  if (target) target.hidden = true;
+  if (input) { input.setAttribute('aria-expanded','false'); input.removeAttribute?.('aria-activedescendant'); input.dataset.ruleOptionIndex = '-1'; }
+}
+function chooseSupplierRuleKeyword(index) {
+  const input = $('supplier-rule-keyword'), candidate = supplierRuleKeywordCandidates(input?.value || '')[index];
+  if (!candidate || !input) return false;
+  input.value = candidate.value;
+  input.focus?.();
+  input.dataset.ruleOptionsClosed = 'true';
+  hideSupplierRuleKeywordOptions();
+  return true;
+}
 function renderSupplierRuleKeywordOptions(query = '') {
-  const target = $('supplier-rule-keyword-options');
-  if (!target) return;
-  const normalized = canonical(String(query || '').normalize('NFKC')),
-    values =
-      [...normalized].length >= 2
-        ? [
-            ...new Set(
-              state.master
-                .flatMap((product) => [product.name, product.manufacturer])
-                .map((value) => String(value || '').trim())
-                .filter(
-                  (value) => value && canonical(value.normalize('NFKC')).includes(normalized),
-                ),
-            ),
-          ].slice(0, 100)
-        : [];
-  target.innerHTML = values
-    .map((value) => `<option value="${escapeHtml(value)}"></option>`)
-    .join('');
+  const target = $('supplier-rule-keyword-options'), input = $('supplier-rule-keyword');
+  if (!target || !input) return;
+  const candidates = supplierRuleKeywordCandidates(query);
+  target.innerHTML = candidates.length ? candidates.map((entry,index)=>
+    `<button type="button" role="option" aria-selected="false" tabindex="-1" id="supplier-rule-option-${index}" data-rule-keyword-index="${index}"><strong>${escapeHtml(entry.value)}</strong><small>${entry.kind}</small></button>`
+  ).join('') : '<p class="supplier-rule-no-results" role="status">일치하는 등록 약품명·제약사가 없습니다.</p>';
+  target.querySelectorAll('[data-rule-keyword-index]').forEach(button=>{
+    button.onmousedown = event => event.preventDefault();
+    button.onclick = () => chooseSupplierRuleKeyword(Number(button.dataset.ruleKeywordIndex));
+  });
+  const show = document.activeElement === input && input.dataset.ruleOptionsClosed !== 'true';
+  target.hidden = !show;
+  input.setAttribute('aria-expanded',String(show));
+  input.dataset.ruleOptionIndex = '-1';
+  input.removeAttribute?.('aria-activedescendant');
+}
+function handleSupplierRuleKeywordKeydown(event) {
+  const input = $('supplier-rule-keyword'), target = $('supplier-rule-keyword-options');
+  if (event.isComposing || event.keyCode === 229 || state.composing) return;
+  if (event.key === 'Escape') { event.preventDefault(); input.dataset.ruleOptionsClosed = 'true'; hideSupplierRuleKeywordOptions(); return; }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (target.hidden) { input.dataset.ruleOptionsClosed = 'false'; renderSupplierRuleKeywordOptions(input.value); }
+    const count = supplierRuleKeywordCandidates(input.value).length;
+    if (!count) return;
+    const previous = Number(input.dataset.ruleOptionIndex ?? -1),
+      index = previous < 0 ? event.key === 'ArrowDown' ? 0 : count-1 : (previous+(event.key === 'ArrowDown' ? 1 : -1)+count)%count;
+    input.dataset.ruleOptionIndex = String(index);
+    input.setAttribute('aria-activedescendant',`supplier-rule-option-${index}`);
+    target.querySelectorAll('[data-rule-keyword-index]').forEach((button,i)=>{
+      button.setAttribute('aria-selected',String(i===index));
+      if (i===index) button.scrollIntoView?.({block:'nearest'});
+    });
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    if (!target.hidden && chooseSupplierRuleKeyword(Math.max(0,Number(input.dataset.ruleOptionIndex ?? -1)))) return;
+    saveSupplierRule();
+  }
 }
 
 function removeSupplierRules(indexes) {
