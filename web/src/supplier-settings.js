@@ -422,6 +422,7 @@ function supplierSettingsRow() {
       supplierPriority: enabledSupplierPriority(),
       supplierRules: normalizeSupplierRules(state.supplierRules),
       ...(Object.values(state.supplierFinance || {}).some(entries => Object.keys(entries).length) ? { supplierFinance: normalizeSupplierFinance(state.supplierFinance) } : {}),
+      cartHistory: normalizeCartHistory(state.cartHistory),
       supplierRuleStates: readSupplierRuleStates(state.supplierRules),
       barcodePacks: normalizeBarcodePackMap(state.barcodePacks),
       barcodePackVerified: normalizeBarcodePackVerified(
@@ -512,6 +513,7 @@ function decodeSupplierSettingsRow(row) {
 
 function applySupplierSettingsPayload(payload, updatedAt) {
   if (!payload || typeof payload !== 'object') return false;
+  mergeCartHistory(payload.cartHistory);
   mergeSupplierFinance(payload.supplierFinance);
   state.supplierPriority = normalizeSupplierPriority(payload.supplierPriority);
   state.supplierRules = mergeSyncedSupplierRules(payload).rules;
@@ -581,6 +583,7 @@ async function syncSupplierSettingsToSupabase() {
       if (readError) throw readError;
       if (state.syncClient !== client || state.syncConfig.roomKey !== roomKey) return false;
       const latestPayload = decodeSupplierSettingsRow(latest) || {};
+      mergeCartHistory(latestPayload.cartHistory);
       const financeMerge = mergeSupplierFinance(latestPayload.supplierFinance);
       if (financeMerge.changed) renderVendorCartGroups(readyCartOrders());
       state.supplierRules = mergeSyncedSupplierRules(latestPayload).rules;
@@ -620,6 +623,8 @@ async function reconcileSupplierSettingsRow(row) {
     return;
   }
   const remote = decodeSupplierSettingsRow(row) || {};
+  const historyMerge = mergeCartHistory(remote.cartHistory);
+  if (historyMerge.needsWriteBack) void syncSupplierSettingsToSupabase();
   const financeMerge = mergeSupplierFinance(remote.supplierFinance);
   if (financeMerge.changed) renderVendorCartGroups(readyCartOrders());
   if (financeMerge.needsWriteBack) void syncSupplierSettingsToSupabase();

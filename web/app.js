@@ -4,6 +4,10 @@ function bind() {
   bindCompositionGuards();
   document.addEventListener('keydown', handleDesktopBarcodeKeydown);
   window.addEventListener('storage', (event) => {
+    if (event.key === cartHistoryStorageKey(state.syncConfig.roomKey)) {
+      mergeCartHistory(loadCartHistory(state.syncConfig.roomKey));
+      return;
+    }
     if (event.key === supplierFinanceKey(state.syncConfig.roomKey)) {
       mergeSupplierFinance(loadSupplierFinance(state.syncConfig.roomKey));
       renderVendorCartGroups(readyCartOrders());

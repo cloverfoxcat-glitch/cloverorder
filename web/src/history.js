@@ -1,32 +1,77 @@
 // Shared browser scope: history. Built together as one classic script.
 
-function loadCartHistory() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(CART_HISTORY_KEY) || '[]'),
-      rows = Array.isArray(stored)
-        ? stored
-            .filter(
-              (row) =>
-                row &&
-                Number.isFinite(Number(row.timestamp)) &&
-                Date.now() - Number(row.timestamp) < CART_HISTORY_RETENTION_MS,
-            )
-            .slice(0, CART_HISTORY_MAX_ROWS)
-        : [];
-    if (rows.length !== (Array.isArray(stored) ? stored.length : 0))
-      localStorage.setItem(CART_HISTORY_KEY, JSON.stringify(rows));
-    return rows;
-  } catch {
-    return [];
+function cartHistoryStorageKey(roomKey = loadSyncConfig().roomKey) {
+  return `${CART_HISTORY_KEY}:${roomKey}`;
+}
+
+function cartHistoryEventKey(row) {
+  return JSON.stringify([row.timestamp, row.medicineName, row.code, row.pack, row.quantity, row.supplier, row.status, row.detail]);
+}
+
+function normalizeCartHistory(...sources) {
+  const rows = new Map(), now = Date.now();
+  for (const source of sources) for (const row of Array.isArray(source) ? source : []) {
+    const timestamp = Number(row?.timestamp);
+    if (!Number.isFinite(timestamp) || timestamp <= 0 || Math.abs(now - timestamp) >= CART_HISTORY_RETENTION_MS) continue;
+    const clean = {
+      id: String(row.id || '').slice(0, 160), timestamp,
+      date: cartHistoryDate(timestamp),
+      medicineName: String(row.medicineName || '미확인 품목').slice(0, 180),
+      code: String(row.code || '').slice(0, 80), pack: String(row.pack || '').slice(0, 80),
+      quantity: String(row.quantity ?? '').slice(0, 80), supplier: String(row.supplier || '').slice(0, 160),
+      suppliers: [...DEFAULT_SUPPLIER_PRIORITY, EXCLUSIVE_SUPPLIER].filter(name => (Array.isArray(row.suppliers) ? row.suppliers : []).includes(name) || row.supplier === name),
+      status: String(row.status || '오류').slice(0, 80), detail: String(row.detail || '').slice(0, 1200),
+    };
+    const key = cartHistoryEventKey(clean), previous = rows.get(key);
+    if (!previous || clean.id < previous.id) rows.set(key, clean);
   }
+  return [...rows.values()].sort((a, b) => b.timestamp - a.timestamp || cartHistoryEventKey(a).localeCompare(cartHistoryEventKey(b))).slice(0, CART_HISTORY_MAX_ROWS);
+}
+
+function cartHistoryDate(timestamp) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(Number(timestamp)));
+  const get = type => parts.find(part => part.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+function loadCartHistory(roomKey = loadSyncConfig().roomKey) {
+  try {
+    const legacyRoomKey = `${CART_HISTORY_KEY}.legacy-room`, owner = localStorage.getItem(legacyRoomKey);
+    if (!owner) localStorage.setItem(legacyRoomKey, roomKey);
+    const legacy = !owner || owner === roomKey ? JSON.parse(localStorage.getItem(CART_HISTORY_KEY) || '[]') : [];
+    return normalizeCartHistory(JSON.parse(localStorage.getItem(cartHistoryStorageKey(roomKey)) || '[]'), legacy);
+  } catch { return []; }
+}
+
+function mergeCartHistory(incoming) {
+  const merged = normalizeCartHistory(state.cartHistory, loadCartHistory(state.syncConfig.roomKey), incoming),
+    changed = JSON.stringify(merged) !== JSON.stringify(state.cartHistory);
+  localStorage.setItem(cartHistoryStorageKey(state.syncConfig.roomKey), JSON.stringify(merged));
+  state.cartHistory = merged;
+  if (changed && document.querySelector('.tab.active')?.dataset.view === 'history') renderCartHistory();
+  return { changed, needsWriteBack: JSON.stringify(merged) !== JSON.stringify(normalizeCartHistory(incoming)) };
+}
+
+function visibleCartHistory() {
+  let hidden = {};
+  try { hidden = JSON.parse(localStorage.getItem(`${cartHistoryStorageKey(state.syncConfig.roomKey)}:hidden`) || '{}'); } catch {}
+  return normalizeCartHistory(state.cartHistory).filter(row => !Object.hasOwn(hidden, cartHistoryEventKey(row)));
+}
+
+function clearLocalCartHistory() {
+  // Local visibility only: never send deletions or an empty replacement to other PCs.
+  const hidden = Object.fromEntries(normalizeCartHistory(state.cartHistory).map(row => [cartHistoryEventKey(row), row.timestamp]));
+  localStorage.setItem(`${cartHistoryStorageKey(state.syncConfig.roomKey)}:hidden`, JSON.stringify(hidden));
 }
 
 function scheduleCartHistorySave() {
   clearTimeout(cartHistorySaveTimer);
+  const roomKey = state.syncConfig.roomKey;
   cartHistorySaveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(CART_HISTORY_KEY, JSON.stringify(state.cartHistory));
-    } catch {}
+    if (state.syncConfig.roomKey !== roomKey) return;
+    try { mergeCartHistory(); }
+    catch { console.warn('처리 내역 로컬 저장 실패'); return; }
+    if (state.syncClient) void syncSupplierSettingsToSupabase();
   }, 250);
 }
 
@@ -65,12 +110,7 @@ function appendCartHistory(order, supplier, status, detail, quantity = order?.qu
       status: String(status || '오류'),
       detail: String(detail || '').slice(0, 1200),
     };
-  state.cartHistory = [
-    entry,
-    ...state.cartHistory.filter(
-      (row) => timestamp - Number(row.timestamp) < CART_HISTORY_RETENTION_MS,
-    ),
-  ].slice(0, CART_HISTORY_MAX_ROWS);
+  state.cartHistory = normalizeCartHistory([entry], state.cartHistory);
   scheduleCartHistorySave();
   if (document.querySelector('.tab.active')?.dataset.view === 'history') renderCartHistory();
 }
@@ -99,14 +139,9 @@ function renderCartHistory() {
   toInput.min = fromInput.value || minDate;
   toInput.max = today;
   const before = state.cartHistory.length;
-  state.cartHistory = state.cartHistory
-    .filter(
-      (row) =>
-        Number.isFinite(Number(row.timestamp)) &&
-        Date.now() - Number(row.timestamp) < CART_HISTORY_RETENTION_MS,
-    )
-    .slice(0, CART_HISTORY_MAX_ROWS);
+  state.cartHistory = normalizeCartHistory(state.cartHistory);
   if (before !== state.cartHistory.length) scheduleCartHistorySave();
+  const visibleHistory = visibleCartHistory();
   const selectedFrom = fromInput.value || minDate,
     selectedTo = toInput.value || today,
     selectedSupplier = supplierInput?.value || 'all',
@@ -124,7 +159,7 @@ function renderCartHistory() {
     month: '2-digit',
     day: '2-digit',
   });
-  const filtered = state.cartHistory
+  const filtered = visibleHistory
     .filter((row) => {
       const searchable = normalizeSearch(
         [
@@ -176,6 +211,8 @@ function renderCartHistory() {
         `<tr><td class="history-time">${formatTime(row.timestamp)}</td><td><strong>${escapeHtml(row.medicineName)}</strong><small>${escapeHtml(row.code || '보험코드 미등록')} · ${escapeHtml(row.pack || '규격 미등록')} · 요청 ${escapeHtml(row.quantity)}개</small></td><td>${escapeHtml(row.supplier)}</td><td><span class="history-result ${row.status === '담기 완료' ? 'is-complete' : row.status === '분할 담기' ? 'is-split' : 'is-failed'}">${escapeHtml(row.status)}</span></td><td class="history-detail">${escapeHtml(row.detail)}</td></tr>`,
     )
     .join('');
+  const otherDates = visibleHistory.filter(row => row.date < selectedFrom || row.date > selectedTo).length;
+  empty.textContent = otherDates ? `선택한 조건에 해당하는 내역이 없습니다. 다른 날짜 기록 ${otherDates}건 있음` : '선택한 조건에 해당하는 내역이 없습니다.';
   empty.hidden = filtered.length > 0;
   return filtered;
 }
@@ -243,10 +280,9 @@ function bindCartHistory() {
     toast(`${rows.length}건 내역을 복사했습니다.`);
   };
   $('history-clear').onclick = () => {
-    if (!state.cartHistory.length) return toast('비울 내역이 없습니다.');
-    if (!window.confirm('최근 3일 장바구니 처리 내역을 모두 비울까요?')) return;
-    state.cartHistory = [];
-    scheduleCartHistorySave();
+    if (!visibleCartHistory().length) return toast('비울 내역이 없습니다.');
+    if (!window.confirm('이 PC의 최근 3일 장바구니 처리 내역을 비울까요? 다른 PC 기록은 유지됩니다.')) return;
+    clearLocalCartHistory();
     renderCartHistory();
     toast('내역을 비웠습니다.');
   };

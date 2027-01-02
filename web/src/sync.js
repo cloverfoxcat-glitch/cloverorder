@@ -1178,6 +1178,8 @@ function saveSyncConfig() {
     syncStatus('연결 중…');
   }
   if (roomChanged) {
+    clearTimeout(cartHistorySaveTimer);
+    state.cartHistory = loadCartHistory(config.roomKey);
     state.supplierFinance = loadSupplierFinance(config.roomKey);
     state.monthOrders = [];
     state.monthOrdersKey = '';
