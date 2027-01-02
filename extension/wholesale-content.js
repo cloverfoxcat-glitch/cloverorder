@@ -1269,15 +1269,26 @@
     const staged=orderedSupplierSearchTerms(order),compact=[...staged,...drugNameSearchTerms(order)].map(term=>sanitizeSupplierSearchTerm(term).replace(/\s+/g,''));
     return [...new Set([...(code?[code]:[]),...compact,...staged].filter(term=>term&&(/[\p{L}]/u.test(term)||/^\d{6,}$/.test(term))))];
   }
+  function chungoneEquivalentName(item,order,allowOmittedStrength=false) {
+    // Only a comparison key: catalogue/order display names remain untouched.
+    const form=value=>String(value||'').normalize('NFKC').replace(/캅셀/g,'캡슐');
+    const wanted=Matcher.comparison.name(form(order.name),order.pack);
+    const actual=Matcher.comparison.name(form(item.name),item.pack);
+    if(actual===wanted)return true;
+    if(!allowOmittedStrength||Matcher.comparison.strength(wanted))return false;
+    const withoutStrength=form(item.name).replace(/\d+(?:\.\d+)?\s*(?:mcg|[µμ]g|ug|mg|kg|g|ml|l|iu|%|meq)(?![a-z])/gi,'');
+    return Matcher.comparison.name(withoutStrength,item.pack)===wanted;
+  }
   function matchChungoneRows(rows,order) {
     const items=rows.map(row=>{const cells=[...row.querySelectorAll('td')],name=textOf(cells[1]),pack=preferredPackSpecification(textOf(row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),name),codes=chungoneRowInsuranceCodes(row);return {row,company:textOf(cells[0]),name,pack,code:codes[0]||'',codes,stock:chungoneStock(row)};}).filter(item=>visible(item.row));
     const strictAlias=Matcher.medicineNames.hasAlias(order.name);
     if(strictAlias&&!normalizeInsuranceCode(order.code))return {error:'기준가코드 미등록: 동치명 보조 검색 결과는 기준가코드 확인 후 선택합니다.'};
-    const equivalent=item=>Matcher.comparison.name(item.name,item.pack)===Matcher.comparison.name(order.name,order.pack);
+    const code=normalizeInsuranceCode(order.code),coded=code?items.filter(item=>item.codes.includes(code)):[];
+    const codedPack=coded.filter(item=>orderPackMatches(item.pack,order,code,item.name));
+    const equivalent=item=>chungoneEquivalentName(item,order,codedPack.length===1&&codedPack[0].row===item.row);
     const saved=savedMatchForOrder(items.map(item=>({...item,pack:preferredPackSpecification(textOf(item.row.querySelector('[class*="unit" i],[class*="spec" i],[class*="pack" i]')),item.name)})),order);if(saved&&(!strictAlias||equivalent(saved)))return {item:saved,method:'저장된 도매상 매칭',outOfStock:saved.stock===0};
-    const code=normalizeInsuranceCode(order.code);
     const conforms=item=>baekjeStrengthMatches(item,order)&&(orderPackMatches(item.pack,order,item.code,item.name)||orderPackMatches(item.name,order,item.code,item.rawPack||item.pack));
-    const coded=code?items.filter(item=>item.codes.includes(code)):[],exact=coded.filter(item=>!strictAlias||equivalent(item));
+    const exact=coded.filter(item=>!strictAlias||equivalent(item));
     if(strictAlias&&coded.length&&!exact.length)return {error:'동치 약품명·함량 불일치: 기준가코드 일치 행의 약품명·함량을 확인해주세요.'};
     const exactChoice=chooseExactCodeRows(exact,order,'청원양행',item=>orderPackMatches(item.pack,order,code,item.name)||unitPackCodeMatch({...item,code},order,exact.length));
     if(exactChoice?.item)return {item:exactChoice.item,method:'보험코드·함량·규격',outOfStock:!!exactChoice.outOfStock,selectionReason:exactChoice.selectionReason};

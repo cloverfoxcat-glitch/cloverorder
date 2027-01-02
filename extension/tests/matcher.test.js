@@ -1839,6 +1839,45 @@ test('티제이팜 content 읽기 진단은 TJP snapshot과 parsedRows 사용, �
  const result=api.inside(`collectCartDiagnostic('tjp-darami',{name:'검증정 2/500mg',code:'123456789',pack:'30T',quantity:6})`);assert.equal(result.ok,true);assert.equal(result.cartRead.adapter,'tjp-darami');assert.equal(result.snapshot.rows.length,1);
 });
 
+
+test('청원 코드·규격 단일 후보: DS/디에스·캡슐/캅셀과 생략된 함량은 300C에서만 허용',()=>{
+ const api=wholesaleMatcher();api.inside('visible=()=>true');
+ const order=Object.freeze({name:'검증DS장용캡슐',code:'123456789',pack:'300C',quantity:1});
+ const rows=[chungoneNameRow('검증디에스장용캅셀250MG 100C',order.code),chungoneNameRow('검증디에스장용캅셀250MG 300C',order.code)];
+ const result=api.matchChungoneRows(rows,order);assert.equal(result.item.row,rows[1]);assert.equal(result.item.name,'검증디에스장용캅셀250MG 300C');assert.equal(order.name,'검증DS장용캡슐');
+ assert.equal(api.matchChungoneRows([rows[0]],order).item,undefined);
+ assert.equal(api.matchChungoneRows([chungoneNameRow('검증디에스장용캅셀250MG 300C','123456788')],order).item,undefined);
+});
+test('청원 요청 함량이 명시되면 같은 함량만 허용, 다른 성분·제형·H/HR·DS/SR는 거부',()=>{
+ const api=wholesaleMatcher();api.inside('visible=()=>true');
+ const order={name:'검증DS장용캡슐 100mg',code:'123456789',pack:'300C',quantity:1};
+ assert.ok(api.matchChungoneRows([chungoneNameRow('검증디에스장용캅셀100MG 300C',order.code)],order).item);
+ for(const [request,candidate] of [
+  [order.name,'검증디에스장용캅셀250MG 300C'],
+  ['검증DS장용캡슐','다른디에스장용캅셀250MG 300C'],
+  ['검증DS장용캡슐','검증디에스장용정250MG 300C'],
+  ['검증H장용캡슐','검증HR장용캅셀250MG 300C'],
+  ['검증HR장용캡슐','검증H장용캅셀250MG 300C'],
+  ['검증DS장용캡슐','검증SR장용캅셀250MG 300C'],
+ ])assert.equal(api.matchChungoneRows([chungoneNameRow(candidate,order.code)],{...order,name:request}).item,undefined,request+' / '+candidate);
+});
+test('청원 생략된 함량은 코드·요청 규격 후보 2개이면 보류, 다른 규격 행은 단일 후보 계산에서 제외',()=>{
+ const api=wholesaleMatcher();api.inside('visible=()=>true');
+ const order={name:'검증DS장용캡슐',code:'123456789',pack:'300C',quantity:1};
+ const first=chungoneNameRow('검증디에스장용캅셀250MG 300C',order.code),second=chungoneNameRow('검증디에스장용캅셀500MG 300C',order.code);
+ assert.equal(api.matchChungoneRows([first,second],order).item,undefined);
+ assert.equal(api.matchChungoneRows([first,second],{...order,manualMapping:{vendorName:'검증디에스장용캅셀250MG 300C',vendorPack:'300C'}}).item,undefined);
+ assert.equal(api.matchChungoneRows([first,chungoneNameRow('검증디에스장용캅셀500MG 100C',order.code)],order).item.row,first);
+ assert.equal(api.matchChungoneRows([first],{...order,code:''}).item,undefined);
+});
+test('청원 함량 생략은 일반 단위 mg/g/mcg/IU와 양방향 캡슐 음차에서만 비교 키로 처리',()=>{
+ const api=wholesaleMatcher();api.inside('visible=()=>true');
+ for(const dose of ['250MG','0.25g','250mcg','100IU']){
+  const order={name:'검증디에스장용캅셀',code:'123456789',pack:'300C',quantity:1};
+  assert.ok(api.matchChungoneRows([chungoneNameRow('검증DS장용캡슐'+dose+' 300C',order.code)],order).item,dose);
+ }
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}
