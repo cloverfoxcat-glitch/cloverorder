@@ -198,3 +198,10 @@ GTIN별 설정은 방별 `cloverorder.gtin-packaging.v1:<room>`와 기존 설정
 - 진행 패널만 작은 화면 하단 고정 표시로 바꾸어 표시/숨김 시 카드 y 좌표가 바뀌지 않습니다. 준비 오류 안내는 중지 또는 새 시도로 해제합니다. 기존 중지 프로토콜과 4개 탭/5개 거래처 카드·원장·한도/앱 월누적/회색 COM/오류 팝업 배치는 유지합니다.
 - `node web/tests/cart-progress.browser.cjs`는 실제 버튼 클릭으로 300ms 준비 완료의 배너 미노출·버튼 복구, 1.5초 지연의 진행/중지, 준비 중 취소, 즉시 오류, 카드 y/상단 33px 보존을 검증합니다. 웹 173건 및 확장 180건 회귀와 함께 확인합니다.
 - 확장 0.1.94 검색 잔류 요청 분리·백제 타임아웃 진단을 함께 적용합니다. 웹 Ctrl+F5, 기존 확장 삭제 없이 새 ZIP을 기존 extension 폴더에 덮어쓰기·다시 로드·앱과 거래처 F5.
+
+## 0.1.115 새로고침 중복 확인 재노출 방지 (웹 전용)
+
+- 원인: loadIncomingOrderQueue가 localStorage outbox.incoming을 복원하고 시작 시 processIncomingOrderQueue가 이를 다시 실행했습니다. 확인 입력은 이제 현재 페이지 메모리에서만 유지하며, 재진입/방 전환 시 legacy incoming을 비우고 빈 큐로 시작합니다. 실제 대기 주문 캐시와 pending 서버 미전송 upsert는 그대로 보존합니다.
+- ×는 동기적으로 해당 입력을 취소하고, Esc/합산/별도 추가도 메모리 큐 및 임시 저장 영역에서 제거합니다. 처리된 ID 재수신과, 확인 중 다른 탭/Realtime에 같은 요청 ID가 이미 반영된 경우의 재합산을 차단합니다. 새로 입력한 다른 요청 ID는 기존처럼 정상 확인합니다.
+- 오래된 탭이 incoming을 다시 기록해도 storage 이벤트에서 폐기하고 가져오지 않습니다. 저장·서버 ack·서버 버전 기록도 incoming을 다시 보존하지 않습니다. 기존 actual pending 주문과 동기화 스키마, UI, 매칭·확장·ZIP 변경 없음.
+- 웹 180건 회귀. `node web/tests/duplicate-lifecycle.browser.cjs`(먼저 npm run build --prefix web)에서 ×/Esc/합산/별도 추가 각각의 메모리/저장소 정리, 일반/캐시 무시 새로고침, 미처리/legacy 큐 폐기, 두 탭 storage와 합성 Realtime 재수신 시 중복 반영 방지를 실제 클릭으로 확인합니다. 운영 DB/도매처에는 쓰지 않습니다. 웹 Ctrl+F5 적용.

@@ -104,7 +104,7 @@ function rememberServerOrderVersions(rows) {
     order.syncServerUpdatedAt = versions.get(order.id);
   }
   if (outbox.pending.some(row => versions.has(row.order?.id)))
-    localStorage.setItem(key, JSON.stringify({ ...outbox, pending: outbox.pending.map(row => versions.has(row.order?.id)
+    localStorage.setItem(key, JSON.stringify({ ...outbox, incoming: [], pending: outbox.pending.map(row => versions.has(row.order?.id)
       ? { ...row, order: { ...row.order, syncLocalCreate: false, syncServerUpdatedAt: versions.get(row.order.id) } } : row) }));
 }
 function adoptServerWrites(kind, sent, received) {

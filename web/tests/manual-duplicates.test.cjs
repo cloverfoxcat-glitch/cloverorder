@@ -122,3 +122,22 @@ test('중복 취소 저장 실패: 입력 큐·확인 상태를 유지하여 입
  const {run,element}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('a')]);persistIncomingOrderQueue=()=>{throw Error('storage full')};cancelIncomingDuplicate();`);
  assert.equal(run('state.duplicateQueue.length'),1);assert.equal(run('state.duplicatePending.order.id'),'a');assert.equal(element('duplicate-order-dialog').open,true);
 });
+
+test('임시 중복 큐는 페이지 재진입 시 폐기하고 실제 pending 주문은 보존',()=>{
+ const {run,json,storage}=fixture();run(`state.orders=[item('wait')];saveOrders(['wait']);globalThis.key=ORDER_OUTBOX_PREFIX+state.syncConfig.roomKey;globalThis.old=loadOrderOutboxState(state.syncConfig.roomKey);globalThis.savedPending=JSON.stringify(old.pending);localStorage.setItem(key,JSON.stringify({...old,incoming:[item('old-unresolved')]}));`);
+ assert.deepEqual(json('loadIncomingOrderQueue(state.syncConfig.roomKey)'),[]);assert.equal(run('JSON.stringify(loadOrderOutboxState(state.syncConfig.roomKey).pending)===savedPending'),true);assert.deepEqual(json('loadOrderOutboxState(state.syncConfig.roomKey).incoming'),[]);assert.equal(run('state.orders[0].quantity'),1);
+ const restored=financeApp([...storage]);assert.equal(restored.run('state.duplicateQueue.length'),0);assert.equal(restored.run(`loadLocalOrders(state.syncConfig.roomKey,new Set())[0].quantity`),1);
+});
+test('현재 페이지의 미처리 중복도 localStorage incoming에는 저장하지 않음',()=>{
+ const {run,json}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new')]);`);assert.equal(run('state.duplicateQueue.length'),1);assert.deepEqual(json('loadOrderOutboxState(state.syncConfig.roomKey).incoming'),[]);
+});
+for(const choice of ['merge','separate','cancel'])test(`처리된 중복 요청 ID 재수신은 다시 열거나 합산하지 않음: ${choice}`,()=>{
+ const {run,json}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new')]);`);run(choice==='cancel'?'cancelIncomingDuplicate()':`resolveIncomingDuplicate(${choice==='merge'})`);const result=json('state.orders.map(o=>[o.id,o.quantity])');
+ run(`queueIncomingOrders([item('new')]);`);assert.equal(run('state.duplicatePending'),null);assert.equal(run('state.duplicateQueue.length'),0);assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity])'),result);assert.deepEqual(json('loadOrderOutboxState(state.syncConfig.roomKey).incoming'),[]);
+});
+test('확인 중 타 탭·실시간 동기화로 같은 요청 ID가 이미 반영되면 재합산하지 않음',()=>{
+ const {run,json}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new')]);state.orders.push(item('new'));resolveIncomingDuplicate(true);`);assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity])'),[['wait',1],['new',1]]);assert.equal(run('state.duplicatePending'),null);assert.equal(run('state.duplicateQueue.length'),0);
+});
+test('오래된 incoming을 기록한 다른 탭이 있어도 주문 저장·ack는 임시 큐를 되살리지 않음',()=>{
+ const {run,json}=fixture();run(`state.orders=[item('wait')];saveOrders(['wait']);globalThis.key=ORDER_OUTBOX_PREFIX+state.syncConfig.roomKey;globalThis.box=loadOrderOutboxState(state.syncConfig.roomKey);localStorage.setItem(key,JSON.stringify({...box,incoming:[item('old')]}));persistIncomingOrderQueue();`);assert.deepEqual(json('loadOrderOutboxState(state.syncConfig.roomKey).incoming'),[]);assert.equal(run('loadPendingOrderUpserts(state.syncConfig.roomKey).length'),1);
+});

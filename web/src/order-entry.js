@@ -136,11 +136,13 @@ function pendingManualQuantity(order) {
   return Number.isInteger(retry) && retry > 0 && retry <= quantity ? retry : Number.isInteger(quantity) && quantity > 0 ? quantity : 0;
 }
 
+const handledIncomingOrderIds = new Set();
+
 function queueIncomingOrders(orders) {
   const batchId = crypto.randomUUID(),
     batchAddedAt = Date.now();
   state.duplicateQueue.push(
-    ...orders.map((order, index) => ({
+    ...orders.filter(order => !handledIncomingOrderIds.has(order.id)).map((order, index) => ({
       ...normalizeStoredOrder(order),
       lastAddedAt: Number(order.lastAddedAt) || batchAddedAt,
       arrivalBatchId: batchId,
@@ -185,7 +187,7 @@ function processIncomingOrderQueue() {
   }
   if (!state.duplicateQueue.length) return;
   const order = state.duplicateQueue[0];
-  if (currentOrderTombstones().has(order.id)) {
+  if (handledIncomingOrderIds.has(order.id) || currentOrderTombstones().has(order.id)) {
     state.duplicateQueue.shift();
     persistIncomingOrderQueue();
     processIncomingOrderQueue();
@@ -275,6 +277,12 @@ function processIncomingOrderQueue() {
 function resolveIncomingDuplicate(merge) {
   const pending = state.duplicatePending;
   if (!pending) return;
+  if (handledIncomingOrderIds.has(pending.order.id) || state.orders.some(order => order.id === pending.order.id)) {
+    finishIncomingDuplicate(pending.order.id);
+    refreshOrders(true);
+    processIncomingOrderQueue();
+    return;
+  }
   // Re-read live pending state: the original target may have completed or been deleted while the dialog was open.
   const original = state.orders.find(item=>item.id===pending.existingId),
     existing = original && isPendingOrder(original) && manualOrderMatchesProduct(original,pending.order) ? original : pendingManualDuplicate(pending.order);
@@ -312,12 +320,17 @@ function resolveIncomingDuplicate(merge) {
       return;
     }
   }
-  state.duplicateQueue.shift();
+  finishIncomingDuplicate(pending.order.id);
+  revealManualIncomingOrder(merge && existing ? existing : pending.order);
+  processIncomingOrderQueue();
+}
+
+function finishIncomingDuplicate(id) {
+  handledIncomingOrderIds.add(id);
+  state.duplicateQueue = state.duplicateQueue.filter(order => order.id !== id);
   persistIncomingOrderQueue();
   state.duplicatePending = null;
   $('duplicate-order-dialog').close();
-  revealManualIncomingOrder(merge && existing ? existing : pending.order);
-  processIncomingOrderQueue();
 }
 
 // Dismissing a duplicate decision cancels only that new input, never the existing order.
@@ -333,6 +346,7 @@ function cancelIncomingDuplicate() {
     toast('추가 취소를 저장하지 못했습니다. 저장 공간을 확인하고 다시 시도해주세요.');
     return;
   }
+  handledIncomingOrderIds.add(pending.order.id);
   state.duplicatePending = null;
   $('duplicate-order-dialog').close();
   processIncomingOrderQueue();

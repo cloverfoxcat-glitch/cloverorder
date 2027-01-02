@@ -15,6 +15,8 @@ function bind() {
       return;
     }
     if (event.key === `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`) {
+      // An older tab may still write temporary decisions; never import them.
+      loadIncomingOrderQueue(state.syncConfig.roomKey);
       try {
         const signature = value => (JSON.parse(value || '{}').pending || []).map(row => [row.order?.id, row.revision]);
         if (JSON.stringify(signature(event.oldValue)) !== JSON.stringify(signature(event.newValue))) requestSyncResync();
@@ -74,7 +76,10 @@ function bind() {
   };
   document
     .querySelectorAll('[data-close]')
-    .forEach((b) => (b.onclick = () => $(b.dataset.close).close()));
+    .forEach((b) => (b.onclick = () => {
+      if (b.dataset.close === 'duplicate-order-dialog') cancelIncomingDuplicate();
+      else $(b.dataset.close).close();
+    }));
   $('all-out-of-stock-open').onclick = () => {
     renderGlobalOutOfStockDialog();
     $('all-out-of-stock-dialog').showModal();

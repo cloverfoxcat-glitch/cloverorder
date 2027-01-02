@@ -91,10 +91,14 @@ function loadLocalOrders(roomKey, tombstones) {
 }
 
 function loadIncomingOrderQueue(roomKey) {
-  const deleted = loadOrderTombstones(roomKey);
-  const incoming = loadOrderOutboxState(roomKey).incoming.filter(order => order?.id && !deleted.has(order.id)).map(normalizeStoredOrder);
-  for (const order of incoming) recordOrderArrival('incoming-restore', order, null, roomKey);
-  return incoming;
+  // Decisions belong to the current page, not to the durable order outbox.
+  // Drop legacy temporary inputs without touching committed pending upserts.
+  const outbox = loadOrderOutboxState(roomKey);
+  if (outbox.incoming.length) {
+    try { localStorage.setItem(`${ORDER_OUTBOX_PREFIX}${roomKey}`, JSON.stringify({ pending: outbox.pending, incoming: [] })); }
+    catch (error) { console.warn('[CloverOrder Orders] temporary queue cleanup failed', error.name); }
+  }
+  return [];
 }
 
 function loadOrderTombstones(roomKey) {
@@ -207,8 +211,7 @@ function persistPendingOrderUpserts(ids = [], deletedIds = [], completedIncoming
     byId = new Map(
       outbox.pending.filter(row => row.order?.id).map((row) => [row.order.id, row]),
     ),
-    orderById = new Map(state.orders.map((order) => [order.id, order])),
-    completed = new Set(completedIncomingIds);
+    orderById = new Map(state.orders.map((order) => [order.id, order]));
   for (const id of deletedIds) byId.delete(id);
   for (const id of ids) {
     const order = orderById.get(id);
@@ -219,7 +222,7 @@ function persistPendingOrderUpserts(ids = [], deletedIds = [], completedIncoming
     key,
     JSON.stringify({
       pending: [...byId.values()],
-      incoming: outbox.incoming.filter((order) => !completed.has(order.id) && !currentOrderTombstones().has(order.id)),
+      incoming: [],
     }),
   );
 }
@@ -235,16 +238,17 @@ function acknowledgePendingOrderUpserts(revisions) {
     return false;
   });
   if (removed.size)
-    localStorage.setItem(key, JSON.stringify({ pending: remaining, incoming: outbox.incoming }));
+    localStorage.setItem(key, JSON.stringify({ pending: remaining, incoming: [] }));
   return removed;
 }
 
+// Preserve the legacy call contract while keeping unconfirmed decisions memory-only.
 function persistIncomingOrderQueue() {
   const key = `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`,
     outbox = loadOrderOutboxState(state.syncConfig.roomKey);
   localStorage.setItem(
     key,
-    JSON.stringify({ pending: outbox.pending, incoming: state.duplicateQueue }),
+    JSON.stringify({ pending: outbox.pending, incoming: [] }),
   );
 }
 
@@ -284,7 +288,7 @@ function receiveOrderTombstones(ids) {
 function quarantineMissingOrderUpserts(ids) {
   const blocked = new Set(ids), key = `${ORDER_OUTBOX_PREFIX}${state.syncConfig.roomKey}`,
     outbox = loadOrderOutboxState(state.syncConfig.roomKey);
-  localStorage.setItem(key, JSON.stringify({ ...outbox, pending: outbox.pending.map(row =>
+  localStorage.setItem(key, JSON.stringify({ ...outbox, incoming: [], pending: outbox.pending.map(row =>
     blocked.has(row.order?.id) ? { ...row, blockedMissing: true } : row) }));
   state.orders = state.orders.filter(order => !blocked.has(order.id));
   for (const id of blocked) state.syncPendingOrders.delete(id);
