@@ -287,7 +287,7 @@ function errorResolutionKind(order) {
 
 function openOrderErrorDialog(id) {
   const order = state.orders.find((item) => String(item.id) === String(id));
-  if (!order || !order.extensionMessage) return;
+  if (!order || !order.extensionMessage && order.status !== '거래처 확인 필요') return;
   const confirmation = errorResolutionKind(order) === 'cart-confirmation';
   let review = confirmation
     ? null
@@ -313,10 +313,6 @@ function openOrderErrorDialog(id) {
     };
     pendingSupplierMatchReviews.push(review);
   }
-  if (review) {
-    renderSupplierMatchReviews(String(id));
-    return;
-  }
   orderErrorDialogId = String(id);
   renderOrderErrorDialog();
   const dialog = $('order-error-dialog');
@@ -330,94 +326,39 @@ function closeOrderErrorDialog() {
 }
 
 function renderOrderErrorDialog() {
-  const order = state.orders.find((item) => String(item.id) === orderErrorDialogId),
-    content = $('order-error-content');
-  if (!order || !content) {
-    closeOrderErrorDialog();
-    return;
+  const order = state.orders.find(item => String(item.id) === orderErrorDialogId), content = $('order-error-content');
+  if (!order || !content) { closeOrderErrorDialog(); return; }
+  const supplier = normalizeOrderSupplier(order.supplier), confirmation = errorResolutionKind(order) === 'cart-confirmation';
+  const previousCandidates = pendingSupplierMatchReviews.find(review=>String(review.order?.id)===String(order.id))?.candidates;
+  const candidates = order.matchCandidates?.length ? order.matchCandidates : Array.isArray(previousCandidates) ? previousCandidates : [], code = supplierReviewCode(order.code);
+  const safeCandidates = candidates.map((candidate,index)=>({candidate,index})).filter(({candidate})=>!code || supplierCandidateCode(candidate) === code);
+  const reasons = new Map(), kinds = {out_of_stock:'재고 없음',stock_shortage:'재고 부족',pack_mismatch:'규격 불일치',code_mismatch:'코드 불일치',cart_unconfirmed:'담김 확인 필요',timeout:'조회 시간초과',loading_error:'로딩 확인 필요',login_required:'로그인 필요'};
+  for (const [vendor,failure] of Object.entries(order.supplierFailures || {})) reasons.set(vendor,kinds[failure?.kind] || '확인 필요');
+  for (const check of comparisonDiagnosticsFor(order)) {
+    if (check.status === 'failed' || ['empty','no_match','pack_unavailable','out_of_stock','container_options'].includes(check.kind))
+      reasons.set(check.supplier,check.reason || ({empty:'검색 0건',no_match:'일치 품목 없음',pack_unavailable:'요청 규격 없음',out_of_stock:'재고 없음',container_options:'용기 확인 필요'}[check.kind]) || '확인 필요');
   }
-  const supplier = normalizeOrderSupplier(order.supplier),
-    kind = errorResolutionKind(order),
-    candidates = Array.isArray(order.matchCandidates) ? order.matchCandidates : [],
-    requestedCode = supplierReviewCode(order.code),
-    safeCandidates = candidates.filter((candidate) => {
-      const code = supplierCandidateCode(candidate);
-      return !requestedCode || !code || code === requestedCode;
-    }),
-    blockedCandidates = candidates.filter(
-      (candidate) =>
-        requestedCode &&
-        supplierCandidateCode(candidate) &&
-        supplierCandidateCode(candidate) !== requestedCode,
-    );
-  const candidateRows = safeCandidates
-    .map((candidate) => {
-      const index = candidates.indexOf(candidate),
-        stock =
-          candidate.stock === null || candidate.stock === undefined
-            ? '확인 불가'
-            : Number(candidate.stock) > 0
-              ? Number(candidate.stock).toLocaleString('ko-KR')
-              : '0',
-        rowId = candidate.vendorRowSignature || candidate.vendorCode || '행 ID 미제공';
-      return `<button type="button" class="order-error-candidate" data-error-candidate="${index}"><strong>${escapeHtml(candidate.vendorName || '상품명 미확인')}</strong><span>제약사 ${escapeHtml(candidate.vendorManufacturer || '확인 불가')} · 규격 ${escapeHtml(candidate.vendorPack || '확인 불가')}</span><span>보험코드 ${escapeHtml(supplierCandidateCode(candidate) || '미등록')} · 단가 ${candidate.price === null || candidate.price === undefined ? '미확인' : `₩${Number(candidate.price).toLocaleString('ko-KR')}`} · 재고 ${escapeHtml(stock)}</span><small title="${escapeHtml(rowId)}">행 ${escapeHtml(String(rowId).slice(0, 120))}</small><em>이 후보로 담기</em></button>`;
-    })
-    .join('');
-  const diagnosticContent = ['신덕', '백제약품', '청원양행', '티제이팜'].includes(supplier)
-    ? `<section class="order-error-section"><p>확장 버전: ${escapeHtml(state.extensionVersion || '연결 확인 필요')} · 연결 코드 ${escapeHtml(state.extensionBridgeVersion || '확인 필요')}</p><div class="order-error-actions"><button type="button" class="button secondary" data-error-check-cart>담김 재확인</button><button type="button" class="button secondary" data-error-diagnostic>진단 복사</button></div><p class="small" id="order-error-diagnostic-status"></p><textarea id="order-error-diagnostic-text" class="order-error-diagnostic-text" aria-label="오류 진단 정보" readonly hidden></textarea></section>`
-    : '';
-  const modeContent =
-    kind === 'candidates'
-      ? `<section class="order-error-section"><h3>일치 후보 선택</h3><p class="small">보험코드가 다른 후보는 제외했습니다. 후보를 선택하면 해당 거래처에서 다시 담기를 시도합니다.</p>${candidateRows || '<p class="small">선택 가능한 일치 후보가 없습니다. 직접 검색어나 약품 설정을 확인하세요.</p>'}${blockedCandidates.length ? `<p class="order-error-blocked">보험코드 불일치 후보 ${blockedCandidates.length}개는 선택할 수 없습니다.</p>` : ''}</section>`
-      : kind === 'cart-confirmation'
-        ? `<section class="order-error-section"><p>거래처 장바구니에 실제로 들어갔는지 확인한 뒤 완료 처리하거나 다시 담기를 선택하세요.</p><div class="order-error-actions"><button type="button" class="button primary" data-error-mark-complete>이미 담김 (완료 처리)</button><button type="button" class="button secondary" data-error-retry>다시 담기</button></div></section>`
-        : `<section class="order-error-section"><label class="order-error-search-label">직접 검색어로 재시도<input type="search" id="order-error-search-term" maxlength="100" placeholder="예: 아셀리온" value="${escapeHtml(order.manualSearchTerm || '')}" /></label><button type="button" class="button primary" data-error-search>직접 검색어로 재시도</button><div class="order-error-actions"><button type="button" class="button secondary" data-error-edit>약품 설정 열기</button><button type="button" class="button secondary" data-error-copy>약품명 복사</button></div></section>`;
-  content.innerHTML = `<section class="order-error-summary"><div><strong>${escapeHtml(order.name)}</strong><span>규격 ${escapeHtml(order.pack || '미등록')} · 수량 ${escapeHtml(order.quantity)}개</span></div><dl><dt>보험코드</dt><dd>${escapeHtml(order.code || '미등록')}</dd><dt>현재 거래처</dt><dd>${escapeHtml(supplier || '미지정')}</dd></dl><p>${escapeHtml(order.extensionMessage)}</p></section>${modeContent}${diagnosticContent}<section class="order-error-section order-error-common"><h3>공통 작업</h3><label class="order-error-supplier-label">다른 거래처 선택<select id="order-error-supplier">${ORDER_SUPPLIERS.map((name) => `<option value="${escapeHtml(name)}" ${name === supplier ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select></label><div class="order-error-actions"><button type="button" class="button secondary" data-error-switch-retry>다른 거래처로 변경 후 재시도</button><button type="button" class="button secondary" data-error-out>전체 품절로 이동</button><button type="button" class="button secondary" data-error-clear>오류 문구 지우기</button><button type="button" class="button danger-quiet" data-error-delete>품목 삭제</button></div></section>`;
-  content
-    .querySelector('[data-error-check-cart]')
-    ?.addEventListener('click', () => inspectPendingCart(order.id, false));
-  content
-    .querySelector('[data-error-diagnostic]')
-    ?.addEventListener('click', () => inspectPendingCart(order.id, true));
-  content
-    .querySelectorAll('[data-error-candidate]')
-    .forEach(
-      (button) =>
-        (button.onclick = () =>
-          resolveOrderErrorCandidate(order.id, Number(button.dataset.errorCandidate))),
-    );
-  content.querySelector('[data-error-search]')?.addEventListener('click', () => {
-    const term = String($('order-error-search-term')?.value || '').trim();
-    if (!term) return toast('거래처에서 검색할 단어를 입력해주세요.');
-    retryOrderFromError(order.id, { manualSearchTerm: term });
+  if (supplier && !reasons.has(supplier)) reasons.set(supplier,shortOrderFailureSummary(order.extensionMessage || order.status));
+  const reasonRows = [...reasons].slice(0,5).map(([vendor,reason])=>`<li><b>${escapeHtml(vendor)}</b><span title="${escapeHtml(reason)}">${escapeHtml(String(reason).startsWith(vendor+' ')?String(reason).slice(vendor.length+1):reason)}</span></li>`).join('');
+  const candidateContent = !confirmation && safeCandidates.length ? `<details class="order-error-candidates"><summary>일치 후보 ${safeCandidates.length}개 보기</summary>${safeCandidates.map(({candidate,index})=>`<button type="button" class="order-error-candidate" data-error-candidate="${index}"><strong>${escapeHtml(candidate.vendorName || '품목명 미확인')}</strong><span>${escapeHtml(candidate.vendorPack || '')} · 코드 ${escapeHtml(supplierCandidateCode(candidate) || '미등록')}</span><em>이 후보로 담기</em></button>`).join('')}</details>` : '';
+  content.innerHTML = `<section class="order-error-summary"><strong>${escapeHtml(order.name)}</strong><p class="order-error-meta">${escapeHtml(order.pack || '규격 미등록')} · ${escapeHtml(order.quantity)}개 · 코드 ${escapeHtml(order.code || '미등록')} · ${escapeHtml(supplier || '거래처 미지정')}</p><ul class="order-error-reasons">${reasonRows || '<li>확인 필요</li>'}</ul></section><div class="order-error-primary-actions">${confirmation ? '<button type="button" class="button primary" data-error-mark-complete>이미 담김 (완료 처리)</button>' : ''}<button type="button" class="button secondary" data-error-retry>다시 담기</button><button type="button" class="button secondary" data-error-out>전체 품절</button><button type="button" class="button danger-quiet" data-error-delete>품목 삭제</button></div>${candidateContent}<footer class="order-error-utilities"><button type="button" class="text-button" data-error-edit>약품 설정</button><button type="button" class="text-button" data-error-check-cart>담김 재확인</button><button type="button" class="text-button" data-error-diagnostic>진단 복사</button><button type="button" class="text-button" data-error-json aria-expanded="false" aria-controls="order-error-json-panel">▸ JSON 보기</button><small>확장 ${escapeHtml(state.extensionVersion || '미연결')} · 연결 ${escapeHtml(state.extensionBridgeVersion || '미확인')}</small></footer><p class="small" id="order-error-diagnostic-status" role="status"></p><div id="order-error-json-panel" hidden><textarea id="order-error-diagnostic-text" class="order-error-diagnostic-text" aria-label="오류 진단 정보" readonly hidden></textarea></div>`;
+  content.querySelector('[data-error-check-cart]')?.addEventListener('click',()=>inspectPendingCart(order.id,false));
+  content.querySelector('[data-error-diagnostic]')?.addEventListener('click',()=>inspectPendingCart(order.id,true));
+  content.querySelector('[data-error-json]')?.addEventListener('click',event=>{
+    const panel=$('order-error-json-panel'), field=$('order-error-diagnostic-text'), open=panel.hidden;
+    panel.hidden=!open;field.hidden=!open;
+    event.currentTarget.setAttribute('aria-expanded',String(open));event.currentTarget.textContent=open?'▾ JSON 닫기':'▸ JSON 보기';
+    if(open&&!field.value)field.value=JSON.stringify(buildCartDiagnostic(order,cartDiagnosticOrder(order),{ok:false,reason:'미조회 · 담김 재확인 또는 진단 복사로 갱신하세요.'}),null,2);
   });
-  content
-    .querySelector('[data-error-retry]')
-    ?.addEventListener('click', () => retryOrderFromError(order.id));
-  content
-    .querySelector('[data-error-mark-complete]')
-    ?.addEventListener('click', () => markErrorOrderCompleted(order.id));
-  content
-    .querySelector('[data-error-switch-retry]')
-    ?.addEventListener('click', () =>
-      retryOrderFromError(order.id, { supplier: $('order-error-supplier')?.value }),
-    );
-  content
-    .querySelector('[data-error-out]')
-    ?.addEventListener('click', () => moveErrorOrderToOutOfStock(order.id));
-  content
-    .querySelector('[data-error-clear]')
-    ?.addEventListener('click', () => clearOrderError(order.id));
-  content.querySelector('[data-error-delete]')?.addEventListener('click', () => {
-    closeOrderErrorDialog();
-    handleOrderAction('delete', order.id);
+  content.querySelectorAll('[data-error-candidate]').forEach(button=>button.onclick=async()=>{
+    await resolveSupplierMatch(order.id,'save',content,Number(button.dataset.errorCandidate));
+    if (!pendingSupplierMatchReviews.some(review=>String(review.order?.id)===String(order.id))) closeOrderErrorDialog();
   });
-  content
-    .querySelector('[data-error-copy]')
-    ?.addEventListener('click', () => copyOrderName(order.name));
-  content
-    .querySelector('[data-error-edit]')
-    ?.addEventListener('click', () => openOrderProductSettings(order));
+  content.querySelector('[data-error-retry]')?.addEventListener('click',()=>retryOrderFromError(order.id));
+  content.querySelector('[data-error-mark-complete]')?.addEventListener('click',()=>markErrorOrderCompleted(order.id));
+  content.querySelector('[data-error-out]')?.addEventListener('click',()=>moveErrorOrderToOutOfStock(order.id));
+  content.querySelector('[data-error-delete]')?.addEventListener('click',()=>{closeOrderErrorDialog();handleOrderAction('delete',order.id);});
+  content.querySelector('[data-error-edit]')?.addEventListener('click',()=>openOrderProductSettings(order));
 }
 
 async function copyOrderName(name) {

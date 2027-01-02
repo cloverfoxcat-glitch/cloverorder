@@ -45,7 +45,7 @@ function bind() {
   $('supplier-match-close').onclick = () => $('supplier-match-dialog').close();
   $('order-error-close').onclick = closeOrderErrorDialog;
   $('order-error-dialog').addEventListener('close', () => {
-    orderErrorDialogId = '';
+    if (!$('order-error-dialog').open) orderErrorDialogId = '';
   });
   document.querySelectorAll('.tab').forEach(
     (b) =>

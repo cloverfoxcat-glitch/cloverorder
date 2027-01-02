@@ -1352,7 +1352,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'three-vendor-compare-0.1.109',
+    webBuild: 'slim-errors-0.1.110',
     timings: sanitizeCartDiagnostic(cartTimingsFor(order)||result?.job?.cartTimings||null),
     nameSettings: (()=>{const product=state.master.find(p=>p.id===order.productId)||resolveProductMatch({code:order.code,name:order.name}).product;return {orderName:order.name,catalogName:product?.name||'',searchAliases:globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,product?.aliases||[]),excludedAliases:(product?.aliases||[]).filter(alias=>!globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,[alias]).length),sameCodeProducts:order.code?state.master.filter(p=>insuranceCodeDigits(p.code)===insuranceCodeDigits(order.code)).slice(0,8).map(p=>({id:p.id,name:p.name,packs:p.packs})):[]};})(),
     shippingNote: tjpShippingNote(order),
@@ -1393,7 +1393,6 @@ async function inspectPendingCart(id, copy) {
   const field = $('order-error-diagnostic-text');
   if (field) {
     field.value = text;
-    field.hidden = false;
   }
   if (status)
     status.textContent =
@@ -1404,9 +1403,8 @@ async function inspectPendingCart(id, copy) {
       await navigator.clipboard.writeText(text);
       toast('진단을 복사했습니다. 이 대화에 붙여넣어 주세요.');
     } catch {
-      field?.focus();
-      field?.select();
-      toast('진단 내용이 표시됐습니다. 선택해 복사해주세요.');
+      if (field && !field.hidden) { field.focus(); field.select(); }
+      toast('클립보드 복사 실패 · JSON 보기에서 선택해 복사해주세요.');
     }
   }
 }

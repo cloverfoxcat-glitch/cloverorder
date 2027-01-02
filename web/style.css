@@ -6486,3 +6486,28 @@ main > .tabs { gap: 8px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; bo
   #master-settings-keyword { grid-column: 1; grid-row: 2; }
   .master-settings-search-submit { grid-column: 2; grid-row: 1 / 3; }
 }
+
+/* Compact error utilities; keep the existing order and supplier cards intact. */
+.tabs .failed-diagnostics-actions[hidden] { display: none !important; }
+.tabs .date-tools #serial-connect-button:not([data-state="connected"]):not([data-state="connecting"]) { min-height: 22px; padding: 2px 4px; border-color: transparent; background: transparent; color: #89918c; box-shadow: none; font-size: 9px; }
+#order-error-dialog { width: min(680px, calc(100% - 24px)); max-height: calc(100dvh - 24px); padding: 14px; }
+#order-error-dialog .dialog-head { margin-bottom: 8px; }
+#order-error-content { gap: 8px; }
+#order-error-dialog .order-error-summary { padding: 10px; }
+#order-error-dialog .order-error-meta { margin: 4px 0 6px; padding: 0; background: transparent; color: #68766c; font-size: 11px; line-height: 1.4; }
+.order-error-reasons { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 11px; }
+.order-error-reasons li { display: flex; gap: 8px; min-width: 0; line-height: 1.5; }
+.order-error-reasons b { flex: 0 0 54px; }
+.order-error-reasons span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.order-error-primary-actions, .order-error-utilities { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+#order-error-dialog .order-error-primary-actions .button { min-height: 32px; padding: 6px 10px; font-size: 12px; }
+#order-error-dialog .order-error-utilities .text-button { min-height: 28px; padding: 4px 6px; font-size: 11px; }
+.order-error-utilities { padding: 0; margin: 0; text-align: left; }
+.order-error-utilities small { margin-left: auto; color: #8a938d; font-size: 9px; }
+#order-error-diagnostic-status { margin: 0; font-size: 11px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#order-error-diagnostic-status:empty { display: none; }
+#order-error-json-panel[hidden] { display: none; }
+#order-error-dialog .order-error-diagnostic-text { height: 180px; min-height: 100px; max-height: 35dvh; margin: 0; }
+.order-error-candidates { font-size: 11px; }
+.order-error-candidates summary { cursor: pointer; color: #68766c; }
+.order-error-candidates .order-error-candidate { margin-top: 5px; }

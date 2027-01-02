@@ -122,7 +122,7 @@ function setSerialStatus(message, stateName = 'disconnected') {
   const button = $('serial-connect-button');
   if (!button) return;
   const connected = stateName === 'connected';
-  button.textContent = connected ? 'COM port 연결O' : 'COM port 연결X';
+  button.textContent = connected ? 'COM port 연결O' : stateName === 'connecting' ? 'COM · 연결 중' : 'COM · 연결 안 됨';
   button.title = message;
   button.setAttribute('aria-label', `${button.textContent}: ${message}`);
   button.dataset.state = stateName;

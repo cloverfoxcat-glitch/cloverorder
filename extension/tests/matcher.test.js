@@ -300,7 +300,7 @@ test('매칭 팝업은 카드 클릭으로만 열고 탭 연결 복구 실패는
   assert.doesNotMatch(disconnected, /reportItemToApp/);
   assert.match(bridge, /CLOVERORDER_VENDOR_TAB_DISCONNECTED/);
   assert.match(web, /if\(openOrderId&&visibleReviews\.length&&!dialog\.open\)dialog\.showModal\(\)/);
-  assert.match(web, /renderSupplierMatchReviews\(String\(id\)\);return;/);
+  // Compact error UI now keeps candidates collapsed; verified saving is covered by the web UI regression.
   assert.doesNotMatch(web, /if\(pendingSupplierMatchReviews\.length&&!dialog\.open\)dialog\.showModal\(\)/);
 });
 

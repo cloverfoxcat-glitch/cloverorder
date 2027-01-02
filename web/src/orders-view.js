@@ -17,8 +17,8 @@ function tjpShippingNote(order){
 }
 function extensionFailureMarkup(order) {
   if(order.cartedAt&&tjpShippingNote(order))return `<em class="compare-badge" title="${escapeHtml(tjpShippingNote(order))}">${escapeHtml(tjpShippingNote(order))}</em>`;
-  if (order.extensionMessage && !order.cartedAt) {
-    const detail = String(order.extensionMessage),
+  if ((order.extensionMessage || order.status === '거래처 확인 필요') && !order.cartedAt) {
+    const detail = String(order.extensionMessage || order.status),
       reason = /실패사유: 비교보류/.test(detail) ? detail.replace(/^실패사유: 비교보류\s*·\s*/, '비교 보류 · ') : shortOrderFailureSummary(detail);
     return `<span class="retry-error-wrap"><button type="button" class="retry-error-text" data-open-order-error="${escapeHtml(order.id)}" title="${escapeHtml(detail)}" aria-label="${escapeHtml(reason)} · 상세 오류 보기">${escapeHtml(reason)}</button><button type="button" class="retry-error-open" data-open-order-error="${escapeHtml(order.id)}" title="${escapeHtml(detail)}">해결</button></span>`;
   }
@@ -54,7 +54,17 @@ function shortOrderFailureSummary(detail) {
   return `${supplier} ${reason}`;
 }
 
+function updateFailedDiagnosticsVisibility() {
+  const button = $('copy-failed-cart-diagnostics');
+  if (!button) return;
+  const hidden = !visibleOrders().some(order => isPendingOrder(order) && (order.status === '거래처 확인 필요' || order.extensionMessage && !pendingCartRequest(order.id)));
+  button.hidden = hidden;
+  const container = button.closest?.('.failed-diagnostics-actions');
+  if (container) container.hidden = hidden;
+}
+
 function renderOrders(force = false) {
+  updateFailedDiagnosticsVisibility();
   if (!force && (state.composing || isEditingRenderedList('orders'))) {
     state.pendingOrderRender = true;
     scheduleUiFlush();
@@ -134,6 +144,7 @@ function updateBottomBar() {
 }
 
 function refreshOrders(force = false) {
+  updateFailedDiagnosticsVisibility();
   updateBottomBar();
   if (force) {
     cancelAnimationFrame(orderRenderFrame);
