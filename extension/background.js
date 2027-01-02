@@ -482,8 +482,16 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
       return values.some(value=>queryKey(value)===probe.searchTerm);
     };
     const xhrId=xhr=>{if(!xhr||typeof xhr!=='object')return 0;if(!probe.xhrIds.has(xhr))probe.xhrIds.set(xhr,++probe.nextXhr);return probe.xhrIds.get(xhr);};
+    const resultSetSummary=value=>{
+      const type=v=>v===null?'null':Array.isArray(v)?'array':typeof v,safeKey=key=>/password|token|auth|secret|cookie|^\d{6}/i.test(key)?'[제외]':String(key).slice(0,60);
+      const summary={type:type(value),keys:[],arrays:[]};
+      if(typeof value==='string'&&value.length<=2000000){try{value=JSON.parse(value);summary.decodedType=type(value);}catch{return summary;}}
+      if(value&&typeof value==='object'&&!Array.isArray(value))summary.keys=Object.keys(value).slice(0,16).map(safeKey);
+      const visit=(node,path,depth=0)=>{if(Array.isArray(node)){summary.arrays.push({path,rows:node.length});return;}if(node&&typeof node==='object'&&depth<3)for(const [key,child] of Object.entries(node).slice(0,16))visit(child,path+'.'+safeKey(key),depth+1);};
+      visit(value,'ResultSet');summary.arrays=summary.arrays.slice(0,12);return summary;
+    };
     const describe=(xhr,json,hasJson,depth=0)=>{
-      let kind='unobserved',rows=null;
+      let kind='unobserved',rows=null,resultSet=null;
       if(hasJson){
         if(json===null)kind='null';
         else if(Array.isArray(json)){kind='array';rows=json.length;}
@@ -494,13 +502,17 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
             return describe(xhr,nested,true,depth+1);
           }
           const data=Array.isArray(json.data)?json.data:Array.isArray(json.aaData)?json.aaData:null;
-          kind=data?'array':('data' in json&&json.data===null||'aaData' in json&&json.aaData===null)?'null':'object';rows=data?.length??null;
+          if(Object.prototype.hasOwnProperty.call(json,'ResultSet')){
+            resultSet=resultSetSummary(json.ResultSet);
+            kind=resultSet.type==='null'||resultSet.decodedType==='null'?'null':resultSet.arrays.length===1?'array':'object';
+            rows=kind==='array'?resultSet.arrays[0].rows:null;
+          }else{kind=data?'array':('data' in json&&json.data===null||'aaData' in json&&json.aaData===null)?'null':'object';rows=data?.length??null;}
         }else kind='invalid_json';
       }else if(typeof xhr?.responseText==='string'&&xhr.responseText.length){
         if(xhr.responseText.length>2000000)kind='unobserved';
         else {try{return describe(xhr,JSON.parse(xhr.responseText),true);}catch{kind='invalid_json';}}
       }
-      const shape=json&&typeof json==='object'&&!Array.isArray(json)?{keys:Object.keys(json).slice(0,16).map(key=>/password|token|auth|secret|cookie|^\d{6}/i.test(key)?'[제외]':String(key).slice(0,60)),collections:Object.entries(json).filter(([,value])=>Array.isArray(value)||value===null).slice(0,12).map(([key,value])=>({key:/password|token|auth|secret|cookie/i.test(key)?'[제외]':String(key).slice(0,60),type:value===null?'null':'array',rows:Array.isArray(value)?value.length:null}))}:null;
+      const shape=json&&typeof json==='object'&&!Array.isArray(json)?{...(resultSet?{StatusCode:{type:typeof json.StatusCode},ResultSet:resultSet}:{}),keys:Object.keys(json).slice(0,16).map(key=>/password|token|auth|secret|cookie|^\d{6}/i.test(key)?'[제외]':String(key).slice(0,60)),collections:Object.entries(json).filter(([,value])=>Array.isArray(value)||value===null).slice(0,12).map(([key,value])=>({key:/password|token|auth|secret|cookie/i.test(key)?'[제외]':String(key).slice(0,60),type:value===null?'null':'array',rows:Array.isArray(value)?value.length:null}))}:null;
       return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,complete:xhr?.readyState===4,kind,rows,...(shape?{shape}:{})};
     };
     if(jq?.fn?.on&&(probe.jquery!==jq||probe.listenerProtocol!==3||probe.table!==table)){

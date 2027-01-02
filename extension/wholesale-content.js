@@ -524,15 +524,24 @@
     error.panelAfter=tjpProductPanelSnapshot();
     return error;
   }
-  let tjpProbeCache=null,tjpProbeAt=0;
+  let tjpProbeCache=null,tjpProbeAt=0,tjpSettledDrawProof=null;
+  function tjpApplyDrawProof(probe){
+    const proof=tjpSettledDrawProof,r=probe?.response;
+    return proof&&probe.ok===true&&probe.activeSearchRequests===0&&probe.searchPending!==true&&probe.tableRequestPending!==true&&r?.complete===true&&r.status>=200&&r.status<300&&r.xhrId===proof.xhrId&&Number(probe.drawSequence)>=proof.drawSequence?{...probe,searchSettled:true,completionSource:'fresh_xhr_draw'}:probe;
+  }
+  function tjpNewXhrDrawComplete(probe,before){
+    const r=probe?.response;
+    return !!(probe?.ok===true&&probe.documentReady===true&&probe.activeSearchRequests===0&&probe.searchPending!==true&&probe.tableRequestPending!==true&&r?.xhrId&&r.xhrId!==before?.response?.xhrId&&r.complete===true&&r.status>=200&&r.status<300&&Number(probe.drawSequence)>Number(before?.drawSequence));
+  }
   async function readTjpProbe(force=false,searchTerm=null,timeoutMs=500){
+    if(searchTerm!==null)tjpSettledDrawProof=null;
     if(!force&&tjpProbeCache&&Date.now()-tjpProbeAt<250)return tjpProbeCache;
     let timer;
     try{tjpProbeCache=await new Promise(resolve=>{
       timer=setTimeout(()=>resolve({ok:false}),Math.max(1,Math.min(500,timeoutMs)));
       Promise.resolve(chrome.runtime.sendMessage({type:'READ_TJP_SEARCH_STATE',...(searchTerm===null?{}:{searchTerm,beginSearch:true})})).then(resolve,()=>resolve({ok:false}));
     });}catch{tjpProbeCache={ok:false};}finally{clearTimeout(timer);}
-    tjpProbeAt=Date.now();return tjpProbeCache;
+    tjpProbeAt=Date.now();tjpProbeCache=tjpApplyDrawProof(tjpProbeCache);return tjpProbeCache;
   }
   function tjpGlobalIdle(probe){return probe?.jqueryActive===0||probe?.searchSettled===true&&probe.activeSearchRequests===0;}
   function tjpVerifiedIdle(probe){
@@ -583,7 +592,7 @@
   }
   function tjpCanUseRenderedEmpty(probe,before,{emptyRendered=false,freshRender=false}={}){
     const status=Number(probe?.response?.status);
-    return !!(emptyRendered&&freshRender&&status>=200&&status<300&&probe.response.kind!=='invalid_json'&&
+    return !!(emptyRendered&&freshRender&&status>=200&&status<300&&probe.response.kind!=='invalid_json'&&!(probe.response.kind==='array'&&probe.response.rows>0)&&
       probe?.ok===true&&probe.documentReady===true&&tjpGlobalIdle(probe)&&probe.searchPending!==true&&probe.tableRequestPending!==true&&probe.response.complete===true&&tjpFreshResponse(probe,before));
   }
   function assertTjpSearchResponse(probe,before,{allowRenderedEmpty=false,deferNull=false}={}){
@@ -598,8 +607,9 @@
   async function waitForTjpSearch(previousSignature,order,timeoutMs=TJP_SEARCH_TIMEOUT_MS,{beforeProbe=null,didMutate=()=>false}={}) {
     const deadline=Date.now()+Math.min(order?.commonComparison?TJP_COMPARISON_TIMEOUT_MS:TJP_SEARCH_TIMEOUT_MS,Math.max(0,timeoutMs));let lastSignature=null,stablePasses=0;
     while(Date.now()<deadline){
-      const probe=await readTjpProbe(false,null,deadline-Date.now());
+      let probe=await readTjpProbe(false,null,deadline-Date.now());
       if(Date.now()>=deadline)throw tjpSearchTimeout();
+      if(tjpNewXhrDrawComplete(probe,beforeProbe)){tjpSettledDrawProof={xhrId:probe.response.xhrId,drawSequence:probe.drawSequence};probe=tjpApplyDrawProof(probe);tjpProbeCache=probe;}
       const emptyConfirmed=tjpCanUseRenderedEmpty(probe,beforeProbe,{
         emptyRendered:tjpEmptyTableRendered(),freshRender:didMutate()||Number(probe?.drawSequence)>Number(beforeProbe?.drawSequence),
       });
@@ -617,7 +627,7 @@
   }
   function tjpProbeSummary(probe) {
     if(!probe)return null;
-    return {ok:probe.ok===true,jqueryActive:probe.jqueryActive??null,searchSettled:probe.searchSettled===true,activeSearchRequests:probe.activeSearchRequests??null,pendingRequests:probe.pendingRequests||[],unattributedActive:probe.unattributedActive??null,processing:probe.processing===true,
+    return {ok:probe.ok===true,jqueryActive:probe.jqueryActive??null,searchSettled:probe.searchSettled===true,completionSource:probe.completionSource||'',activeSearchRequests:probe.activeSearchRequests??null,pendingRequests:probe.pendingRequests||[],unattributedActive:probe.unattributedActive??null,processing:probe.processing===true,
       searchPending:probe.searchPending===true,tableRequestPending:probe.tableRequestPending===true,
       responseSequence:probe.responseSequence??null,drawSequence:probe.drawSequence??null,
       response:probe.response?{xhrId:probe.response.xhrId,status:probe.response.status,complete:probe.response.complete===true,kind:probe.response.kind,rows:probe.response.rows??null,...(probe.response.shape?{shape:probe.response.shape}:{})}:null};
@@ -1121,6 +1131,9 @@
       const table=baekjeSearchTable(),signature=baekjeSignature(),rows=baekjeRows(),empty=baekjeTableHasNoResults(table);
       const doc=table?.table?.ownerDocument,loading=baekjeSearchLoading(document,table?.table)||baekjeSearchLoading(doc,table?.table);
       if(loading)sawLoading=true;
+      // A verified product table's explicit empty row is a completed zero result,
+      // even when the preceding result was also empty and its signature is unchanged.
+      if(table&&empty&&!loading&&doc?.readyState==='complete')return {rows:[],empty:true,completionSource:'rendered_empty'};
       const blankRows=!empty&&order.commonComparison&&rows.some(visible)&&rows.filter(visible).every(row=>!textOf(row)||/skeleton|placeholder|loading/i.test(String(row.className||'')));
       const ready=!!table&&!loading&&!blankRows&&(empty||rows.some(visible));
       stable=ready&&signature===lastSignature&&doc===lastDocument?stable+1:0;

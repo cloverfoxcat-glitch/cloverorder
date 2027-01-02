@@ -2031,6 +2031,27 @@ test('백제 정상 빈 결과의 placeholder는 상품 로딩 실패로 오판�
  const result=await api.waitForBaekjeResults('old',{commonComparison:true},2000,{didMutate:()=>true});assert.equal(result.empty,true);assert.equal(result.rows.length,0);
 });
 
+test('백제 q-tr no-date 빈 결과는 이전과 동일한 서명·문서여도 즉시 종료하고 이름 fallback 진행',async()=>{
+ const api=wholesaleMatcher(fastClock());api.inside(`globalThis.doc={readyState:'complete'};globalThis.emptyRow={className:'q-tr no-date',innerText:'검색된 결과가 없습니다.'};visible=()=>true;baekjeSearchTable=()=>({table:{ownerDocument:doc}});baekjeRows=()=>[];baekjeSignature=()=> 'unchanged-empty';baekjeTableHasNoResults=()=>true;baekjeSearchLoading=()=>false;globalThis.terms=[];globalThis.order={id:'empty',name:'검증정',code:'123456789',pack:'30T',supplier:'백제약품'};`);
+ const start=api.inside('Date.now()');const empty=await api.waitForBaekjeResults('unchanged-empty',api.inside('order'),30000,{previousDocument:api.inside('doc'),didMutate:()=>false});assert.equal(empty.empty,true);assert.ok(api.inside('Date.now()')-start<500);
+ api.inside(`globalThis.search=async term=>{terms.push(term);return terms.length===1?await waitForBaekjeResults('unchanged-empty',order,30000,{previousDocument:doc}):{rows:[{name:'검증정',code:'123456789',pack:'30T'}]};}`);
+ const result=await api.searchOrderRows(api.inside('order'),api.inside('search'),rows=>({item:rows[0]}),{exactTerms:true,terms:['123456789','검증정']});assert.equal(result.term,'검증정');assert.deepEqual(Array.from(api.inside('terms')),['123456789','검증정']);
+});
+test('TJP 추적 밖 새 XHR 완료+draw 증가이면 responseSequence 불변·unattributedActive1에서도 0건 완료',async()=>{
+ const api=tjpFixture();api.inside(`probeState={...probeState,jqueryActive:1,activeSearchRequests:0,pendingRequests:[],unattributedActive:1,searchSettled:false,drawSequence:5,responseSequence:4,response:{xhrId:3,status:200,complete:true,kind:'null'}};readTjpProbe=async()=>tjpApplyDrawProof(probeState);`);
+ const result=await api.waitForTjpSearch('old',{},30000,{beforeProbe:{drawSequence:4,responseSequence:4,response:{xhrId:2}}});assert.equal(result.emptyResponseConfirmed,true);assert.equal(result.searchSettled,true);assert.equal(result.completionSource,'fresh_xhr_draw');await api.waitForTjpOverlayClear(2000);
+ for(const patch of [{activeSearchRequests:1},{searchPending:true},{tableRequestPending:true},{drawSequence:4},{response:{xhrId:2,status:200,complete:true,kind:'null'}},{response:{xhrId:3,status:500,complete:true,kind:'null'}}]){
+  api.context.patch=patch;assert.equal(api.inside(`tjpNewXhrDrawComplete({...probeState,...patch},{drawSequence:4,responseSequence:4,response:{xhrId:2}})`),false);
+ }
+});
+test('TJP ResultSet 직·하위 배열/JSON 문자열/빈 값 구조는 검출하되 Message·실제 행 값은 진단에서 제외',async()=>{
+ for(const [value,kind,rows] of [[[],'array',0],[{Table:[]},'array',0],[{Table:[{name:'PRIVATE_DRUG'}]},'array',1],[JSON.stringify({Table:[]}),'array',0],[null,'null',null],[{A:[],B:[]},'object',null]]){
+  const bg=backgroundMatcher();bg.context.result=value;
+  bg.evaluate(`globalThis.handlers={};globalThis.table={};globalThis.document={readyState:'complete',querySelector:()=>table};globalThis.settings={nTable:table,bDrawing:false,bInitialised:true,_bInitComplete:true,jqXHR:{readyState:4,status:200,responseJSON:{StatusCode:200,Message:'PRIVATE_MESSAGE',ResultSet:result}}};function jq(){return{on:(n,h)=>handlers[n]=h,off(){}}}jq.active=0;jq.fn={on(){},dataTable:{settings:[settings]}};globalThis.window={jQuery:jq};chrome.scripting={executeScript:async({func,args=[]})=>[{result:func(...args)}]};`);
+  const r=(await bg.readTjpSearchState({tab:{id:7,url:'https://tjp.co.kr/Order/'}})).response;assert.equal(r.kind,kind);assert.equal(r.rows,rows);assert.equal(r.shape.StatusCode.type,'number');assert.ok(r.shape.keys.includes('ResultSet'));assert.ok(r.shape.ResultSet);assert.equal(JSON.stringify(r).includes('PRIVATE'),false);
+ }
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

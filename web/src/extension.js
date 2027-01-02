@@ -32,6 +32,8 @@ function renderCartProgress(activeOrder = null, supplier = '', detail = '') {
     label = $('cart-progress-label'),
     bar = $('cart-progress-bar');
   if (!panel || !label || !bar) return;
+  // backdrop-filter on the order stage creates a containing block for fixed descendants.
+  if(document.body&&panel.parentElement!==document.body)document.body.append(panel);
   if(activeOrder&&cartProgressState){cartProgressState.current={id:activeOrder.id,name:activeOrder.name,supplier:normalizeOrderSupplier(supplier||activeOrder.supplier)};if(detail)cartProgressState.detail=detail;}
   const stop=$('stop-cart-queue');
   if(stop){stop.disabled=cartStopPending;stop.textContent=cartStopPending?'중지 중…':'중지';}
@@ -1368,7 +1370,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'duplicate-session-0.1.115',
+    webBuild: 'rendered-empty-resultset-0.1.116',
     timings: sanitizeCartDiagnostic(cartTimingsFor(order)||result?.job?.cartTimings||null),
     nameSettings: (()=>{const product=state.master.find(p=>p.id===order.productId)||resolveProductMatch({code:order.code,name:order.name}).product;return {orderName:order.name,catalogName:product?.name||'',searchAliases:globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,product?.aliases||[]),excludedAliases:(product?.aliases||[]).filter(alias=>!globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,[alias]).length),sameCodeProducts:order.code?state.master.filter(p=>insuranceCodeDigits(p.code)===insuranceCodeDigits(order.code)).slice(0,8).map(p=>({id:p.id,name:p.name,packs:p.packs})):[]};})(),
     shippingNote: tjpShippingNote(order),
