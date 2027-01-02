@@ -1,0 +1,101 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { randomUUID } = require('node:crypto');
+const { readAppSource } = require('../scripts/app-source.cjs');
+
+function financeApp(initial = []) {
+  const storage = new Map(initial), nodes = new Map();
+  const element = id => {
+    if (!nodes.has(id)) nodes.set(id, { style: {}, dataset: {}, innerHTML: '', value: '', classList: { toggle() {}, add() {}, remove() {} },
+      querySelectorAll: () => [], querySelector: () => null, setAttribute() {}, addEventListener() {}, close() { this.open = false; }, showModal() { this.open = true; } });
+    return nodes.get(id);
+  };
+  const context = vm.createContext({ console, crypto: { randomUUID },
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+    window: { addEventListener() {}, location: { origin: 'https://test.invalid' }, postMessage() {} },
+    document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null },
+    setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
+  vm.runInContext(readAppSource().replace(/^void initializeApp\(\);$/m, ''), context);
+  const run = code => vm.runInContext(code, context), json = code => JSON.parse(run(`JSON.stringify(${code})`));
+  run(`state.master=[];state.orders=[];state.monthOrders=[];`);
+  return { run, json, element, storage };
+}
+
+function fixture() {
+ const app=financeApp();
+ app.run(`state.master=[normalizeProduct({id:'m',name:'검증정 10mg',code:'123456789',packs:['60T'],supplier:'신덕'})];
+ saveMaster=()=>{};refreshOrders=()=>{};revealScannedOrder=()=>{};
+ globalThis.notices=[];toast=text=>notices.push(text);
+ globalThis.item=(id,extra={})=>({id,productId:'m',name:'검증정 10mg',code:'123456789',pack:'60T',quantity:1,supplier:'신덕',status:'확정',sourceDevice:'test',workDate:todayLocal(),...extra});`);
+ return app;
+}
+test('직접 추가: 대기 1 + 신규 1은 확인 후 같은 카드 수량 2, 기존 거래처 유지',()=>{
+ const {run,json,element}=fixture();
+ run(`state.orders=[item('wait',{supplier:'지오팜',supplierManuallySelected:true})];queueIncomingOrders([item('new')]);`);
+ assert.equal(element('duplicate-order-dialog').open,true);
+ assert.equal(run('state.orders.length'),1);
+ assert.equal(run('state.duplicatePending.existingId'),'wait');
+ run('resolveIncomingDuplicate(true)');
+ assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity,o.supplier])'),[['wait',2,'지오팜']]);
+ assert.equal(run('state.orders[0].retryQuantity'),undefined);
+ assert.equal(run('state.duplicateQueue.length'),0);
+ assert.equal(run('state.duplicatePending'),null);
+ assert.equal(element('duplicate-order-dialog').open,false);
+});
+test('직접 추가: 완료에만 1개 있으면 안내만 표시, 신규 대기 수량은 입력한 1개',()=>{
+ const {run,json,element}=fixture();
+ run(`state.orders=[item('done',{cartedAt:todayLocal(),status:'장바구니 담기 완료'})];globalThis.before=JSON.stringify(state.orders[0]);queueIncomingOrders([item('new')]);`);
+ assert.equal(run('state.duplicatePending'),null);assert.notEqual(element('duplicate-order-dialog').open,true);
+ assert.equal(run(`JSON.stringify(state.orders.find(o=>o.id==='done'))===before`),true);
+ assert.deepEqual(json('state.orders.filter(isPendingOrder).map(o=>[o.id,o.quantity,o.duplicateWarning,o.duplicateOf])'),[['new',1,true,'done']]);
+ assert.match(run('notices.at(-1)'),/오늘 이미 담김.*신규 1개/);
+});
+test('직접 추가: 오늘 이미 담김 배지가 있는 대기도 항상 확인하고 한 카드에 2개 합산',()=>{
+ const {run,json}=fixture();
+ run(`state.orders=[item('wait',{duplicateWarning:true,duplicateOf:'done'})];queueIncomingOrders([item('new')]);`);
+ assert.equal(run('state.duplicatePending.existingId'),'wait');run('resolveIncomingDuplicate(true)');
+ assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity,o.duplicateWarning])'),[['wait',2,true]]);
+});
+test('직접 추가: 완료 후 2회·3회 연속 추가도 방금 생성한 대기만 감지',()=>{
+ const {run,json}=fixture();
+ run(`state.orders=[item('done',{cartedAt:todayLocal(),status:'장바구니 담기 완료'})];queueIncomingOrders([item('a'),item('b'),item('c')]);`);
+ assert.equal(run('state.duplicatePending.existingId'),'a');run('resolveIncomingDuplicate(true)');
+ assert.equal(run('state.duplicatePending.existingId'),'a');run('resolveIncomingDuplicate(true)');
+ assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity,isPendingOrder(o)])'),[['a',3,true],['done',1,false]]);
+});
+test('직접 추가: 별도 추가는 신규 수량으로 별도 행, 완료 없는 대기는 오늘 이미 담김으로 오표시하지 않음',()=>{
+ const {run,json}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new',{quantity:3})]);resolveIncomingDuplicate(false);`);
+ assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity,!!o.duplicateWarning])'),[['new',3,false],['wait',1,false]]);
+});
+test('직접 추가: 다른 코드·규격·용기·GTIN은 합산하지 않음',()=>{
+ for(const extra of [{code:'123456788'},{pack:'30T'},{packType:'PTP'},{gtin14:'01234567890123'}]) {
+  const {run}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new',${JSON.stringify(extra)})]);`);
+  assert.equal(run('state.duplicatePending'),null,JSON.stringify(extra));assert.equal(run('state.orders.length'),2);
+ }
+});
+test('직접 추가: 기존 규격별 용기 설정이 다른 품목은 합산하지 않음',()=>{
+ const {run}=fixture();run(`state.master.push(normalizeProduct({...state.master[0],id:'b',packSettings:{'60T':{defaultContainer:'bottle'}}}));state.orders=[item('wait')];queueIncomingOrders([item('new',{productId:'b'})]);`);
+ assert.equal(run('state.duplicatePending'),null);assert.equal(run('state.orders.length'),2);
+});
+test('직접 추가: 이전 날짜의 미완료 대기도 합산 대상으로 감지',()=>{
+ const {run}=fixture();run(`state.orders=[item('wait',{workDate:'2020-01-01'})];queueIncomingOrders([item('new')]);`);
+ assert.equal(run('state.duplicatePending.existingId'),'wait');run('resolveIncomingDuplicate(true)');assert.equal(run('state.orders[0].quantity'),2);
+});
+test('직접 추가: 확인창 중 기존 카드 완료 시 완료 수량 재사용 없이 신규 1개만 추가',()=>{
+ const {run,json}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new')]);state.orders[0].cartedAt=todayLocal();state.orders[0].status='장바구니 담기 완료';resolveIncomingDuplicate(true);`);
+ assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity,isPendingOrder(o)])'),[['new',1,true],['wait',1,false]]);
+});
+test('직접 추가: 이전 누적/재시도 카드의 완료분은 새 대기 합산에서 제외',()=>{
+ const {run}=fixture();run(`state.orders=[item('wait',{quantity:5,retryQuantity:1,pendingDuplicateMerge:true})];queueIncomingOrders([item('new')]);resolveIncomingDuplicate(true);`);
+ assert.equal(run('state.orders.length'),1);assert.equal(run('state.orders[0].quantity'),2);assert.equal(run('state.orders[0].retryQuantity'),undefined);
+});
+test('직접 추가: 담기 진행 중 합산과 999 초과는 상태를 변경하지 않음',()=>{
+ const {run}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new')]);preparingCartOrders.add('wait');resolveIncomingDuplicate(true);`);
+ assert.equal(run('state.orders[0].quantity'),1);assert.equal(run('state.duplicatePending.existingId'),'wait');
+ run(`preparingCartOrders.clear();state.orders[0].quantity=999;resolveIncomingDuplicate(true);`);assert.equal(run('state.orders[0].quantity'),999);
+});
+test('직접 추가: 저장 실패 시 기존 대기 수량 복구 및 입력 큐 유지',()=>{
+ const {run}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new')]);saveOrders=()=>{state.orderOutboxWriteFailed=true};resolveIncomingDuplicate(true);`);
+ assert.equal(run('state.orders[0].quantity'),1);assert.equal(run('state.orders.length'),1);assert.equal(run('state.duplicateQueue.length'),1);
+});

@@ -84,7 +84,8 @@ function addQuickOrder(event) {
   refreshOrders();
   $('quick-order-dialog').close();
   resetQuickOrderDialog();
-  toast('주문 목록에 품목을 추가했습니다.');
+  if (!state.orders.find(item=>item.id===order.id)?.duplicateWarning && state.duplicatePending?.order.id !== order.id)
+    toast('주문 목록에 품목을 추가했습니다.');
 }
 
 function orderMatchesProduct(left, right) {
@@ -98,6 +99,31 @@ function orderMatchesProduct(left, right) {
   if (leftCode && rightCode) return leftCode === rightCode;
   if (left.productId && right.productId && left.productId === right.productId) return true;
   return canonical(left.name) === canonical(right.name);
+}
+
+function manualOrderMatchesProduct(left, right) {
+  if (!orderMatchesProduct(left, right)) return false;
+  const container = order => {
+    const product = state.master.find(item=>item.id===order.productId) || findProduct(order);
+    return preferredOrderContainer({...order,...configuredPackageIdentity(order)},product,order.pack);
+  };
+  return container(left) === container(right);
+}
+function pendingManualDuplicate(order) {
+  return state.orders.find(item=>isPendingOrder(item) && shouldShowOrderOnTodayScreen(item) && manualOrderMatchesProduct(item,order));
+}
+function completedManualDuplicate(order) {
+  return state.orders.find(item=>!isPendingOrder(item) && isTodayOrderDate(item.workDate) && manualOrderMatchesProduct(item,order));
+}
+function markCompletedDuplicateNotice(order) {
+  const completed = completedManualDuplicate(order);
+  if (!completed) return;
+  order.duplicateWarning = true;
+  order.duplicateOf = completed.id;
+}
+function pendingManualQuantity(order) {
+  const retry = Number(order.retryQuantity), quantity = Number(order.quantity);
+  return Number.isInteger(retry) && retry > 0 && retry <= quantity ? retry : Number.isInteger(quantity) && quantity > 0 ? quantity : 0;
 }
 
 function queueIncomingOrders(orders) {
@@ -203,20 +229,16 @@ function processIncomingOrderQueue() {
     processIncomingOrderQueue();
     return;
   }
-  const existing = state.orders.find(
-    (item) =>
-      isTodayOrderDate(item.workDate) &&
-      (item.cartedAt || item.pendingDuplicateMerge) &&
-      orderMatchesProduct(item, order),
-  );
+  const existing = pendingManualDuplicate(order);
   if (existing) {
     state.duplicatePending = { existingId: existing.id, order };
+    $('duplicate-order-title').textContent = '대기 품목 중복';
     $('duplicate-order-message').textContent =
-      `${order.name}은(는) 오늘 이미 ${existing.quantity}개 장바구니에 담겼습니다. 추가 주문 수량을 합산할까요?`;
+      `${order.name} · ${order.pack} 대기에 ${pendingManualQuantity(existing)}개가 있습니다. 추가 ${order.quantity}개를 합산하거나 별도로 추가하세요.`;
     $('duplicate-order-dialog').showModal();
     return;
   }
-  if (samePack) order.duplicateWarning = true;
+  markCompletedDuplicateNotice(order);
   recordOrderArrival('incoming-insert', order, null, state.syncConfig.roomKey);
   insertIncomingOrderAtTop(order);
   saveOrders([order.id], [], [order.id]);
@@ -230,30 +252,30 @@ function processIncomingOrderQueue() {
   persistIncomingOrderQueue();
   if (order.barcodeScan) revealScannedOrder(order);
   else refreshOrders();
+  if (order.duplicateWarning) toast(`${order.name} · 오늘 이미 담김 · 신규 ${order.quantity}개만 대기에 추가했습니다.`);
   processIncomingOrderQueue();
 }
 
 function resolveIncomingDuplicate(merge) {
   const pending = state.duplicatePending;
   if (!pending) return;
-  const existing = state.orders.find((item) => item.id === pending.existingId);
+  // Re-read live pending state: the original target may have completed or been deleted while the dialog was open.
+  const original = state.orders.find(item=>item.id===pending.existingId),
+    existing = original && isPendingOrder(original) && manualOrderMatchesProduct(original,pending.order) ? original : pendingManualDuplicate(pending.order);
   if (merge && existing) {
+    if (pendingCartRequest(existing.id) || preparingCartOrders.has(String(existing.id)) || errorResolutionKind(existing) === 'cart-confirmation')
+      return toast('담기 처리 또는 담김 확인 중인 품목입니다. 확인이 끝난 뒤 합산해주세요.');
     const previous = { ...existing, attemptedSuppliers: [...(existing.attemptedSuppliers || [])] },
       added = Number(pending.order.quantity || 1);
-    if (Number(existing.quantity || 0) + added > 999)
-      return toast('합산 수량은 999개를 넘을 수 없습니다. 그대로 담거나 수량을 확인해주세요.');
-    existing.quantity = Number(existing.quantity || 0) + added;
-    existing.retryQuantity = Number(existing.retryQuantity || 0) + added;
-    existing.pendingDuplicateMerge = true;
-    existing.supplier = pending.order.supplier;
-    existing.supplierRuleKeyword = pending.order.supplierRuleKeyword || '';
-    existing.supplierManuallySelected = !!pending.order.supplierManuallySelected;
-    existing.fixedSupplier = !!pending.order.fixedSupplier;
-    existing.status = '확정';
-    existing.cartedAt = '';
-    existing.cartedSupplier = '';
-    existing.attemptedSuppliers = [];
-    existing.retryExhausted = false;
+    if (pendingManualQuantity(existing) + added > 999)
+      return toast('합산 수량은 999개를 넘을 수 없습니다. 별도로 추가하거나 수량을 확인해주세요.');
+    existing.quantity = pendingManualQuantity(existing) + added;
+    delete existing.retryQuantity;
+    delete existing.pendingDuplicateMerge;
+    existing.status = orderCanEnterCart(existing) ? '확정' : '검토 필요';
+    existing.extensionMessage = '';
+    invalidateOrderStockEvidence(existing);
+    recordOrderArrival('manual-merge', existing, previous, state.syncConfig.roomKey);
     moveOrderToIncomingPosition(existing, pending.order);
     saveOrders([existing.id], [], [pending.order.id]);
     if (state.orderOutboxWriteFailed) {
@@ -263,10 +285,8 @@ function resolveIncomingDuplicate(merge) {
       return;
     }
   } else {
-    if (existing) {
-      pending.order.duplicateWarning = true;
-      pending.order.duplicateOf = existing.id;
-    }
+    markCompletedDuplicateNotice(pending.order);
+    if (existing && !pending.order.duplicateOf) pending.order.duplicateOf = existing.id;
     insertIncomingOrderAtTop(pending.order);
     saveOrders([pending.order.id], [], [pending.order.id]);
     if (state.orderOutboxWriteFailed) {
