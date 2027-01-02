@@ -6472,3 +6472,15 @@ main > .tabs { gap: 8px; row-gap: 4px; margin-bottom: 6px; padding-bottom: 0; bo
 #supplier-rule-keyword-options small { flex-shrink: 0; color: #64748b; font-size: 10px; }
 .supplier-rule-no-results { margin: 0; padding: 10px; color: #64748b; font-size: 11px; }
 .supplier-rules-card { position: relative; z-index: 2; }
+
+/* Search directly from the existing medicine settings card. */
+.master-settings-search { margin: 0; cursor: default; }
+.master-settings-search-title, .master-settings-search-submit { padding: 0; border: 0; background: transparent; color: #176849; text-align: left; font: inherit; cursor: pointer; }
+.master-settings-search-submit { justify-self: end; font-size: 18px; }
+#master-settings-keyword { width: 100%; min-width: 0; height: 30px; padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #222b25; font: inherit; font-size: 11px; }
+#master-settings-keyword:focus { outline: 2px solid #0e9b8e; outline-offset: 1px; }
+@media (max-width: 600px) {
+  .master-settings-search-title { grid-column: 1; grid-row: 1; }
+  #master-settings-keyword { grid-column: 1; grid-row: 2; }
+  .master-settings-search-submit { grid-column: 2; grid-row: 1 / 3; }
+}

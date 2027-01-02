@@ -149,18 +149,28 @@ function bind() {
     return resyncFromServer();
   };
   $('add-product').onclick = () => openProduct();
-  const openMasterList = (settings = false) => {
+  const openMasterList = (settings = false, initialQuery = '') => {
     state.masterSettingsMode = settings;
     state.masterPage = 0;
-    $('master-search').value = '';
+    $('master-search').value = String(initialQuery).trim();
     $('master-dialog-title').firstChild.textContent = settings
       ? '약품 설정 변경 '
       : '전체 약품 목록 ';
     renderMaster(true);
     $('master-list-dialog').showModal();
+    $('master-search').focus();
   };
   $('master-open').onclick = () => openMasterList(false);
-  $('master-settings-open').onclick = () => openMasterList(true);
+  const openSettingsSearch = () => openMasterList(true, $('master-settings-keyword').value);
+  $('master-settings-open').onclick = openSettingsSearch;
+  $('master-settings-search').onsubmit = event => {
+    event.preventDefault();
+    if (!state.composing) openSettingsSearch();
+  };
+  $('master-settings-keyword').onkeydown = event => {
+    if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229 || state.composing))
+      event.preventDefault();
+  };
   const changeMasterPage = (direction) => {
     const query = $('master-search').value.toLocaleLowerCase('ko').trim(),
       entries = masterSearchEntries(query),
