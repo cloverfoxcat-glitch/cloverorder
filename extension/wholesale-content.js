@@ -317,11 +317,24 @@
     comparisonAudits.set(order.id,check);
     if(raw.length)throw new Error('읽기 실패: 실제 상품 행은 있으나 비교 후보를 0건으로 읽었습니다.');
   }
+  function baekjeReadDiagnostic(order) {
+    const base={attempts:(order.baekjeAttempts||[]).map(attempt=>({...attempt,elapsedMs:Math.max(0,Date.now()-attempt.startedAt)})),rawRowCount:0,parsedRowCount:0,structure:[],screen:{path:'',frameCount:0,loadingElements:[],resultTextLength:0,resultTextSummary:''}};
+    try{
+      const docs=baekjeDocuments(),info=baekjeSearchTable(),root=info?.table?.querySelector('tbody')||info?.table,parsed=baekjeRows(),rows=[...new Set([...(root?.querySelectorAll('tr')||[]),...parsed])],text=String(root?.innerText||root?.textContent||parsed.map(textOf).join(' ')).replace(/\s+/g,' ').trim();
+      const pathOf=doc=>{try{return new URL(doc.URL||location.href).pathname;}catch{return '';}};
+      const selectors=['.wrap-loading','.el-loading-mask','.loading-mask','.loading-layer','#loading-icon','.dataTables_processing','[role="progressbar"]','[aria-busy="true"]'];
+      base.rawRowCount=rows.length;base.parsedRowCount=parsed.length;
+      base.structure=rows.slice(0,12).map(row=>({tag:row.tagName,className:String(row.className||'').slice(0,80),columns:[...row.querySelectorAll(':scope > td,:scope > th')].map((cell,index)=>({index,className:String(cell.className||'').slice(0,60),colspan:Number(cell.getAttribute('colspan'))||1}))}));
+      base.screen={path:pathOf(document),frameCount:docs.reduce((n,doc)=>n+doc.querySelectorAll('iframe,frame').length,0),documents:docs.map(pathOf).slice(0,8),loadingElements:docs.flatMap((doc,index)=>selectors.map(selector=>{const nodes=[...doc.querySelectorAll(selector)];return {document:index,selector,count:nodes.length,visible:nodes.some(visible)};})),resultFound:!!root,resultTextLength:text.length,resultTextSummary:text.slice(0,240),emptyRendered:baekjeTableHasNoResults(info),documentReady:document.readyState==='complete'};
+    }catch{base.screen.readError='화면 상태 일부 읽기 실패';}
+    return base;
+  }
+
   function saveComparisonCheck(message,order,check) {
     message.comparisonChecks=Array.isArray(message.comparisonChecks)?message.comparisonChecks:[];
     message.comparisonChecks=message.comparisonChecks.filter(item=>item.orderId!==order.id);
     const reason=String(check.reason||'');
-    const safe={...check,...(order.tjpSearchTransitions?.length?{searchTransitions:order.tjpSearchTransitions}:{}),...(order.geoSearchEvidence?{searchEvidence:order.geoSearchEvidence}:{}),...(/로그인|세션|인증|토큰/i.test(reason)?{reason:'로그인·세션·인증 확인 필요'}:{}),orderId:order.id,supplier:String(message.supplier||order.supplier||check.supplier||'')};
+    const safe={...check,...(message.adapter==='baikje'?baekjeReadDiagnostic(order):{}),...(order.tjpSearchTransitions?.length?{searchTransitions:order.tjpSearchTransitions}:{}),...(order.geoSearchEvidence?{searchEvidence:order.geoSearchEvidence}:{}),...(/로그인|세션|인증|토큰/i.test(reason)?{reason:'로그인·세션·인증 확인 필요'}:{}),orderId:order.id,supplier:String(message.supplier||order.supplier||check.supplier||'')};
     message.comparisonChecks.push(safe);
     console.log('[CloverOrder comparison] '+JSON.stringify(safe));
   }
@@ -521,16 +534,18 @@
     });}catch{tjpProbeCache={ok:false};}finally{clearTimeout(timer);}
     tjpProbeAt=Date.now();return tjpProbeCache;
   }
+  function tjpGlobalIdle(probe){return probe?.jqueryActive===0||probe?.searchSettled===true&&probe.activeSearchRequests===0;}
   function tjpVerifiedIdle(probe){
-    return probe?.ok===true&&probe.documentReady===true&&probe.jqueryPresent===true&&probe.tableKnown===true&&probe.jqueryActive===0&&probe.processing===false;
+    return probe?.ok===true&&probe.documentReady===true&&probe.jqueryPresent===true&&probe.tableKnown===true&&tjpGlobalIdle(probe)&&(probe.processing===false||probe.searchSettled===true);
   }
   function tjpCompletedEmptyResponse(probe){
     const response=probe?.response;
     return probe?.ok===true&&response?.complete===true&&response.status>=200&&response.status<300&&
-      (response.kind==='null'||response.kind==='array'&&response.rows===0)&&probe.jqueryActive===0&&probe.searchPending!==true&&probe.tableRequestPending!==true;
+      (response.kind==='null'||response.kind==='array'&&response.rows===0)&&tjpGlobalIdle(probe)&&probe.searchPending!==true&&probe.tableRequestPending!==true;
   }
   function tjpSearchBusy(probe){
-    if(tjpCompletedEmptyResponse(probe)&&probe.jqueryActive===0)return false;
+    if(tjpCompletedEmptyResponse(probe))return false;
+    if(probe?.searchSettled===true&&probe.activeSearchRequests===0&&probe.searchPending!==true&&probe.tableRequestPending!==true)return false;
     const active=probe?.ok===true&&(Number(probe.jqueryActive)>0||probe.processing===true||probe.searchPending===true||probe.tableRequestPending===true);
     const processing=[...document.querySelectorAll('#table_id_1_processing,.dataTables_processing')].some(visible);
     const loadingText=tjpRows().some(row=>/^loading(?:\s*(?:\.{1,3}|…))?$/i.test(textOf(row)));
@@ -569,7 +584,7 @@
   function tjpCanUseRenderedEmpty(probe,before,{emptyRendered=false,freshRender=false}={}){
     const status=Number(probe?.response?.status);
     return !!(emptyRendered&&freshRender&&status>=200&&status<300&&probe.response.kind!=='invalid_json'&&
-      probe?.ok===true&&probe.documentReady===true&&probe.jqueryActive===0&&probe.searchPending!==true&&probe.tableRequestPending!==true&&probe.response.complete===true&&tjpFreshResponse(probe,before));
+      probe?.ok===true&&probe.documentReady===true&&tjpGlobalIdle(probe)&&probe.searchPending!==true&&probe.tableRequestPending!==true&&probe.response.complete===true&&tjpFreshResponse(probe,before));
   }
   function assertTjpSearchResponse(probe,before,{allowRenderedEmpty=false,deferNull=false}={}){
     if(allowRenderedEmpty||tjpFreshResponse(probe,before)&&tjpCompletedEmptyResponse(probe))return;
@@ -589,7 +604,7 @@
         emptyRendered:tjpEmptyTableRendered(),freshRender:didMutate()||Number(probe?.drawSequence)>Number(beforeProbe?.drawSequence),
       });
       if(tjpFreshResponse(probe,beforeProbe)&&tjpCompletedEmptyResponse(probe)||emptyConfirmed)return {...probe,emptyResponseConfirmed:true};
-      if(probe?.jqueryActive===0&&probe.searchPending!==true&&probe.tableRequestPending!==true)assertTjpSearchResponse(probe,beforeProbe);
+      if(tjpGlobalIdle(probe)&&probe.searchPending!==true&&probe.tableRequestPending!==true)assertTjpSearchResponse(probe,beforeProbe);
       const alertPending=tjpSearchAlertPending();
       const signature=tjpTableSignature(),fresh=tjpFreshResponse(probe,beforeProbe);
       if(!alertPending&&!tjpSearchBusy(probe)&&fresh&&(signature!==previousSignature||didMutate()||probe.response?.kind==='array')){
@@ -602,10 +617,10 @@
   }
   function tjpProbeSummary(probe) {
     if(!probe)return null;
-    return {ok:probe.ok===true,jqueryActive:probe.jqueryActive??null,processing:probe.processing===true,
+    return {ok:probe.ok===true,jqueryActive:probe.jqueryActive??null,searchSettled:probe.searchSettled===true,activeSearchRequests:probe.activeSearchRequests??null,pendingRequests:probe.pendingRequests||[],unattributedActive:probe.unattributedActive??null,processing:probe.processing===true,
       searchPending:probe.searchPending===true,tableRequestPending:probe.tableRequestPending===true,
       responseSequence:probe.responseSequence??null,drawSequence:probe.drawSequence??null,
-      response:probe.response?{xhrId:probe.response.xhrId,status:probe.response.status,complete:probe.response.complete===true,kind:probe.response.kind,rows:probe.response.rows??null}:null};
+      response:probe.response?{xhrId:probe.response.xhrId,status:probe.response.status,complete:probe.response.complete===true,kind:probe.response.kind,rows:probe.response.rows??null,...(probe.response.shape?{shape:probe.response.shape}:{})}:null};
   }
   async function searchTjpProducts(queryText,order) {
     const key=tjpSearchKey(order),stopped=tjpStoppedSearches.get(key);
@@ -1090,14 +1105,23 @@
       .filter(el=>visible(el)&&/검색/.test(textOf(el)||el.getAttribute('aria-label')||el.title||el.value||'')).length;
     return `검색창 ${inputs}/버튼 ${buttons}/왼쪽행 ${baekjeRows().length}`;
   }
+  function baekjeSearchLoading(doc,table) {
+    if(!table||!doc?.querySelectorAll)return vendorPageLoading(doc);
+    if(doc.readyState==='loading')return true;
+    return [...doc.querySelectorAll('.wrap-loading,.el-loading-mask,.loading-mask,.loading-layer,#loading-icon,.dataTables_processing,[role="progressbar"],[aria-busy="true"]')].some(node=>{
+      const other=node.closest?.('table');
+      if(other&&other!==table&&!other.contains(table)&&/박스입수|최소주문|최대주문|포장형태|입고일정/.test(textOf(other)))return false;
+      return !node.classList?.contains('display-none')&&visible(node);
+    });
+  }
   async function waitForBaekjeResults(previousSignature,order,timeoutMs=30000,{didMutate=()=>false,previousDocument=null,sameQuery=false}={}) {
     const started=Date.now(),deadline=started+timeoutMs;let lastSignature=null,stable=0,lastDocument=null,sawLoading=false;
     while(Date.now()<deadline){
       assertRunActive();
       const table=baekjeSearchTable(),signature=baekjeSignature(),rows=baekjeRows(),empty=baekjeTableHasNoResults(table);
-      const doc=table?.table?.ownerDocument,loading=vendorPageLoading(document)||vendorPageLoading(doc);
+      const doc=table?.table?.ownerDocument,loading=baekjeSearchLoading(document,table?.table)||baekjeSearchLoading(doc,table?.table);
       if(loading)sawLoading=true;
-      const blankRows=order.commonComparison&&rows.some(visible)&&rows.filter(visible).every(row=>!textOf(row)||/skeleton|placeholder|loading/i.test(String(row.className||'')));
+      const blankRows=!empty&&order.commonComparison&&rows.some(visible)&&rows.filter(visible).every(row=>!textOf(row)||/skeleton|placeholder|loading/i.test(String(row.className||'')));
       const ready=!!table&&!loading&&!blankRows&&(empty||rows.some(visible));
       stable=ready&&signature===lastSignature&&doc===lastDocument?stable+1:0;
       const refreshed=signature!==previousSignature||doc!==previousDocument||didMutate()||sawLoading||sameQuery&&Date.now()-started>=900;
@@ -1110,6 +1134,8 @@
     throw new Error(`백제약품 상품 검색 결과를 기다리는 시간이 초과되었습니다. (${debug})`);
   }
   async function searchBaekje(queryText,order) {
+    const attempt={term:String(queryText),startedAt:Date.now(),phase:'검색 화면 준비'};
+    order.baekjeAttempts=[...(order.baekjeAttempts||[]),attempt].slice(-12);
     assertRunActive();
     await waitForVendorSearchReady('baikje');
     const controls=findBaekjeSearchControls();
@@ -1119,7 +1145,8 @@
     setBaekjeSearchInput(input,'');await sleep(80);
     setBaekjeSearchInput(input,queryText);await sleep(80);
     const observer=observeMutations(baekjeSearchTable()?.table?.querySelector('tbody')||doc.body);
-    try{assertRunActive();button.click();return await waitForBaekjeResults(before,order,30000,{didMutate:()=>observer.changed,previousDocument,sameQuery});}
+    try{assertRunActive();attempt.phase='검색 결과 대기';attempt.inputTerm=String(valueOf(input));button.click();const result=await waitForBaekjeResults(before,order,30000,{didMutate:()=>observer.changed,previousDocument,sameQuery});attempt.phase=result.empty?'정상 빈 결과':'검색 완료';return result;}
+    catch(error){attempt.phase='조회 실패';attempt.reason=String(error?.message||'조회 실패').slice(0,180);throw error;}
     finally{observer.disconnect();}
   }
   async function searchBaekjeComparison(order) {

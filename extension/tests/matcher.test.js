@@ -2007,6 +2007,30 @@ test('청원 background inspection은 검증 검색 행을 content에 전달하�
  }
 });
 
+test('TJP 현재 검색 완료+draw 후 비검색 요청 하나가 남아도 결과·다음 검색 준비로 진행, 민감 쿼리 제외',async()=>{
+ const bg=backgroundMatcher();bg.context.URLSearchParams=URLSearchParams;
+ bg.evaluate(`globalThis.handlers={};globalThis.table={};globalThis.document={readyState:'complete',querySelector:()=>table};globalThis.settings={nTable:table,bDrawing:false,bInitialised:true,_bInitComplete:true,jqXHR:{readyState:4}};globalThis.location={href:'https://tjp.co.kr/Order/'};function jq(){return{on:(name,handler)=>handlers[name]=handler,off(){}}}jq.active=0;jq.fn={on(){},dataTable:{settings:[settings]}};globalThis.window={jQuery:jq};chrome.scripting={executeScript:async({func,args=[]})=>[{result:func(...args)}]};`);
+ const sender={tab:{id:7,url:'https://tjp.co.kr/Order/'}};await bg.readTjpSearchState(sender,{beginSearch:true,searchTerm:'123456789'});
+ bg.evaluate(`globalThis.other={readyState:2,status:0};handlers['ajaxSend.cloverOrderSearchProbe']({},other,{url:'/status/heartbeat?token=PRIVATE_TOKEN',data:{ping:1}});globalThis.search={readyState:2,status:0};settings.jqXHR=search;handlers['ajaxSend.cloverOrderSearchProbe']({},search,{url:'/Order/search?secret=PRIVATE_SECRET',data:{keyword:'123456789'}});search.readyState=4;search.status=200;search.responseJSON=null;handlers['xhr.dt.cloverOrderSearchProbe']({},settings,null,search);handlers['draw.dt.cloverOrderSearchProbe']({},settings);handlers['ajaxComplete.cloverOrderSearchProbe']({},search);window.jQuery.active=1;`);
+ const state=await bg.readTjpSearchState(sender);assert.equal(state.searchSettled,true);assert.equal(state.jqueryActive,1);assert.equal(state.activeSearchRequests,0);assert.equal(state.pendingRequests[0].path,'/status/heartbeat');assert.equal(state.pendingRequests[0].role,'non_search');assert.equal(JSON.stringify(state).includes('PRIVATE'),false);
+ const api=tjpFixture();api.context.verified=state;api.inside('probeState=verified;');
+ assert.equal((await api.waitForTjpSearch('old',{},2000,{beforeProbe:{responseSequence:0}})).emptyResponseConfirmed,true);
+ await api.waitForTjpOverlayClear(2000);
+ api.inside('probeState={...probeState,searchSettled:false,activeSearchRequests:1,searchPending:true};');await assert.rejects(api.waitForTjpSearch('old',{},1000,{beforeProbe:{responseSequence:0}}),/타임아웃/);
+});
+test('TJP object 응답은 값 없는 키/배열 구조로 진단하고 알 수 없는 객체를 빈 배열로 꾸미지 않음',async()=>{
+ const bg=backgroundMatcher();bg.evaluate(`globalThis.handlers={};globalThis.table={};globalThis.document={readyState:'complete',querySelector:()=>table};globalThis.settings={nTable:table,bDrawing:false,bInitialised:true,_bInitComplete:true,jqXHR:{readyState:4,status:200,responseJSON:{result:{secret:'PRIVATE'},items:[{name:'PRIVATE_NAME'}],authToken:'PRIVATE_TOKEN'}}};function jq(){return{on:(n,h)=>handlers[n]=h,off(){}}}jq.active=0;jq.fn={on(){},dataTable:{settings:[settings]}};globalThis.window={jQuery:jq};chrome.scripting={executeScript:async({func,args=[]})=>[{result:func(...args)}]};`);
+ const p=await bg.readTjpSearchState({tab:{id:7,url:'https://tjp.co.kr/Order/'}});assert.equal(p.response.kind,'object');assert.equal(p.response.rows,null);assert.ok(p.response.shape.keys.includes('items'));assert.equal(p.response.shape.collections[0].rows,1);assert.equal(JSON.stringify(p).includes('PRIVATE'),false);
+});
+test('백제 query_timeout 진단은 매칭 전에도 시도·원시 행·구조·로딩·결과·경로/프레임을 포함',()=>{
+ const api=wholesaleMatcher({URL,...fastClock()});api.inside(`globalThis.cell={className:'unit',getAttribute:()=>null};globalThis.raw={tagName:'TR',className:'q-skeleton',querySelectorAll:()=>[cell]};globalThis.root={innerText:'결과 조회중',querySelectorAll:()=>[raw]};document.readyState='complete';document.URL='https://ibjp.co.kr/dist/comOrd?token=PRIVATE';document.querySelectorAll=s=>s==='iframe,frame'?[{}]:s==='#loading-icon'?[{shown:true}]:[];visible=n=>!!n?.shown;baekjeDocuments=()=>[document];baekjeSearchTable=()=>({table:{querySelector:()=>root}});baekjeRows=()=>[];baekjeTableHasNoResults=()=>false;globalThis.order={id:'q',baekjeAttempts:[{term:'검증정',startedAt:Date.now()-2000,phase:'검색 결과 대기'}]};globalThis.msg={adapter:'baikje',supplier:'백제약품'};saveComparisonCheck(msg,order,{status:'failed',kind:'query_timeout',reason:'조회 상한 시간초과'});`);
+ const result=api.inside('msg.comparisonChecks[0]');assert.equal(result.attempts.length,1);assert.equal(result.rawRowCount,1);assert.equal(result.structure.length,1);assert.equal(result.screen.path,'/dist/comOrd');assert.equal(result.screen.frameCount,1);assert.equal(result.screen.loadingElements.find(e=>e.selector==='#loading-icon').visible,true);assert.ok(result.screen.resultTextLength>0);assert.equal(JSON.stringify(result).includes('PRIVATE'),false);
+});
+test('백제 정상 빈 결과의 placeholder는 상품 로딩 실패로 오판하지 않음',async()=>{
+ const api=wholesaleMatcher(fastClock());api.inside(`globalThis.doc={};globalThis.placeholder={innerText:'',className:'loading-placeholder'};visible=()=>true;vendorPageLoading=()=>false;baekjeSearchTable=()=>({table:{ownerDocument:doc}});baekjeSignature=()=> 'fresh-empty';baekjeRows=()=>[placeholder];baekjeTableHasNoResults=()=>true;`);
+ const result=await api.waitForBaekjeResults('old',{commonComparison:true},2000,{didMutate:()=>true});assert.equal(result.empty,true);assert.equal(result.rows.length,0);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

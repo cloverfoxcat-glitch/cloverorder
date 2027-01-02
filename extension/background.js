@@ -459,13 +459,15 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
   if(!isTjpDomainTab(sender.tab))return {ok:false,reason:'티제이팜 탭에서만 확인할 수 있습니다.'};
   const results=await chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',args:[{searchTerm:String(searchTerm).slice(0,120),beginSearch:beginSearch===true}],func:(arm={})=>{
     const jq=window.jQuery,table=document.querySelector('#table_id_1');
+    const settings=Array.from(jq?.fn?.dataTable?.settings||jq?.fn?.dataTableSettings||[]).find(item=>item.nTable===table);
     const key='__cloverOrderTjpSearchProbeV1';
     let probe=window[key];
     if(!probe){probe={started:0,completed:0};Object.defineProperty(window,key,{value:probe});}
     if(!probe.xhrIds){probe.xhrIds=new WeakMap();probe.nextXhr=0;probe.responses=0;probe.tableErrors=0;}
     if(!Number.isFinite(probe.draws))probe.draws=0;
     const queryKey=value=>String(value??'').normalize('NFKC').replace(/\s/g,'').toLocaleLowerCase('ko');
-    if(arm.beginSearch){probe.searchTerm=queryKey(arm.searchTerm);probe.targetXhr=null;}
+    if(!probe.requests)probe.requests=new Map();
+    if(arm.beginSearch){probe.searchTerm=queryKey(arm.searchTerm);probe.targetXhr=null;probe.generation=(probe.generation||0)+1;probe.beginTableXhr=settings?.jqXHR;}
     const matchesSearch=settings=>{
       if(!probe.searchTerm)return false;
       const values=[],data=settings?.data;
@@ -498,27 +500,39 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
         if(xhr.responseText.length>2000000)kind='unobserved';
         else {try{return describe(xhr,JSON.parse(xhr.responseText),true);}catch{kind='invalid_json';}}
       }
-      return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,complete:xhr?.readyState===4,kind,rows};
+      const shape=json&&typeof json==='object'&&!Array.isArray(json)?{keys:Object.keys(json).slice(0,16).map(key=>/password|token|auth|secret|cookie|^\d{6}/i.test(key)?'[제외]':String(key).slice(0,60)),collections:Object.entries(json).filter(([,value])=>Array.isArray(value)||value===null).slice(0,12).map(([key,value])=>({key:/password|token|auth|secret|cookie/i.test(key)?'[제외]':String(key).slice(0,60),type:value===null?'null':'array',rows:Array.isArray(value)?value.length:null}))}:null;
+      return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,complete:xhr?.readyState===4,kind,rows,...(shape?{shape}:{})};
     };
-    if(jq?.fn?.on&&(probe.jquery!==jq||probe.listenerProtocol!==2||probe.table!==table)){
+    if(jq?.fn?.on&&(probe.jquery!==jq||probe.listenerProtocol!==3||probe.table!==table)){
       if(probe.jquery)probe.jquery(document).off('.cloverOrderSearchProbe');
-      jq(document).on('ajaxSend.cloverOrderSearchProbe',(event,xhr,settings)=>{probe.started++;if(matchesSearch(settings))probe.targetXhr=xhr;});
+      jq(document).on('ajaxSend.cloverOrderSearchProbe',(event,xhr,request)=>{
+        probe.started++;if(!xhr)return;const search=matchesSearch(request),id=xhrId(xhr);let path='';
+        try{path=new URL(request?.url||'',location.href).pathname.replace(/\/[A-Za-z0-9_-]{24,}(?=\/|$)/g,'/[제외]');}catch{}
+        probe.requests.set(id,{xhr,path,search,startedAt:Date.now(),generation:probe.generation||0});
+        if(search)probe.targetXhr=xhr;
+        for(const [oldId,entry] of probe.requests)if(probe.requests.size>80&&entry.xhr.readyState===4)probe.requests.delete(oldId);
+      });
       jq(document).on('ajaxComplete.cloverOrderSearchProbe',(event,xhr)=>{probe.completed++;if(xhr&&xhr===probe.targetXhr){probe.responses++;probe.lastResponse=describe(xhr,xhr.responseJSON,xhr.responseJSON!==undefined);}});
       jq(document).on('xhr.dt.cloverOrderSearchProbe',(event,settings,json,xhr)=>{
         if(settings?.nTable!==table)return;
         probe.responses++;probe.lastResponse=describe(xhr,json,json!==undefined);
+        if(xhr===probe.targetXhr||!probe.targetXhr&&xhr===settings.jqXHR&&xhr!==probe.beginTableXhr)probe.tableResponseGeneration=probe.generation;
       });
-      jq(document).on('draw.dt.cloverOrderSearchProbe',(event,settings)=>{if(settings?.nTable===table)probe.draws++;});
+      jq(document).on('draw.dt.cloverOrderSearchProbe',(event,settings)=>{if(settings?.nTable===table){probe.draws++;probe.drawResponseId=probe.lastResponse?.xhrId||0;}});
       jq(document).on('error.dt.cloverOrderSearchProbe',(event,settings)=>{if(settings?.nTable===table)probe.tableErrors++;});
-      probe.jquery=jq;probe.table=table;probe.listenerProtocol=2;
+      probe.jquery=jq;probe.table=table;probe.listenerProtocol=3;
     }
-    const settings=Array.from(jq?.fn?.dataTable?.settings||jq?.fn?.dataTableSettings||[]).find(item=>item.nTable===table);
+
     const xhrState=Number(settings?.jqXHR?.readyState),xhrPending=xhrState>0&&xhrState<4;
     const processing=!!settings&&(settings.bDrawing===true||settings.bInitialised===false||settings._bInitComplete===false||xhrPending);
     const xhr=settings?.jqXHR,complete=xhr?.readyState===4;
     const observed=complete?describe(xhr,xhr?.responseJSON,xhr?.responseJSON!==undefined):null;
     const response=probe.lastResponse&&(!observed||probe.lastResponse.xhrId>=observed.xhrId)?probe.lastResponse:observed;
-    return {ok:true,documentReady:document.readyState==='complete',jqueryPresent:typeof jq==='function',jqueryActive:Number.isFinite(jq?.active)?Number(jq.active):null,tableKnown:!!settings,processing,searchPending:!!probe.targetXhr&&probe.targetXhr.readyState!==4,tableRequestPending:xhrPending,started:probe.started,completed:probe.completed,responseSequence:probe.responses,drawSequence:probe.draws,tableErrors:probe.tableErrors,response:response||null};
+    const pending=[...probe.requests.entries()].filter(([,entry])=>entry.xhr.readyState!==4).map(([id,entry])=>({xhrId:id,path:entry.path,role:entry.search?'search':'non_search',status:Number(entry.xhr.status)||0,readyState:Number(entry.xhr.readyState)||0,elapsedMs:Math.max(0,Date.now()-entry.startedAt)}));
+    const activeSearchRequests=pending.filter(entry=>entry.role==='search').length;
+    const own=probe.requests.get(response?.xhrId),currentResponse=!!probe.generation&&(own?.search&&own.generation===probe.generation&&probe.targetXhr===own.xhr||probe.tableResponseGeneration===probe.generation&&response?.xhrId===probe.lastResponse?.xhrId);
+    const searchSettled=!!(currentResponse&&response?.complete&&response.status>=200&&response.status<300&&probe.drawResponseId===response.xhrId&&!xhrPending&&(!probe.targetXhr||probe.targetXhr.readyState===4)&&activeSearchRequests===0);
+    return {ok:true,searchSettled,activeSearchRequests,pendingRequests:pending.slice(0,12),unattributedActive:Math.max(0,(Number(jq?.active)||0)-pending.length),documentReady:document.readyState==='complete',jqueryPresent:typeof jq==='function',jqueryActive:Number.isFinite(jq?.active)?Number(jq.active):null,tableKnown:!!settings,processing,searchPending:!!probe.targetXhr&&probe.targetXhr.readyState!==4,tableRequestPending:xhrPending,started:probe.started,completed:probe.completed,responseSequence:probe.responses,drawSequence:probe.draws,tableErrors:probe.tableErrors,response:response||null};
   }});
   return results?.[0]?.result||{ok:false,reason:'검색 요청 상태를 읽지 못했습니다.'};
 }
@@ -583,7 +597,7 @@ async function reconnectGeoComparison(tabId,message){
 async function sendWholesaleMessage(tabId,message) {
   if(message?.jobId)assertJobActive(message.jobId);
   const baekjeRead=message?.type==='RUN_VENDOR_QUEUE'&&message.quoteOnly===true&&message.adapter==='baikje'&&message.orders?.every(order=>order.commonComparison);
-  const baekjeTimeout=reason=>({ok:true,quotes:[],diagnostics:[],comparisonChecks:(message.orders||[]).map(order=>({orderId:order.id,supplier:String(message.supplier||'백제약품'),status:'failed',kind:'query_timeout',reason}))});
+  const baekjeTimeout=reason=>({ok:true,quotes:[],diagnostics:[],comparisonChecks:(message.orders||[]).map(order=>({orderId:order.id,supplier:String(message.supplier||'백제약품'),status:'failed',kind:'query_timeout',reason,attempts:[{term:String(order.name||''),phase:'background_response_timeout'}],rawRowCount:null,parsedRowCount:null,structure:[],screen:{unavailable:true,path:'',frameCount:null,loadingElements:[],resultTextLength:null,resultTextSummary:'content 응답 없음'}}))});
   const geoRead=message?.type==='RUN_VENDOR_QUEUE'&&message.quoteOnly===true&&message.adapter==='geopharm'&&message.orders?.every(order=>order.commonComparison);
   try { return await (message?.quoteOnly?comparisonResponseDeadline(chrome.tabs.sendMessage(tabId,message),baekjeRead?60000:90000):chrome.tabs.sendMessage(tabId,message)); }
   catch (error) {

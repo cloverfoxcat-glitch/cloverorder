@@ -1180,11 +1180,13 @@ test('청원 0.1.79 카드 요약은 시간초과/미완료를 이전 검색0건
 });
 
 
-test('큐 0.1.81: 확장/재확인 대기 전 즉시 준비·실행 중 사유·경과 시간을 표시',async()=>{
+test('큐 준비는 처음 1.5초 배너를 숨기고 버튼만 비활성, 지연 시 진행·중지 표시',async()=>{
   const {run,element}=app();
   run(`globalThis.releasePrepare=null;ensureExtensionConnection=()=>new Promise(r=>releasePrepare=r);globalThis.prepareResult=sendCartOrders(state.orders,'신덕');`);
-  assert.equal(element('cart-progress').hidden,false);assert.match(element('cart-progress-label').textContent,/시작 준비 중.*경과 0초/);
-  run(`cartPreparation.startedAt-=5000;cartProgressState={current:{supplier:'청원양행',name:'앞선 큐검증정'}};renderCartProgress();`);
+  assert.equal(element('cart-progress').hidden,true);assert.equal(element('send-cart-orders').disabled,true);
+  run(`cartPreparation.startedAt=Date.now()-400;renderCartProgress();`);assert.equal(element('cart-progress').hidden,true);
+  run(`cartPreparation.startedAt=Date.now()-1600;renderCartProgress();`);assert.equal(element('cart-progress').hidden,false);assert.match(element('cart-progress-label').textContent,/시작 준비 중.*경과 1초/);
+  run(`cartPreparation.startedAt=Date.now()-5000;cartProgressState={current:{supplier:'청원양행',name:'앞선 큐검증정'}};renderCartProgress();`);
   assert.match(element('cart-progress-label').textContent,/현재 청원양행 · 앞선 큐검증정 실행 중.*완료 후 진행.*경과 5초/);
   run(`cartPreparation.cancelled=true;cartProgressState=null;releasePrepare(true);`);await run('prepareResult');
 });
@@ -1352,4 +1354,11 @@ test('웹 번들에도 동일 코드 펜 복합 규격 규칙을 포함하고 �
     assert.equal(run('CloverOrderMatcher.confirmsCartSnapshotAdd({rows:[]},{rows:[penRow]},penRequest)'),expected);
     assert.equal(run('CloverOrderMatcher.confirmsCartSnapshotAdd({rows:[penRow]},{rows:[penRow]},penRequest)'),false);
   }
+});
+
+test('준비가 즉시 완료되면 0초 대형 배너 없이 버튼이 복구됨',async()=>{
+ const {run,element}=app();run(`sendCartOrdersPrepared=async()=>true;globalThis.result=sendCartOrders(state.orders);`);assert.equal(element('cart-progress').hidden,true);await run('result');assert.equal(element('cart-progress').hidden,true);assert.equal(element('send-cart-orders').disabled,false);assert.doesNotMatch(element('cart-progress-label').textContent,/경과 0초/);
+});
+test('빠른 준비 오류는 진행 안내를 즉시 표시하고 중지로 해제됨',async()=>{
+ const {run,element}=app();await run(`sendCartOrdersPrepared=async()=>cartPreparationFailure('연결 오류');sendCartOrders(state.orders);`);assert.equal(element('cart-progress').hidden,false);assert.match(element('cart-progress-label').textContent,/연결 오류/);await run('stopCartQueue()');assert.equal(element('cart-progress').hidden,true);
 });

@@ -11,7 +11,15 @@ function showVendorTabRefreshNotice(
   showVendorTabRefreshNotice.timer = setTimeout(() => el.classList.remove('is-top-notice'), 3000);
 }
 
-let cartPreparation=null,cartProgressTimer=null,cartStopPending=false;
+let cartPreparation=null,cartProgressTimer=null,cartStopPending=false,cartProgressDelayTimer=null,cartProgressError='';
+function delayCartProgress(panel,startedAt){
+  const remaining=1500-(Date.now()-startedAt);
+  if(remaining<=0)return false;
+  panel.hidden=true;
+  if(!cartProgressDelayTimer)cartProgressDelayTimer=setTimeout(()=>{cartProgressDelayTimer=null;renderCartProgress();},remaining);
+  return true;
+}
+function cartPreparationFailure(message){cartProgressError=message;renderCartProgress();return toast(message);}
 const stoppedCartQueues=new Map();
 function startCartProgressTimer(){
   if(cartProgressTimer)return;
@@ -29,11 +37,16 @@ function renderCartProgress(activeOrder = null, supplier = '', detail = '') {
   if(stop){stop.disabled=cartStopPending;stop.textContent=cartStopPending?'중지 중…':'중지';}
   if(cartStopPending){label.textContent='중지 요청 중 · 거래처 큐 확인';panel.hidden=false;return;}
   if(cartPreparation){
+    if(!cartProgressError&&delayCartProgress(panel,Math.min(cartPreparation.startedAt,cartProgressState?.startedAt||Infinity)))return;
     const running=cartProgressState?.current;
     label.textContent=`${cartStopPending?'중지 요청 중':running?`현재 ${running.supplier} · ${running.name} 실행 중 — 완료 후 진행`:'시작 준비 중 · 확장 연결·기존 담김 확인'} · ${cartElapsed(cartPreparation.startedAt)}`;
     bar.style.width='4%';panel.hidden=false;return;
   }
-  if (!cartProgressState) {panel.hidden=true;return;}
+  if (!cartProgressState) {
+    clearTimeout(cartProgressDelayTimer);cartProgressDelayTimer=null;
+    if(cartProgressError){label.textContent=cartProgressError;bar.style.width='4%';panel.hidden=false;}else panel.hidden=true;
+    return;
+  }
   const pending = cartProgressState.orderIds
     .map((id) => ({
       order: state.orders.find((item) => String(item.id) === String(id)),
@@ -45,6 +58,7 @@ function renderCartProgress(activeOrder = null, supplier = '', detail = '') {
     panel.hidden = true;
     return;
   }
+  if(!/실패|오류|확인 필요|시간초과/.test(detail||cartProgressState.detail||'')&&delayCartProgress(panel,cartProgressState.startedAt))return;
   const current =
       (activeOrder &&
         pending.find((item) => String(item.order.id) === String(activeOrder.id))?.order) ||
@@ -64,7 +78,7 @@ function renderCartProgress(activeOrder = null, supplier = '', detail = '') {
 function beginCartProgress(orders) {
   const previous=cartProgressState?.orderIds.filter(id=>pendingCartRequest(id))||[];
   if(previous.length){cartProgressState.orderIds=[...new Set([...previous,...orders.map(order=>String(order.id))])];renderCartProgress();}
-  else{cartProgressState={orderIds:orders.map(order=>String(order.id)),startedAt:Date.now()};renderCartProgress(orders[0],orders[0]?.supplier);}
+  else{cartProgressState={orderIds:orders.map(order=>String(order.id)),startedAt:cartPreparation?.startedAt||Date.now()};renderCartProgress(orders[0],orders[0]?.supplier);}
   startCartProgressTimer();
 }
 
@@ -167,12 +181,13 @@ async function sendCartOrders(orders, supplier = '', options = {}) {
   if(!selected.length && orders.some(isUnassignedCartHold))return toast('미배정·담김 확인 필요 항목은 자동 실행에서 제외했습니다. 거래처와 기존 장바구니를 먼저 확인해주세요.');
   if(cartStopPending){renderCartProgress();return toast('중지 상태를 확인 중입니다.');}
   if(cartPreparation){renderCartProgress();return toast('시작 준비 중 · 기존 처리 상태를 확인 중입니다.');}
-  const preparation={startedAt:Date.now(),cancelled:false,timings:{protocol:1,clickAt:Date.now(),web:{connectionMs:0,requestStateMs:0,cartRecheckMs:0}}};cartPreparation=preparation;
+  const preparation={startedAt:Date.now(),cancelled:false,timings:{protocol:1,clickAt:Date.now(),web:{connectionMs:0,requestStateMs:0,cartRecheckMs:0}}};cartPreparation=preparation;cartProgressError='';updateBottomBar();
   rememberCartTimings(selected,preparation.timings,'',true);
   renderCartProgress();startCartProgressTimer();
   selected.forEach(order => preparingCartOrders.add(String(order.id)));
   try { return await sendCartOrdersPrepared(selected,supplier,{...options,preparation}); }
-  finally {if(cartPreparation===preparation){if(preparation.timings.web.preparationMs===undefined)preparation.timings.web.preparationMs=Math.max(0,Date.now()-preparation.startedAt);rememberCartTimings(selected,preparation.timings);cartPreparation=null;selected.forEach(order=>preparingCartOrders.delete(String(order.id)));renderCartProgress();}}
+  catch(error){cartPreparationFailure(String(error?.message||'장바구니 준비 중 오류가 발생했습니다.'));}
+  finally {if(cartPreparation===preparation){if(preparation.timings.web.preparationMs===undefined)preparation.timings.web.preparationMs=Math.max(0,Date.now()-preparation.startedAt);rememberCartTimings(selected,preparation.timings);cartPreparation=null;updateBottomBar();selected.forEach(order=>preparingCartOrders.delete(String(order.id)));renderCartProgress();}}
 }
 async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffers = false,preparation } = {}) {
   orders = orders.filter(order => !isUnassignedCartHold(order));
@@ -184,11 +199,11 @@ async function sendCartOrdersPrepared(orders, supplier = '', { preserveStockOffe
   if (!ready.length && state.extensionQueueProtocol !== 1 && state.extensionDiagnosticProtocol !== 1) return blockedCartOrdersNotice(orders);
   if (!(await measureCartPreparation(preparation,orders,'connectionMs',()=>ensureExtensionConnection()))) {
     console.info('[CloverOrder Extension] ping-timeout', location.hostname);
-    return toast('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
+    return cartPreparationFailure('확장프로그램이 응답하지 않습니다. 설치·사용 설정을 확인한 뒤 다시 눌러주세요.');
   }
   if(preparation?.cancelled)return;
   if (state.extensionEvidenceProtocol !== 1)
-    return toast(`실행 확장 ${state.extensionVersion || '미확인'}에 필요한 완료 증거 연결이 없습니다. 새 확장 적용 후 앱을 새로고침해주세요.`);
+    return cartPreparationFailure(`실행 확장 ${state.extensionVersion || '미확인'}에 필요한 완료 증거 연결이 없습니다. 새 확장 적용 후 앱을 새로고침해주세요.`);
   await measureCartPreparation(preparation,orders,'requestStateMs',()=>recoverStoppedCartOrders(orders));
   if(preparation?.cancelled)return;
   const recovery = await measureCartPreparation(preparation,orders,'cartRecheckMs',()=>reconcileSelectedUnconfirmedCarts(orders));
@@ -309,6 +324,7 @@ function applyStoppedCartQueue(jobs){
   renderCartProgress();
 }
 async function stopCartQueue(){
+  cartProgressError='';
   if(cartStopPending)return;
   if(cartPreparation){cartPreparation.cancelled=true;cartPreparation=null;preparingCartOrders.clear();}
   cartStopPending=true;renderCartProgress();
@@ -321,7 +337,7 @@ async function stopCartQueue(){
     });
     if(result?.ok){applyStoppedCartQueue(result.jobs);toast('큐를 중지했습니다. 미실행 품목은 다시 실행할 수 있습니다.');}
     else toast(result?.error||'중지 여부를 확인하지 못했습니다.');
-  }finally{cartStopPending=false;renderCartProgress();}
+  }finally{cartStopPending=false;updateBottomBar();renderCartProgress();}
 }
 
 function supplierFallbackReason(detail) {
@@ -1352,7 +1368,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'quick-add-recovery-0.1.113',
+    webBuild: 'search-residual-progress-0.1.114',
     timings: sanitizeCartDiagnostic(cartTimingsFor(order)||result?.job?.cartTimings||null),
     nameSettings: (()=>{const product=state.master.find(p=>p.id===order.productId)||resolveProductMatch({code:order.code,name:order.name}).product;return {orderName:order.name,catalogName:product?.name||'',searchAliases:globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,product?.aliases||[]),excludedAliases:(product?.aliases||[]).filter(alias=>!globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,[alias]).length),sameCodeProducts:order.code?state.master.filter(p=>insuranceCodeDigits(p.code)===insuranceCodeDigits(order.code)).slice(0,8).map(p=>({id:p.id,name:p.name,packs:p.packs})):[]};})(),
     shippingNote: tjpShippingNote(order),

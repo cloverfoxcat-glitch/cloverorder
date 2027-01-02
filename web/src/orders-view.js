@@ -132,7 +132,8 @@ function updateBottomBar() {
   if ($('all-out-of-stock-dialog')?.open) renderGlobalOutOfStockDialog({ preserveSelection: true });
   const sendButton = $('send-cart-orders');
   if (sendButton) {
-    sendButton.disabled = ready === 0;
+    sendButton.disabled = ready === 0 || !!cartPreparation || cartStopPending;
+    sendButton.setAttribute('aria-busy', String(!!cartPreparation));
     sendButton.title =
       ready === 0
         ? '담기 가능한 대기 품목이 없습니다.'
