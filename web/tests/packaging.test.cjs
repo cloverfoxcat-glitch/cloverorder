@@ -72,3 +72,28 @@ test('GTIN: 설정 병합·미지정 보류·기존 preferredContainer 채널만
  assert.equal(run('loadGtinPackaging()[g1].packType'),'PTP');
  assert.equal(run(`Object.keys(loadGtinPackaging('another-room')).length`),0);
 });
+
+test('GTIN 포장 수정: 기존 미지정 주문·완료 행에 반영, ID·이름·수량과 완료 상태 유지',()=>{
+ const {run,json}=fixture();run(`state.gtinPackaging={};state.orders=[{id:'p',name:'원본 HR',code:'123456789',productId:'pkg',pack:'100T',gtin14:g1,packType:'',quantity:2,supplier:'신덕',workDate:todayLocal(),status:'확정'},{id:'b',name:'원본 HR',code:'123456789',productId:'pkg',pack:'100T',gtin14:g2,packType:'',quantity:3,supplier:'신덕',workDate:todayLocal(),status:'장바구니 담기 완료',cartedAt:todayLocal()}];mergeGtinPackaging({[g1]:{pack:'100T',packType:'PTP',version:1},[g2]:{pack:'100T',packType:'B',version:2}});`);
+ assert.deepEqual(json('state.orders.map(o=>[o.id,o.name,o.quantity,o.packType,!!o.cartedAt])'),[['p','원본 HR',2,'PTP',false],['b','원본 HR',3,'B',true]]);
+ run(`addScannedProduct(state.master[0],g1);`);assert.equal(run('state.orders.length'),2);assert.equal(run(`state.orders.find(o=>o.id==='p').quantity`),3);
+});
+test('GTIN 포장 수정: 다른 PC의 설정 수신·새로고침 후 유지, 기록 원본을 재작성/복제하지 않음',()=>{
+ const a=fixture(),b=fixture();b.run(`state.gtinPackaging={};state.orders=[{id:'old',name:'원본',pack:'100T',code:'123456789',quantity:1,gtin14:g1,packType:'',supplier:'신덕',workDate:todayLocal()}];appendCartHistory(state.orders[0],'신덕','담기 완료','원본');globalThis.historyBefore=JSON.stringify(state.cartHistory);`);
+ b.run(`renderMaster=()=>{};updateCounts=()=>{};storeMasterCache=()=>{};applySupplierRulesToMaster=()=>{};applySupplierRulesToOrders=()=>{};applySupplierSettingsPayload(${JSON.stringify(a.json('JSON.parse(supplierSettingsRow().drug_name)'))},new Date().toISOString());`);
+ assert.equal(b.run('state.orders[0].packType'),'PTP');assert.equal(b.run('JSON.stringify(state.cartHistory)===historyBefore'),true);
+ assert.match(b.run('packageIdentityMarkup(state.cartHistory[0])'),/\[PTP\]/);
+ assert.equal(b.run('state.cartHistory.length'),1);
+ const restored=financeApp([...b.storage]);assert.equal(restored.run(`state.gtinPackaging['01234567890123'].packType`),'PTP');
+ assert.equal(restored.run(`loadLocalOrders(state.syncConfig.roomKey,new Set()).find(o=>o.id==='old').packType`),'PTP');
+});
+test('GTIN 상세창: 규격 바코드 배열이 비어도 분리 주문에서 GTIN 발견, 다른 규격 제외',()=>{
+ const {run,json}=fixture();run(`state.master[0].barcodes=[];state.orders=[{id:'one',productId:'pkg',pack:'100T',gtin14:g1},{id:'two',productId:'pkg',pack:'100T',gtin14:g2},{id:'other',productId:'pkg',pack:'30T',gtin14:'21234567890123'}];`);
+ assert.deepEqual(json(`productPackagingGtins(state.master[0],'100T','')`),['01234567890123','11234567890123']);
+});
+test('GTIN 포장 수정: 실행 중 항목은 변경하지 않고 미지정 변경 시 보류 유지',()=>{
+ const {run}=fixture();run(`state.orders=[{id:'active',name:'원본',code:'123456789',pack:'100T',quantity:1,supplier:'신덕',gtin14:g1,packType:'PTP',workDate:todayLocal()}];markCartRequests(state.orders);mergeGtinPackaging({[g1]:{pack:'100T',packType:'B',version:10}});`);
+ assert.equal(run('state.orders[0].packType'),'PTP');
+ run(`clearCartRequest('active');mergeGtinPackaging({[g1]:{pack:'100T',packType:'',version:11}});`);
+ assert.equal(run('state.orders[0].packType'),'');assert.equal(run(`preferredOrderContainer(state.orders[0],state.master[0],'100T')`),'');
+});

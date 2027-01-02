@@ -253,7 +253,7 @@ function remoteOrder(
     currentIsNewer =
       !!current && pendingLocalOrder(current.id);
   const packageMarker = String(row.status || '').match(/ · \[PKG:(\d{14})?:(PTP|B)?\]/);
-  const identity = packageMarker ? packageIdentity({gtin14:packageMarker[1],packType:packageMarker[2]}) : packageIdentity(current);
+  const identity = configuredPackageIdentity(packageMarker ? {gtin14:packageMarker[1],packType:packageMarker[2],pack} : {...packageIdentity(current),pack});
   const rawStatus = String(row.status || '검토 필요'),
     insuranceMarker = rawStatus.match(/ · \[INS:(\d{6,20})\]/),
     codeFromMarker = insuranceMarker?.[1] || current?.code || '';

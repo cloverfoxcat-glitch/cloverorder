@@ -168,7 +168,7 @@ function renderCartHistory() {
         [
           row.medicineName,
           row.code,
-          row.pack, row.gtin14, row.packType,
+          row.pack, row.gtin14, configuredPackageIdentity(row).packType,
           row.quantity,
           row.supplier,
           ...(row.suppliers || []),
@@ -264,7 +264,7 @@ function bindCartHistory() {
             row.quantity,
             row.supplier,
             row.status,
-            row.detail, packageIdentity(row).gtin14, packageIdentity(row).packType,
+            row.detail, packageIdentity(row).gtin14, configuredPackageIdentity(row).packType,
           ].join('\t');
         }),
       ].join('\n');

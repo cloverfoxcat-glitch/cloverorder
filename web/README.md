@@ -120,3 +120,10 @@ QR `(01)`의 14자리는 기존에도 `extractScannedCode`와 `scannedBarcode`�
 GTIN별 설정은 방별 `cloverorder.gtin-packaging.v1:<room>`와 기존 설정 JSON의 선택 필드 `gtinPackaging`으로 병합·동기화합니다. 주문 행은 기존 status JSON 표식 방식의 `[PKG:gtin14:packType]`, 처리 내역은 선택 필드를 사용합니다. 필수 DB 컬럼을 추가하지 않습니다.
 
 확장 `extension/`와 ZIP은 변경하지 않습니다. 웹 payload에 구분값을 보존하고 명시한 PTP/B를 기존 `preferredContainer`(`ptp`/`bottle`) 채널로 전달합니다. 새 도매처 P/B 약어 해석이나 GTIN 검색·검증은 추가하지 않았습니다. 2단계는 실제 도매처 행의 상품명·규격·EDI·포장 표기를 확인한 뒤 `extension/background.js`의 주문 정규화와 `extension/wholesale-content.js`의 거래처별 행 추출, `extension/matcher-core.js`의 용기 증거 검증 연결에서 진행합니다. 무관(any)이나 다른 규격으로 대체하지 않습니다.
+
+
+## 0.1.102 분리 GTIN 행의 포장형태 수정 보강
+
+규격별 상세창에서 **포장형태 (GTIN-14별)** 영역을 표시합니다. 규격 바코드 배열이 비어 있어도 해당 약품·규격의 분리 주문에서 GTIN을 찾아 읽기 전용 라벨과 미지정/PTP/병 선택을 제공합니다. GTIN별 선택 필드 packType 및 기존 설정 JSON 동기화를 재사용합니다. 수정한 포장은 이미 있는 대기·완료 주문의 ID·이름·수량·완료 상태를 유지하면서 반영합니다. 실행 중 요청은 도중에 바꾸지 않습니다. 새로고침·다른 PC의 설정 수신 때도 유지합니다.
+
+주문·완료·처리 내역에서는 규격 옆 포장 배지만 표시합니다. GTIN 전체 값은 상세창 라벨과 배지 도움말로 확인할 수 있습니다. 처리 내역의 원본 이벤트/중복 키는 재작성하지 않고 수정된 포장 배지를 표시해 과거 기록이 새 이벤트로 복제되지 않도록 합니다. 미지정은 담기 보류를 유지하며 확장 및 보험 약가 구조는 변경하지 않습니다.

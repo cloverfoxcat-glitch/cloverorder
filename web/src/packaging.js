@@ -32,16 +32,46 @@ function mergeGtinPackaging(incoming) {
   }
   state.gtinPackaging = normalizeGtinPackaging(result);
   localStorage.setItem(packagingKey(state.syncConfig.roomKey), JSON.stringify(state.gtinPackaging));
+  applyGtinPackagingToOrders();
   return JSON.stringify(remote) !== JSON.stringify(state.gtinPackaging);
 }
 function scannedPackageIdentity(scanCode) {
   const gtin14 = scannedGtin14(scanCode);
   return { gtin14, packType: gtin14 ? normalizePackType(state.gtinPackaging?.[gtin14]?.packType) : '' };
 }
-function packageIdentityMarkup(value) {
-  const identity = packageIdentity(value);
+function configuredPackageIdentity(value) {
+  const identity = packageIdentity(value), config = state.gtinPackaging?.[identity.gtin14];
+  if (config && (!config.pack || !value?.pack || canonical(config.pack) === canonical(value.pack))) identity.packType = normalizePackType(config.packType);
+  return identity;
+}
+function applyGtinPackagingToOrders() {
+  const changed = [];
+  for (const order of state.orders) {
+    if (!normalizeGtin14(order.gtin14) || pendingCartRequest(order.id) || preparingCartOrders.has(String(order.id))) continue;
+    const identity = configuredPackageIdentity(order);
+    if (identity.packType !== normalizePackType(order.packType)) { order.packType = identity.packType; changed.push(order.id); }
+  }
+  if (changed.length) { saveOrders(changed); refreshOrders(); }
+  let queuedChanged = false;
+  for (const order of state.duplicateQueue) {
+    const identity = configuredPackageIdentity(order);
+    if (identity.packType !== normalizePackType(order.packType)) { order.packType = identity.packType; queuedChanged = true; }
+  }
+  if (queuedChanged) persistIncomingOrderQueue();
+}
+function productPackagingGtins(product, pack, rawBarcodes) {
+  const orders = [...state.orders, ...(state.monthOrders || [])].filter(order =>
+    product && (order.productId === product.id || productCodeKey(product.code) && productCodeKey(product.code) === productCodeKey(order.code)) &&
+    (!pack || canonical(order.pack) === canonical(pack)));
+  const barcodes = [...list(rawBarcodes), ...(product?.barcodes || []), ...orders.map(order => order.gtin14)];
+  return [...new Set(barcodes.map(scannedGtin14).filter(Boolean))].filter(gtin =>
+    !pack || !state.gtinPackaging?.[gtin]?.pack || canonical(state.gtinPackaging[gtin].pack) === canonical(pack));
+}
+function packageIdentityMarkup(value, showGtin = false) {
+  const running = value?.id && (pendingCartRequest(value.id) || preparingCartOrders.has(String(value.id)));
+  const identity = running ? packageIdentity(value) : configuredPackageIdentity(value);
   if (!identity.gtin14 && !identity.packType) return '';
-  return `${identity.packType ? `<em class="package-identity-badge">[${identity.packType === 'B' ? '병' : 'PTP'}]</em>` : ''}${identity.gtin14 ? `<small class="package-gtin">GTIN ${identity.gtin14}</small>` : ''}`;
+  return `${identity.packType ? `<em class="package-identity-badge" title="${identity.gtin14 ? `GTIN ${identity.gtin14}` : '포장형태'}">[${identity.packType === 'B' ? '병' : 'PTP'}]</em>` : ''}${showGtin && identity.gtin14 ? `<small class="package-gtin">GTIN ${identity.gtin14}</small>` : ''}`;
 }
 function preferredOrderContainer(order, product, pack) {
   const identity = packageIdentity(order);
@@ -52,12 +82,16 @@ function preferredOrderContainer(order, product, pack) {
 function renderGtinPackagingEditor() {
   const target = $('product-gtin-packaging');
   if (!target) return;
-  const drafts = Object.fromEntries([...target.querySelectorAll('[data-gtin-type]')].map(node=>[node.dataset.gtinType,node.value])),
-    gtins = [...new Set(list($('product-barcodes').value).map(scannedGtin14).filter(Boolean))];
-  target.innerHTML = gtins.length ? `<p class="small">GTIN별 실물 포장을 지정하세요. 번호만 보고 포장을 추측하지 않습니다.</p>${gtins.map(gtin=>{
+  const nodes = [...target.querySelectorAll('[data-gtin-type]')],
+    originalTypes = Object.fromEntries(nodes.map(node=>[node.dataset.gtinType,node.dataset.originalType || ''])),
+    drafts = Object.fromEntries(nodes.map(node=>[node.dataset.gtinType,node.value])),
+    product = state.master.find(item => item.id === $('product-id').value),
+    gtins = productPackagingGtins(product, $('product-pack-scope').value, $('product-barcodes').value);
+  target.innerHTML = gtins.length ? `<h3>포장형태 (GTIN-14별)</h3><p class="small">GTIN별 실물 포장을 지정하세요. 번호만 보고 포장을 추측하지 않습니다.</p>${gtins.map(gtin=>{
     const selected = Object.hasOwn(drafts,gtin) ? drafts[gtin] : state.gtinPackaging?.[gtin]?.packType || '';
-    return `<label class="gtin-packaging-row"><span>GTIN ${gtin}</span><select data-gtin-type="${gtin}"><option value="">미지정 · 담기 보류</option><option value="PTP" ${selected === 'PTP' ? 'selected' : ''}>PTP</option><option value="B" ${selected === 'B' ? 'selected' : ''}>병(B)</option></select></label>`;
-  }).join('')}` : '';
+    return `<label class="gtin-packaging-row"><span>GTIN-14 <code>${gtin}</code></span><select aria-label="GTIN ${gtin} 포장형태" data-gtin-type="${gtin}"><option value="">미지정 · 담기 보류</option><option value="PTP" ${selected === 'PTP' ? 'selected' : ''}>PTP</option><option value="B" ${selected === 'B' ? 'selected' : ''}>병(B)</option></select></label>`;
+  }).join('')}` : '<h3>포장형태 (GTIN-14별)</h3><p class="small">QR을 스캔하거나 Barcode/QR에 GTIN-14를 등록하면 포장형태를 지정할 수 있습니다.</p>';
+  target.querySelectorAll('[data-gtin-type]').forEach(node => { node.dataset.originalType = Object.hasOwn(originalTypes,node.dataset.gtinType) ? originalTypes[node.dataset.gtinType] : state.gtinPackaging?.[node.dataset.gtinType]?.packType || ''; });
 }
 function saveGtinPackagingEditor() {
   if (!$('product-gtin-packaging')) return;
@@ -66,8 +100,10 @@ function saveGtinPackagingEditor() {
   const pack = $('product-pack-scope').value || (list($('product-packs').value).length === 1 ? list($('product-packs').value)[0] : '');
   $('product-gtin-packaging').querySelectorAll('[data-gtin-type]').forEach(node=>{
     const gtin = normalizeGtin14(node.dataset.gtinType), packType = normalizePackType(node.value), previous = state.gtinPackaging[gtin];
+    if (node.value === node.dataset.originalType && previous) return;
     if (gtin && (!previous || previous.packType !== packType || pack && previous.pack !== normalizeOrderPack(pack)))
       state.gtinPackaging[gtin] = { packType, pack: normalizeOrderPack(pack || previous?.pack), version:++version, actor:`${getDeviceId()}:${crypto.randomUUID()}` };
   });
   localStorage.setItem(packagingKey(state.syncConfig.roomKey), JSON.stringify(state.gtinPackaging));
+  applyGtinPackagingToOrders();
 }
