@@ -1760,6 +1760,60 @@ test('지오팜 0.1.86: 읽기 진단은 지오팜 주문예정 스냅샷과 문
   const result=api.inside(`collectCartDiagnostic('geopharm',{name:'신규검증HR정 600mg',code:'123456789',pack:'100T',quantity:1})`);assert.equal(result.ok,true);assert.equal(result.snapshot.rows.length,1);assert.equal(result.cartRead.adapter,'geopharm');
 });
 
+
+const penOrder={name:'검증펜주 100IU',code:'123456789',pack:'3ML*5PEN',quantity:4,selectionVerified:true};
+for(const [label,patch,expected] of [
+  ['같은 용량·펜 수',{name:'검증펜주3mL',pack:'100UI/5pen'},true],
+  ['용량 생략·같은 펜 수',{name:'검증펜주100iu',pack:'5Pen'},true],
+  ['다른 용량',{name:'검증펜주1.5mL',pack:'5pen'},false],
+  ['다른 펜 수',{name:'검증펜주3mL',pack:'3pen'},false],
+  ['다른 코드',{name:'검증펜주3mL',pack:'5pen',code:'123456788'},false],
+  ['용량 10mL',{name:'검증펜주',pack:'10mL*5PEN'},false],
+  ['펜 수 10',{name:'검증펜주3mL',pack:'10Pen'},false],
+  ['코드 없음',{name:'검증펜주3mL',pack:'5pen',code:''},false],
+  ['규격 내 용량 충돌',{name:'검증펜주3mL',pack:'1.5ML*5Pen'},false],
+  ['이름·규격 내 펜 수 충돌',{name:'검증펜주3mL 3Pen',pack:'5Pen'},false],
+  ['펜 수 없음',{name:'검증펜주3mL',pack:'3mL'},false],
+  ['동일 원문에도 용량 충돌',{name:'검증펜주1.5mL',pack:'3ML*5PEN'},false],
+])test(`펜 복합 규격: ${label} — 검색·병렬 비교·실제 수량 증가를 같은 규칙으로 검증`,()=>{
+  const row={code:penOrder.code,quantity:4,stock:12,price:1000,...patch},api=wholesaleMatcher();
+  assert.equal(matcher.penPackageMatch(row,penOrder),expected);
+  assert.equal(api.orderPackMatches(row.pack,penOrder,row.code,row.name),expected);
+  assert.equal(!!matcher.matchRows(penOrder,[row]).item,expected);
+  assert.equal(!!matcher.comparison.select([row],penOrder).item,expected);
+  assert.equal(matcher.cartSnapshotHasQuantity({rows:[row]},penOrder),expected);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[row]},penOrder),expected);
+  const common={...penOrder,commonComparison:true,comparisonComplete:true,comparisonSelection:{...row,code:penOrder.code}};
+  assert.equal(matcher.comparison.confirms({rows:[]},{rows:[row]},common),expected);
+});
+test('펜 복합 규격: 실제 신덕 검색행 선택·담기 직전 재검증은 상품명 용량과 원본 규격 충돌도 거부',()=>{
+  const api=wholesaleMatcher();
+  for(const [name,pack,expected] of [['검증펜주3mL','100UI/5pen',true],['검증펜주100iu','5Pen',true],['검증펜주1.5mL','100UI/5pen',false],['검증펜주3mL','1.5mL*5pen',false],['검증펜주3mL','3Pen',false]]){
+    const row=upharmRow(pack,12,penOrder.code);row.querySelectorAll()[2].innerText=name;
+    assert.equal(!!api.matchingUpharmRows({rows:[row]},penOrder).selected,expected);
+    if(expected)assert.doesNotThrow(()=>api.assertUpharmRequestedPack(row,penOrder));
+    else assert.throws(()=>api.assertUpharmRequestedPack(row,penOrder),/규격 불일치/);
+  }
+});
+test('펜 복합 규격: 기존 행·동일 수량은 새 담김 아님, 양쪽 표기 차이를 같은 기준으로 합산',()=>{
+  const before={rows:[{code:penOrder.code,name:'검증펜주3mL',pack:'100UI/5pen',quantity:2}]};
+  const after={rows:[{code:penOrder.code,name:'검증펜주',pack:'5Pen',quantity:6}]};
+  assert.equal(matcher.confirmsCartSnapshotAdd(before,after,penOrder),true);
+  assert.equal(matcher.confirmsCartSnapshotAdd(after,after,penOrder),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd(before,{rows:[{...after.rows[0],quantity:5}]},penOrder),false);
+  assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},{rows:[{...after.rows[0],rawPack:'1.5mL*5pen'}]},penOrder),false);
+  assert.equal(matcher.penPackageMatch(after.rows[0],{...penOrder,pack:'3 mL × 5 Pen'}),true);
+  assert.equal(matcher.penPackageMatch(after.rows[0],{...penOrder,pack:'3ML*5S'}),null);
+});
+test('비교 조회 응답은 90초 상한에서 실패하며 타이머를 정리',async()=>{
+  const timers=new Map();let seq=0;
+  const bg=backgroundMatcher({setTimeout:(fn,ms)=>{timers.set(++seq,{fn,ms});return seq;},clearTimeout:id=>timers.delete(id)});
+  const response=bg.evaluate('comparisonResponseDeadline(new Promise(()=>{}))');
+  const observed=assert.rejects(response,/비교 조회 응답 시간초과/);
+  const timer=[...timers.values()].find(t=>t.ms===90000);assert.ok(timer);timer.fn();
+  await observed;assert.equal(timers.size,0);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

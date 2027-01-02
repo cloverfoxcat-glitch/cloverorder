@@ -126,6 +126,25 @@
   function packKey(value) {
     return String(value || '').normalize('NFKC').toLocaleLowerCase('en').replace(/[\s×]/g, '*').replace(/[^\p{L}\p{N}*/.]/gu, '');
   }
+  // A compound pen package may omit volume only with an exact insurance code.
+  // Return null outside this narrowly scoped rule; false must never fall back.
+  function penPackageSpec(value) {
+    const match=String(value||'').normalize('NFKC').match(/^\s*(\d+(?:\.\d+)?)\s*ml\s*[*×]\s*(\d+)\s*pens?\s*$/i);
+    return match&&Number(match[1])>0&&Number(match[2])>0?{volume:Number(match[1]),pens:Number(match[2])}:null;
+  }
+  function penPackageMatch(row,order) {
+    const wanted=penPackageSpec(order?.pack);if(!wanted)return null;
+    const code=normalizeCode(order?.code);
+    if(!/^\d{9}$/.test(code)||/^0+$/.test(code)||normalizeCode(row?.code)!==code)return false;
+    const text=[row?.name,row?.pack,row?.rawPack].filter(Boolean).join(' ').normalize('NFKC');
+    const pens=[...text.matchAll(/(\d+(?:\.\d+)?)\s*pens?(?![a-z])/gi)].map(m=>Number(m[1]));
+    const volumes=[...text.matchAll(/(\d+(?:\.\d+)?)\s*ml(?![a-z])/gi)].map(m=>Number(m[1]));
+    return pens.length>0&&pens.every(n=>n===wanted.pens)&&volumes.every(n=>n===wanted.volume);
+  }
+  function cartPackageMatches(row,order) {
+    const pen=penPackageMatch(row,order);
+    return pen===null?cartPackKey(row?.pack)===cartPackKey(order?.pack):pen;
+  }
   function isStocked(item) { return !(item?.stock === 0 || item?.stock === '0'); }
   function selectCandidates(items) {
     const available = (items || []).filter(isStocked);
@@ -141,7 +160,7 @@
     const eligible = (rows || []).filter(row => insuranceCompatible(wantedCode, row.code));
     if (wantedCode) {
       const exactCode = eligible.filter(row => normalizeCode(row.code) === wantedCode);
-      const exactPack = exactCode.filter(row => wantedPack && packKey(row.pack) === wantedPack);
+      const exactPack = exactCode.filter(row => wantedPack && (penPackageMatch(row,order) ?? (packKey(row.pack) === wantedPack)));
       const packMatches = exactPack.filter(isStocked);
       if (packMatches.length) return { item: selectCandidates(packMatches), reason: 'exact-code-pack-stocked' };
       if (exactPack.length && !packMatches.length) return { error: '재고0품절' };
@@ -191,7 +210,7 @@
   }
   function withCartSelection(order,selection){
     const code=normalizeCode(order?.code),pack=cartPackKey(order?.pack);
-    if(!code||!pack||normalizeCode(selection?.code)!==code||cartPackKey(selection?.pack)!==pack||!String(selection?.name||'').trim())return order;
+    if(!code||!pack||normalizeCode(selection?.code)!==code||!cartPackageMatches(selection,order)||!String(selection?.name||'').trim())return order;
     return {...order,aliases:[...new Set([...(order.aliases||[]),String(selection.name).trim()])]};
   }
   function cartRowIdentity(row,order){
@@ -202,7 +221,7 @@
   function cartSnapshotHasQuantity(snapshot,order){
     const quantity=Number(order?.quantity),pack=cartPackKey(order?.pack);
     if(!pack||!Number.isInteger(quantity)||quantity<1)return false;
-    const rows=(snapshot?.rows||[]).filter(row=>cartRowIdentity(row,order)&&cartPackKey(row.pack)===pack&&(normalizeCode(order?.code)&&normalizeCode(row.code)===normalizeCode(order.code)||cartNameMatches(row,order)));
+    const rows=(snapshot?.rows||[]).filter(row=>cartRowIdentity(row,order)&&cartPackageMatches(row,order)&&(normalizeCode(order?.code)&&normalizeCode(row.code)===normalizeCode(order.code)||cartNameMatches(row,order)));
     return rows.reduce((total,row)=>total+Math.max(0,Number(row.quantity)||0),0)>=quantity;
   }
   function confirmsCartSnapshotAdd(before,after,order){
@@ -211,8 +230,8 @@
     if(!pack||!Number.isInteger(quantity)||quantity<1)return false;
     const identity=row=>cartRowIdentity(row,order);
     const oldRows=(before?.rows||[]).filter(identity),newRows=(after?.rows||[]).filter(identity);
-    const allowUnknown=order.selectionVerified===true&&!!code&&oldRows.length<=1&&newRows.length===1&&[...oldRows,...newRows].every(row=>normalizeCode(row.code)===code)&&![...oldRows,...newRows].some(row=>row.pack&&snapshotPack(row.pack)!==pack);
-    const matches=row=>snapshotPack(row.pack)===pack||(!row.pack&&allowUnknown);
+    const allowUnknown=order.selectionVerified===true&&!!code&&oldRows.length<=1&&newRows.length===1&&[...oldRows,...newRows].every(row=>normalizeCode(row.code)===code)&&![...oldRows,...newRows].some(row=>row.pack&&!cartPackageMatches(row,order));
+    const matches=row=>cartPackageMatches(row,order)||(!penPackageSpec(order.pack)&&!row.pack&&allowUnknown);
     const sum=rows=>rows.filter(row=>matches(row,rows)).reduce((total,row)=>total+Math.max(0,Number(row.quantity)||0),0);
     return sum(newRows)-sum(oldRows)>=quantity;
   }
@@ -370,6 +389,8 @@
     const identity=(item,order)=>{
       if(item.catalog)return catalogIdentity(item,order);
       if(item.geo)return geoIdentity(item,order);
+      const pen=penPackageMatch(item,order);
+      if(pen!==null)return pen;
       if(!pack(order.pack)||pack(item.pack)!==pack(order.pack))return false;
       return validCode(order.code)&&normalizeCode(item.code)===normalizeCode(order.code) ||
         ((!validCode(order.code)||order.comparisonCodeEmpty===true)&&sameName(item,order));
@@ -416,7 +437,7 @@
       return `${row.pack||''} ${forms}`.trim();
     };
     function cartRow(row,order){
-      if(!order.commonComparison)return row;
+      if(!order.commonComparison||penPackageSpec(order.pack))return row;
       const selected=order.comparisonSelection;
       if(selected?.catalog){
         const actual=geoInfo({...row,rawPack:cartRawPackage(row),company:selected.catalog.company},catalogOrder(order),{provisional:true}),source=geoInfo({name:selected.catalog.sourceName,pack:selected.catalog.sourcePack,company:selected.catalog.company,code:selected.code},catalogOrder(order),{provisional:true});
@@ -443,5 +464,5 @@
     }
     return {validCode,pack,packageSpec,name,strength,sameName,identity,summary,select,cartOrder,rowIdentity,confirms,geoInfo,geoIdentity,geoDetailPack,catalogIdentity,catalogSelect,containerOf};
   })();
-  return { medicineNames, comparison, FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, withCartSelection, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
+  return { medicineNames, penPackageSpec, penPackageMatch, comparison, FALLBACK_ORDER, normalizeCode, sanitize, searchStages, searchTerms, insuranceCompatible, selectCandidates, matchRows, failureKind, canTryNextSupplier, transientSearchFailure, withCartSelection, cartRowIdentity, cartSnapshotHasQuantity, confirmsCartSnapshotAdd };
 });

@@ -1335,3 +1335,20 @@ test('도매가 이관 0.1.87: 서버에 살아 있는 동일 품목·규격·�
   const {run,json}=app();run(`state.orders=[{id:'quote',name:'신규검증정',code:'',pack:'500T',quantity:1,supplier:'티제이팜',status:'확정',workDate:todayLocal()}];rememberComparisonPrice(state.orders[0],{protocol:1,successCount:4,failureCount:0,winner:'티제이팜',price:106940,code:'',pack:'500T',date:todayLocal()});globalThis.saved=[];saveOrders=ids=>saved.push(ids);globalThis.row={id:'quote',drug_name:'신규검증정',unit:'500T',wholesaler:'티제이팜',status:'확정'};backfillSelectedPurchasePrices([{...row,deleted_at:'2027-01-01'}, {...row,id:'missing'}, {...row,unit:'30T'}]);`);
   assert.equal(run('saved.length'),0);run('backfillSelectedPurchasePrices([row])');assert.deepEqual(json('saved'),[['quote']]);assert.equal(run('state.orders.length'),1);run(`row.status=orderToRow(state.orders[0]).status;backfillSelectedPurchasePrices([row]);`);assert.equal(run('saved.length'),1);
 });
+
+test('웹 번들에도 동일 코드 펜 복합 규격 규칙을 포함하고 수량 증가 증거만 인정',()=>{
+  const {run}=app();
+  run(`globalThis.penRequest={name:'검증펜주100IU',code:'123456789',pack:'3ML*5PEN',quantity:2};`);
+  for(const [name,pack,code,expected] of [
+    ['검증펜주3mL','100UI/5pen','123456789',true],
+    ['검증펜주100iu','5Pen','123456789',true],
+    ['검증펜주1.5mL','5Pen','123456789',false],
+    ['검증펜주3mL','3Pen','123456789',false],
+    ['검증펜주3mL','5Pen','123456788',false],
+  ]){
+    run(`globalThis.penRow=${JSON.stringify({name,pack,code,quantity:2})};`);
+    assert.equal(run('CloverOrderMatcher.penPackageMatch(penRow,penRequest)'),expected);
+    assert.equal(run('CloverOrderMatcher.confirmsCartSnapshotAdd({rows:[]},{rows:[penRow]},penRequest)'),expected);
+    assert.equal(run('CloverOrderMatcher.confirmsCartSnapshotAdd({rows:[penRow]},{rows:[penRow]},penRequest)'),false);
+  }
+});
