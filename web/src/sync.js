@@ -467,6 +467,12 @@ function backfillSelectedPurchasePrices(rows) {
   if (changed.length) saveOrders(changed);
 }
 
+function isOlderServerOrderRow(row, current) {
+  // Compare acknowledged server versions, never a PC's local clock.
+  const known = Date.parse(current?.syncServerUpdatedAt || ''), incoming = Date.parse(row?.updated_at || '');
+  return Number.isFinite(known) && Number.isFinite(incoming) && incoming < known;
+}
+
 function mergeOrderRows(rows) {
   const removed = (rows || []).filter(row => row?.deleted_at).map(row => row.id);
   if (removed.length) markOrdersDeleted(removed);
@@ -481,6 +487,7 @@ function mergeOrderRows(rows) {
     staleCompleted = [];
   for (const row of rows) {
     if (!row?.id || tombstones.has(row.id) || !row.drug_name) continue;
+    if (isOlderServerOrderRow(row, byId.get(row.id))) continue;
     const remote = remoteOrder(row, orderById, productById),
       local = byId.get(row.id),
       chosen =
@@ -527,7 +534,8 @@ function replaceOrderRows(rows, localChangesAfter = Date.now(), { serverOnly = f
     staleCompleted = [];
   for (const row of rows || []) {
     if (!row?.id || tombstones.has(row.id) || !row.drug_name) continue;
-    const order = remoteOrder(row, previousById, productById);
+    const previous = previousById.get(row.id);
+    const order = !serverOnly && isOlderServerOrderRow(row, previous) ? previous : remoteOrder(row, previousById, productById);
     if (shouldShowOrderOnTodayScreen(order)) {
       recordOrderArrival('remote-snapshot', order, previousById.get(row.id), state.syncConfig.roomKey);
       byId.set(row.id, order);
