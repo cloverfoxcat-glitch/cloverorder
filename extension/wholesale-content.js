@@ -321,7 +321,7 @@
     message.comparisonChecks=Array.isArray(message.comparisonChecks)?message.comparisonChecks:[];
     message.comparisonChecks=message.comparisonChecks.filter(item=>item.orderId!==order.id);
     const reason=String(check.reason||'');
-    const safe={...check,...(/로그인|세션|인증|토큰/i.test(reason)?{reason:'로그인·세션·인증 확인 필요'}:{}),orderId:order.id,supplier:String(message.supplier||order.supplier||check.supplier||'')};
+    const safe={...check,...(order.tjpSearchTransitions?.length?{searchTransitions:order.tjpSearchTransitions}:{}),...(/로그인|세션|인증|토큰/i.test(reason)?{reason:'로그인·세션·인증 확인 필요'}:{}),orderId:order.id,supplier:String(message.supplier||order.supplier||check.supplier||'')};
     message.comparisonChecks.push(safe);
     console.log('[CloverOrder comparison] '+JSON.stringify(safe));
   }
@@ -530,7 +530,7 @@
       (response.kind==='null'||response.kind==='array'&&response.rows===0)&&probe.searchPending!==true&&probe.tableRequestPending!==true;
   }
   function tjpSearchBusy(probe){
-    if(tjpCompletedEmptyResponse(probe))return false;
+    if(tjpCompletedEmptyResponse(probe)&&probe.jqueryActive===0)return false;
     const active=probe?.ok===true&&(Number(probe.jqueryActive)>0||probe.processing===true||probe.searchPending===true||probe.tableRequestPending===true);
     const processing=[...document.querySelectorAll('#table_id_1_processing,.dataTables_processing')].some(visible);
     const loadingText=tjpRows().some(row=>/^loading(?:\s*(?:\.{1,3}|…))?$/i.test(textOf(row)));
@@ -600,9 +600,17 @@
     }
     throw tjpSearchTimeout();
   }
+  function tjpProbeSummary(probe) {
+    if(!probe)return null;
+    return {ok:probe.ok===true,jqueryActive:probe.jqueryActive??null,processing:probe.processing===true,
+      searchPending:probe.searchPending===true,tableRequestPending:probe.tableRequestPending===true,
+      responseSequence:probe.responseSequence??null,drawSequence:probe.drawSequence??null,
+      response:probe.response?{xhrId:probe.response.xhrId,status:probe.response.status,complete:probe.response.complete===true,kind:probe.response.kind,rows:probe.response.rows??null}:null};
+  }
   async function searchTjpProducts(queryText,order) {
     const key=tjpSearchKey(order),stopped=tjpStoppedSearches.get(key);
     if(stopped)throw new Error(stopped.message);
+    const transition={requestedTerm:String(queryText),startedAt:Date.now(),before:null,after:null,clicked:false};
     let deadline=Date.now()+(order.commonComparison?TJP_COMPARISON_IDLE_MS:TJP_SEARCH_TIMEOUT_MS);
     activeTjpSearch={panelBefore:tjpProductPanelSnapshot(),commonComparison:order.commonComparison===true,searchClicked:false};
     searchDiagnostics.set(order.id,{supplier:'티제이팜',term:queryText,count:null,phase:'검색 화면 준비'});
@@ -617,25 +625,34 @@
       await waitForTjpOverlayClear(deadline-Date.now());
       if(order.commonComparison)deadline=Date.now()+TJP_COMPARISON_TIMEOUT_MS;
       const beforeProbe=await readTjpProbe(true,queryText,deadline-Date.now());
+      transition.before=tjpProbeSummary(beforeProbe);
       if(Date.now()>=deadline)throw tjpSearchTimeout();
       if(nameField!==searchField)setField(nameField,'');setField(searchField,queryText);
       activeTjpSearch.panelBefore=tjpProductPanelSnapshot();
       const previousSignature=tjpTableSignature();activeTjpSearch.observer=observeMutations(query('#table_id_1'),{attributes:false});
       searchDiagnostics.set(order.id,{supplier:'티제이팜',term:queryText,count:null,phase:'검색 후 결과 대기'});
-      activeTjpSearch.searchClicked=true;searchButton.click();
+      activeTjpSearch.searchClicked=true;transition.clicked=true;transition.inputTerm=String(valueOf(searchField));searchButton.click();
       const response=await waitForTjpSearch(previousSignature,order,deadline-Date.now(),{beforeProbe,didMutate:()=>activeTjpSearch.observer.changed});
+      transition.after=tjpProbeSummary(response);
       if(response.emptyResponseConfirmed)return {rows:[],empty:true};
       const rows=tjpRows().filter(row=>row.querySelectorAll(':scope > td').length>=8);
       if(!rows.length)throw new Error('티제이팜 검색 응답 오류 · 정상 빈 배열 응답을 확인하지 못했습니다. 검색건수 미확인');
       return {rows,empty:false};
     }catch(error){
+      transition.failure=String(error?.message||'검색 실패').slice(0,240);
       if(Matcher.transientSearchFailure(error)){
         const detail=tjpStoppedDetail(error);
         tjpStoppedSearches.set(key,{message:detail,panelBefore:activeTjpSearch?.panelBefore});
         const stoppedError=new Error(detail);stoppedError.tjpResetRequired=order.commonComparison===true&&activeTjpSearch?.searchClicked===false;throw stoppedError;
       }
       throw error;
-    }finally{activeTjpSearch?.observer?.disconnect();activeTjpSearch=null;}
+    }finally{
+      transition.inputTerm ??= String(valueOf(tjpSearchControls().searchField));
+      transition.after ||= tjpProbeSummary(await readTjpProbe(true,null,250));
+      transition.phase=searchDiagnostics.get(order.id)?.phase||'';transition.elapsedMs=Math.max(0,Date.now()-transition.startedAt);
+      order.tjpSearchTransitions=[...(order.tjpSearchTransitions||[]),transition].slice(-12);
+      activeTjpSearch?.observer?.disconnect();activeTjpSearch=null;
+    }
   }
   function tjpStock(value) {
     return parseSupplierStock(value);
@@ -1031,6 +1048,9 @@
       ||!!row.closest('[id*="cart" i],[class*="cart" i],[id*="basket" i],[class*="basket" i]');
     return [...root.querySelectorAll('tr,[role="row"]')].filter(row=>{
       if(!visible(row)||row.hidden||row.matches('.jqgfirstrow,[hidden],[aria-hidden="true"]')||inCart(row))return false;
+      const productCells=!!(row.querySelector(':scope > td.td-prd_name,:scope > td.td-prd')&&row.querySelector(':scope > td.td-unit')&&row.querySelector(':scope > td.td-add'));
+      if(headerTable&&row.closest('table,[role="grid"]')!==headerTable&&!productCells)return false;
+      if(!headerTable&&!productCells)return false;
       const cells=row.querySelectorAll(':scope > td,:scope > [role="gridcell"]');
       if(!cells.length)return false;
       const label=normalize(row.innerText||row.textContent);

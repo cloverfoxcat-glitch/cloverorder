@@ -1903,6 +1903,45 @@ test('명시한 개별 거래처 정책은 비급여도 지정 경로 유지, �
  assert.equal(bg.evaluate("safeOrder({...raw,supplierRulePolicy:'compare',fixedSupplier:true,manualSupplierSelection:true}).commonComparison"),true);
 });
 
+
+test('지오팜 비보험 상세: 8T/전문-비보험 오남용은 8T, 자체 제품코드는 보험코드와 분리 검증',async()=>{
+ const api=geoComparisonFixture();api.inside(`order={...order,name:'검증정 100mg',code:'123456789',pack:'8T',catalogPolicy:1,preferredContainer:'ptp',manufacturer:'검증제약'};cells[1].innerText='검증제약';cells[2].innerText='검증정100mg(PTP) 8T 검증제약';cells[3].innerText='8T';radio.value='049669';fields={name:'검증정100mg(PTP) 8T 검증제약',productCode:'049669',pack:'8T / 전문-비보험    오남용',price:'30000',stock:'27'};matched=matchGeopharmRows([row],order);item=matched.item;`);
+ assert.ok(api.inside('item'));assert.equal(api.inside('item.code'),'');assert.equal(api.inside('item.sourceProductCode'),'049669');
+ const detail=await api.readGeoComparisonDetail(api.inside('item'),api.inside('order'),3000);
+ assert.equal(detail.snapshot.pack,'8T');assert.equal(detail.snapshot.price,30000);assert.equal(detail.snapshot.stock,27);
+ assert.equal(matcher.comparison.geoIdentity(detail.selection,api.inside('order')),true);
+ assert.equal(matcher.comparison.geoIdentity({...detail.selection,geo:{...detail.selection.geo,productCode:'049670'}},api.inside('order')),false);
+ for(const raw of ['100T / 전문-비보험 오남용','8T/B','3ML/1KIT','8T / 전문-비보험 100T'])assert.notEqual(matcher.comparison.geoDetailPack(raw),'8T',raw);
+});
+test('티제이팜 코드 0건→이름 전환: 이전 빈 응답이 실제 진행 요청을 가리지 않고 입력·전후 상태를 기록',async()=>{
+ const api=tjpFixture();api.inside(`globalThis.started=Date.now();globalThis.clickTimes=[];probeState={...probeState,response:{xhrId:1,status:200,complete:true,kind:'array',rows:0}};
+ readTjpProbe=async()=>({...probeState,jqueryActive:clicks===0&&Date.now()-started<1500?1:0});
+ button.click=()=>{clicks++;clickTimes.push(Date.now()-started);probeState={...probeState,responseSequence:clicks,response:{xhrId:clicks+1,status:200,complete:true,kind:'array',rows:clicks===1?0:1}};currentRows=clicks===1?[]:[{innerText:'검증정 8T',querySelectorAll:()=>Array(8).fill({}),querySelector:()=>null}];};`);
+ const order={id:'switch',name:'검증정 100mg',code:'123456789',pack:'8T',commonComparison:true};
+ assert.equal((await api.searchTjpProducts(order.code,order)).empty,true);
+ assert.equal((await api.searchTjpProducts('검증정',order)).rows.length,1);
+ assert.ok(api.inside('clickTimes[0]')>=1500);assert.equal(api.inside('clicks'),2);
+ assert.equal(order.tjpSearchTransitions.length,2);assert.equal(order.tjpSearchTransitions[0].inputTerm,order.code);assert.equal(order.tjpSearchTransitions[1].inputTerm,'검증정');assert.equal(order.tjpSearchTransitions[1].after.response.rows,1);
+ const stuck=tjpFixture();stuck.inside(`probeState={...probeState,jqueryActive:1,response:{xhrId:1,status:200,complete:true,kind:'array',rows:0}};`);
+ await assert.rejects(stuck.searchTjpProducts('검증정',{name:'검증정',pack:'8T'}),/재검색 차단/);assert.equal(stuck.inside('clicks'),0);
+});
+
+
+test('백제 상품 행 선택은 검증된 상품 표로 한정하고 상세/메타표 행을 제외',()=>{
+ const api=wholesaleMatcher();api.inside(`visible=()=>true;globalThis.productTable={};globalThis.metaTable={};globalThis.makeRow=table=>({innerText:'검증정 8T',matches:()=>false,querySelector:()=>null,querySelectorAll:()=>Array(3).fill({}),closest:selector=>selector==='table,[role="grid"]'?table:null});globalThis.actual=makeRow(productTable),meta=makeRow(metaTable);globalThis.doc={querySelectorAll:selector=>selector==='tr,[role="row"]'?[actual,meta]:[]};baekjeActiveDocument=doc;baekjeSearchTable=()=>({table:productTable});`);
+ assert.equal(api.inside('baekjeRows().length'),1);assert.equal(api.inside('baekjeRows()[0]===actual'),true);
+});
+
+
+test('티제이팜 검색 표 재생성 후 MAIN 요청 감시를 현재 표로 연결하고 이전 표 이벤트는 제외',async()=>{
+ const bg=backgroundMatcher();bg.evaluate(`globalThis.handlers={};globalThis.liveTable={};globalThis.document={readyState:'complete',querySelector:()=>liveTable};globalThis.settings={nTable:liveTable,bDrawing:false,bInitialised:true,_bInitComplete:true,jqXHR:{readyState:4}};function jq(){return{on:(event,handler)=>{handlers[event]=handler;},off:()=>{}};}jq.active=0;jq.fn={on(){},dataTable:{settings:[settings]}};globalThis.window={jQuery:jq};chrome.scripting={executeScript:async({func,args=[]})=>[{result:func(...args)}]};`);
+ const sender={tab:{id:7,url:'https://www.tjp.co.kr/Order/'}};await bg.readTjpSearchState(sender);
+ bg.evaluate(`globalThis.oldSettings={...settings};liveTable={};settings.nTable=liveTable;`);await bg.readTjpSearchState(sender);
+ bg.evaluate(`handlers['xhr.dt.cloverOrderSearchProbe']({},oldSettings,[],{readyState:4,status:200});`);assert.equal((await bg.readTjpSearchState(sender)).responseSequence,0);
+ bg.evaluate(`handlers['xhr.dt.cloverOrderSearchProbe']({},settings,[],{readyState:4,status:200});handlers['draw.dt.cloverOrderSearchProbe']({},settings);`);
+ const result=await bg.readTjpSearchState(sender);assert.equal(result.responseSequence,1);assert.equal(result.drawSequence,1);assert.equal(result.response.rows,0);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

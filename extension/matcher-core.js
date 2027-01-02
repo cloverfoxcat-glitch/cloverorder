@@ -336,7 +336,7 @@
       else if(strengthMissing&&!provisional)reason='후보 확인 필요: 함량 미확인';
       return {...actual,wanted,exactCode,strengthMissing,matches:!reason,reason};
     };
-    const geoDetailPack=value=>String(value||'').normalize('NFKC').replace(/\s*\/\s*(?:일반|전문)\s*-\s*(?:비보험|보험|비급여|급여)\s*$/,'').trim();
+    const geoDetailPack=value=>String(value||'').normalize('NFKC').replace(/\s*\/\s*(?:일반|전문)\s*-\s*(?:비보험|보험|비급여|급여)(?:\s+(?:오[·ㆍ]?남용(?:의약품)?|향정|마약|주의))*\s*$/,'').trim();
     const geoIdentity=(item,order)=>{
       const evidence=item.geo;if(!evidence?.detailVerified||pack(item.pack)!==pack(order.pack)||name(item.name,item.pack)!==name(order.name,order.pack))return false;
       const source=geoInfo({name:evidence.sourceName,pack:evidence.sourcePack,company:evidence.company,code:item.code},order,{provisional:true}),

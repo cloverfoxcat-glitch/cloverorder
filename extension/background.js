@@ -431,7 +431,7 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
       }
       return {xhrId:xhrId(xhr),status:Number(xhr?.status)||0,complete:xhr?.readyState===4,kind,rows};
     };
-    if(jq?.fn?.on&&(probe.jquery!==jq||probe.listenerProtocol!==2)){
+    if(jq?.fn?.on&&(probe.jquery!==jq||probe.listenerProtocol!==2||probe.table!==table)){
       if(probe.jquery)probe.jquery(document).off('.cloverOrderSearchProbe');
       jq(document).on('ajaxSend.cloverOrderSearchProbe',(event,xhr,settings)=>{probe.started++;if(matchesSearch(settings))probe.targetXhr=xhr;});
       jq(document).on('ajaxComplete.cloverOrderSearchProbe',(event,xhr)=>{probe.completed++;if(xhr&&xhr===probe.targetXhr){probe.responses++;probe.lastResponse=describe(xhr,xhr.responseJSON,xhr.responseJSON!==undefined);}});
@@ -441,7 +441,7 @@ async function readTjpSearchState(sender,{searchTerm='',beginSearch=false}={}){
       });
       jq(document).on('draw.dt.cloverOrderSearchProbe',(event,settings)=>{if(settings?.nTable===table)probe.draws++;});
       jq(document).on('error.dt.cloverOrderSearchProbe',(event,settings)=>{if(settings?.nTable===table)probe.tableErrors++;});
-      probe.jquery=jq;probe.listenerProtocol=2;
+      probe.jquery=jq;probe.table=table;probe.listenerProtocol=2;
     }
     const settings=Array.from(jq?.fn?.dataTable?.settings||jq?.fn?.dataTableSettings||[]).find(item=>item.nTable===table);
     const xhrState=Number(settings?.jqXHR?.readyState),xhrPending=xhrState>0&&xhrState<4;
