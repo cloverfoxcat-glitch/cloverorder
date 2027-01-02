@@ -361,7 +361,7 @@ function renderOrderErrorDialog() {
       return `<button type="button" class="order-error-candidate" data-error-candidate="${index}"><strong>${escapeHtml(candidate.vendorName || '상품명 미확인')}</strong><span>제약사 ${escapeHtml(candidate.vendorManufacturer || '확인 불가')} · 규격 ${escapeHtml(candidate.vendorPack || '확인 불가')}</span><span>보험코드 ${escapeHtml(supplierCandidateCode(candidate) || '미등록')} · 단가 ${candidate.price === null || candidate.price === undefined ? '미확인' : `₩${Number(candidate.price).toLocaleString('ko-KR')}`} · 재고 ${escapeHtml(stock)}</span><small title="${escapeHtml(rowId)}">행 ${escapeHtml(String(rowId).slice(0, 120))}</small><em>이 후보로 담기</em></button>`;
     })
     .join('');
-  const diagnosticContent = ['신덕', '백제약품', '청원양행'].includes(supplier)
+  const diagnosticContent = ['신덕', '백제약품', '청원양행', '티제이팜'].includes(supplier)
     ? `<section class="order-error-section"><p>확장 버전: ${escapeHtml(state.extensionVersion || '연결 확인 필요')} · 연결 코드 ${escapeHtml(state.extensionBridgeVersion || '확인 필요')}</p><div class="order-error-actions"><button type="button" class="button secondary" data-error-check-cart>담김 재확인</button><button type="button" class="button secondary" data-error-diagnostic>진단 복사</button></div><p class="small" id="order-error-diagnostic-status"></p><textarea id="order-error-diagnostic-text" class="order-error-diagnostic-text" aria-label="오류 진단 정보" readonly hidden></textarea></section>`
     : '';
   const modeContent =

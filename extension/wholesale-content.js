@@ -721,9 +721,11 @@
     while(Date.now()<deadline){const modal=query('.modal-cart');if(visible(modal))return modal;await new Promise(resolve=>setTimeout(resolve,100));}
     return null;
   }
-  function tjpCartSnapshot(order) {
+  function tjpCartRoots() {
     const searchTable=query('#table_id_1'),tables=[...document.querySelectorAll('table,[role="grid"]')].filter(table=>visible(table)&&table!==searchTable);
     const cartTables=tables.filter(table=>{
+      const headers=directCartHeaders(table).map(cell=>textOf(cell).replace(/\s+/g,''));
+      if(['주문일자','제조사','상품명','규격','수량','단가','금액','출고'].every(label=>headers.includes(label)))return true;
       if(['table_id_2','table_id_3'].includes(String(table.id||'')))return true;
       const identity=`${table.id||''} ${table.className||''} ${table.getAttribute('aria-label')||''}`;
       if(/cart|basket|장바구니/i.test(identity))return true;
@@ -731,7 +733,10 @@
       for(let depth=0;parent&&depth<4;depth++,parent=parent.parentElement){const heading=String(parent.innerText||parent.textContent||'').slice(0,1000);if(/장바구니|basket|cart/i.test(heading))return true;}
       return false;
     });
-    return cartRowsSnapshot(cartTables,new Set([searchTable]),'#setPqty');
+    return cartTables;
+  }
+  function tjpCartSnapshot(order) {
+    return cartRowsSnapshot(tjpCartRoots(),new Set([query('#table_id_1')]),'#setPqty');
   }
   async function waitForTjpCartUpdate(order,before,successBefore='',timeoutMs=30000) {
     const deadline=Date.now()+timeoutMs;
@@ -768,7 +773,10 @@
         const save=query('#btnBasketSave');
         if(!save){await report(message,order,'manual_review','#btnBasketSave 장바구니 버튼을 확인하지 못했습니다. 수동 확인 필요');continue;}
         if(save.disabled){await report(message,order,'manual_review','티제이팜 장바구니 버튼을 사용할 수 없습니다. 화면을 확인하고 수동 처리하세요.');continue;}
-        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature(),cartBefore=tjpCartSnapshot(order);await saveCartBaseline(message,order,'tjp-darami',cartBefore);
+        // Carry only an exact-code/pack-verified search name into EDI-less cart proof.
+        const selectedOrder=selectedCartOrder(order,matched.item);
+        Object.assign(order,{aliases:selectedOrder.aliases});
+        setField(fields.quantity,order.quantity);const successBefore=visibleCartSuccessSignature(),cartBefore=tjpCartSnapshot(order);await saveCartBaseline(message,order,'tjp-darami',cartBefore,matched.item);
         const cartAfter=await withTjpCartConfirm(message,order,async scope=>{
           assertBasketOnlyControl(save,message);cartAttempted=true;save.click();
           // Re-snapshot immediately after the click so fast AJAX updates and duplicate
@@ -2292,16 +2300,16 @@
     }catch(error){console.warn('[CloverOrder #cartList] diagnostic log failed: '+String(error?.message||error));}
   }
   function logVendorCartRead(adapter,snapshot,order) {
-    const roots=adapter==='baikje'?baekjeCartRoots():adapter==='geopharm'?geoCartRoots():chungoneCartRoots();
+    const roots=adapter==='tjp-darami'?tjpCartRoots():adapter==='baikje'?baekjeCartRoots():adapter==='geopharm'?geoCartRoots():chungoneCartRoots();
     const safeInputs=root=>[...root.querySelectorAll('input,select')].filter(input=>!['password','checkbox','radio','button','submit'].includes(input.type)&&!/password|token|secret|auth|cookie/i.test((input.name||'')+' '+(input.id||''))).slice(0,40).map(input=>({name:String(input.name||''),id:String(input.id||''),type:input.type||'',value:String(valueOf(input)).slice(0,160)}));
     const read={version:listenerVersion,adapter,rootFound:roots.length>0,parsedRowCount:snapshot.rows.length,requested:{name:order.name||'',code:order.code||'',pack:order.pack||'',quantity:order.quantity},roots:roots.slice(0,30).map(root=>({tag:root.tagName,id:root.id||'',rawText:String(root.innerText||root.textContent||'').slice(0,4000),inputs:safeInputs(root)})),parsedRows:snapshot.rows};
     console.log('[CloverOrder cart] '+JSON.stringify(read));
     return read;
   }
   function collectCartDiagnostic(adapter,order){
-    if(!['chungone','baikje','upharm-wos','geopharm'].includes(adapter))return {ok:false,reason:'지원하지 않는 거래처'};
+    if(!['chungone','baikje','upharm-wos','geopharm','tjp-darami'].includes(adapter))return {ok:false,reason:'지원하지 않는 거래처'};
     const code=normalizeInsuranceCode(order.code),names=orderNameTerms(order),matches=text=>!!code&&normalizeInsuranceCode(text).includes(code)||names.some(name=>name.length>=3&&normalize(text).includes(name));
-    const docs=['baikje','geopharm'].includes(adapter)?baekjeDocuments():adapter==='upharm-wos'?[...new Set([document,...upharmCartRoots().map(root=>root.ownerDocument)])]:[document],snapshot=adapter==='baikje'?baekjeCartState(order):adapter==='upharm-wos'?upharmCartSnapshot():adapter==='geopharm'?geoCartSnapshot(order):chungoneOrderSnapshot(order);
+    const docs=['baikje','geopharm'].includes(adapter)?baekjeDocuments():adapter==='upharm-wos'?[...new Set([document,...upharmCartRoots().map(root=>root.ownerDocument)])]:[document],snapshot=adapter==='tjp-darami'?tjpCartSnapshot(order):adapter==='baikje'?baekjeCartState(order):adapter==='upharm-wos'?upharmCartSnapshot():adapter==='geopharm'?geoCartSnapshot(order):chungoneOrderSnapshot(order);
     const rows=snapshot.rows.filter(row=>Matcher.comparison.rowIdentity(row,{...order,selectionVerified:true}));
     const cartRead=adapter==='upharm-wos'?logUpharmCartRead(snapshot,rows,order):logVendorCartRead(adapter,snapshot,order);
     const documents=docs.slice(0,8).map(doc=>{

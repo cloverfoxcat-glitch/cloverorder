@@ -1814,6 +1814,31 @@ test('비교 조회 응답은 90초 상한에서 실패하며 타이머를 정�
   await observed;assert.equal(timers.size,0);
 });
 
+
+test('티제이팜 EDI 없는 담김: 정확한 검색 행 이름을 실행·baseline·완료 증거에 연결하고 출고 confirm 유지',async()=>{
+ const f=await tjpConfirmFixture();f.api.context.confirmText='주문하신 제품은\n분당센터에서 1개,\n평택센터에서 0개가 출고됩니다.';
+ f.api.context.forwardBaseline=(m,o,a,snapshot,selection)=>f.bg.storeVendorCartCheckpoint({adapter:a,jobId:m.jobId,groupId:m.groupId,itemId:o.id,snapshot,selection},{tab:{id:7,url:'https://www.tjp.co.kr/Order/'}});
+ f.api.inside(`searchOrderRows=async()=>({term:order.code,result:{rows:[row]},matched:{item:{name:order.name+' (30정)',code:order.code,pack:'30T',row,stock:5},method:'insurance-code'}});
+  tjpCartSnapshot=()=>({rows:cartQty?[{name:order.name+' (30정)',code:'',pack:'30T',quantity:cartQty}]:[]});
+  saveCartBaseline=async(...args)=>{const saved=await forwardBaseline(...args);if(!saved.ok)throw Error('baseline');};
+  waitForTjpCartUpdate=async(o,b)=>{const after=tjpCartSnapshot(o);return CloverOrderMatcher.comparison.confirms(b,after,{...o,selectionVerified:true})?after:false;};`);
+ await f.api.runTjpQueueNow(f.message);
+ const item=f.bg.state().jobs[0].groups[0].orders[0];assert.equal(item.status,'carted');assert.equal(item.cartConfirmed,true);assert.equal(item.cartProof.kind,'quantity_delta');assert.ok(item.aliases.includes(f.order.name+' (30정)'));assert.equal(f.nativeCalls(),0);
+});
+test('티제이팜 읽기 진단: 저장 baseline 대비 EDI 없는 수량 증가만 완료·불변/다른 규격/기준 없음 거부, 재담기 0',async()=>{
+ for(const mode of ['valid','unchanged','other-pack','other-name','no-baseline']){
+  const bg=backgroundMatcher();await bg.evaluate(`(async()=>{const s=await readState(),g=s.jobs[0].groups[0];g.status='manual_review';g.orders=[{id:'item',name:'검증정 2/500mg',aliases:['검증정 2/500mg (30정)'],code:'123456789',pack:'30T',quantity:6,status:'manual_review',cartCheckpoint:{tabId:7,order:{name:'검증정 2/500mg',aliases:['검증정 2/500mg (30정)'],code:'123456789',pack:'30T',quantity:6,selectionVerified:true},snapshot:{rows:[{name:'검증정 2/500mg (30정)',code:'',pack:'30T',quantity:2}]}}}];await writeState(s);})()`);
+  bg.context.mode=mode;bg.evaluate(`chrome.runtime.getManifest=()=>({version:'test'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://tjp.co.kr/Order/'});injectWholesaleScripts=async()=>{};globalThis.calls=[];chrome.tabs.create=chrome.tabs.update=chrome.tabs.reload=async()=>{throw Error('read only');};chrome.tabs.sendMessage=async(id,m)=>{calls.push(m.type);return m.type==='PING'?{ok:true,version:'test'}:{ok:true,cartRead:{rootFound:true,parsedRows:[{name:'검증정 2/500mg (30정)',code:'',pack:'30T',quantity:8}]},snapshot:{rows:[{name:mode==='other-name'?'다른검증정':'검증정 2/500mg (30정)',code:'',pack:mode==='other-pack'?'100T':'30T',quantity:mode==='unchanged'?2:8}]}};};`);
+  if(mode==='no-baseline')await bg.evaluate(`(async()=>{const s=await readState();delete s.jobs[0].groups[0].orders[0].cartCheckpoint;await writeState(s);})()`);
+  const result=await bg.inspectOrderDiagnostic({jobId:'job',order:{id:'item',supplier:'티제이팜',name:'검증정 2/500mg',code:'123456789',pack:'30T',quantity:6}},{tab:{url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}});
+  assert.equal(result.page?.cartRead.rootFound,true,mode);assert.equal(!!result.receipt?.cartConfirmed,mode==='valid',mode);assert.equal(bg.evaluate('calls.includes("RUN_VENDOR_QUEUE")'),false);if(mode!=='no-baseline')assert.equal(result.baseline.rows[0].quantity,2);
+ }
+});
+test('티제이팜 content 읽기 진단은 TJP snapshot과 parsedRows 사용, 다른 거래처 파서로 우회하지 않음',()=>{
+ const api=wholesaleMatcher({document:{querySelectorAll:()=>[]}});api.inside(`tjpCartSnapshot=()=>({rows:[{name:'검증정 2/500mg',code:'',pack:'30T',quantity:6}]});chungoneOrderSnapshot=()=>{throw Error('wrong adapter');};logVendorCartRead=(adapter,snapshot)=>({adapter,rootFound:true,parsedRows:snapshot.rows});`);
+ const result=api.inside(`collectCartDiagnostic('tjp-darami',{name:'검증정 2/500mg',code:'123456789',pack:'30T',quantity:6})`);assert.equal(result.ok,true);assert.equal(result.cartRead.adapter,'tjp-darami');assert.equal(result.snapshot.rows.length,1);
+});
+
 async function main(){
   let failed=0;
   for(const {name,run} of tests){try{await run();process.stdout.write(`✓ ${name}\n`);}catch(error){failed++;process.stderr.write(`✗ ${name}\n${error.stack}\n`);}}

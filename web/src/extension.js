@@ -1351,7 +1351,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'pen-package-match-0.1.104',
+    webBuild: 'tjp-cart-evidence-0.1.105',
     timings: sanitizeCartDiagnostic(cartTimingsFor(order)||result?.job?.cartTimings||null),
     nameSettings: (()=>{const product=state.master.find(p=>p.id===order.productId)||resolveProductMatch({code:order.code,name:order.name}).product;return {orderName:order.name,catalogName:product?.name||'',searchAliases:globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,product?.aliases||[]),excludedAliases:(product?.aliases||[]).filter(alias=>!globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,[alias]).length),sameCodeProducts:order.code?state.master.filter(p=>insuranceCodeDigits(p.code)===insuranceCodeDigits(order.code)).slice(0,8).map(p=>({id:p.id,name:p.name,packs:p.packs})):[]};})(),
     shippingNote: tjpShippingNote(order),
@@ -1422,7 +1422,7 @@ async function copyFailedCartDiagnostics() {
       const expected = cartDiagnosticOrder(order);
       let result = { ok: false, reason: connected ? '이 거래처는 읽기 진단 대상이 아닙니다.' : '확장 연결 응답을 받지 못했습니다.' };
       if (comparisonDiagnosticsFor(order).length && /실패사유: (?:비교보류|품절\/미취급)/.test(order.extensionMessage || '')) result = { ok: true, reason: '4곳 비교 단계 진단' };
-      else if (connected && ['신덕','지오팜','백제약품','청원양행'].includes(expected.supplier)) {
+      else if (connected && ['신덕','지오팜','백제약품','청원양행','티제이팜'].includes(expected.supplier)) {
         try { result = await requestCartDiagnostic(expected); }
         catch { result = { ok: false, reason: '진단 응답을 받지 못했습니다.' }; }
       }

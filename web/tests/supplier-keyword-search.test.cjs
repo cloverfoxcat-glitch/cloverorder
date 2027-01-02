@@ -44,3 +44,13 @@ test('거래처 규칙 검색: 방향키·Escape 및 결과 HTML 이스케이프
  assert.equal(element('supplier-rule-keyword').dataset.ruleOptionIndex,'0');assert.match(element('supplier-rule-keyword-options').innerHTML,/&lt;검증&gt;/);
  run(`handleSupplierRuleKeywordKeydown({key:'Escape',preventDefault(){}});`);assert.equal(element('supplier-rule-keyword-options').hidden,true);
 });
+
+
+test('티제이팜 담기확인실패 해결창과 전체 진단 복사에 읽기 진단 포함',async()=>{
+ const {run,element}=financeApp();
+ run(`state.orders=[{id:'tjp',name:'검증정 2/500mg',code:'123456789',pack:'30T',quantity:6,supplier:'티제이팜',status:'거래처 확인 필요',extensionMessage:'담기확인실패 · 동일 품목·규격 수량 증가 미확인'}];orderErrorDialogId='tjp';`);
+ run('renderOrderErrorDialog()');
+ assert.match(element('order-error-content').innerHTML,/data-error-diagnostic/);assert.match(element('order-error-content').innerHTML,/order-error-diagnostic-text/);
+ run(`globalThis.reads=0;globalThis.copied='';ensureExtensionConnection=async()=>true;visibleOrders=()=>state.orders;requestCartDiagnostic=async()=>{reads++;return {ok:true,baseline:{rows:[]},page:{cartRead:{parsedRows:[{name:'검증정 2/500mg',pack:'30T',quantity:6}]}}};};globalThis.navigator={clipboard:{writeText:async text=>{copied=text;}}};`);
+ await run('copyFailedCartDiagnostics()');assert.equal(run('reads'),1);assert.equal(run('JSON.parse(copied).items[0].inspection.ok'),true);assert.match(run('copied'),/parsedRows/);
+});
