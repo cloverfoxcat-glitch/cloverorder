@@ -55,6 +55,7 @@ function bind() {
           .querySelectorAll('.view')
           .forEach((x) => x.classList.toggle('active', x.id === `${b.dataset.view}-view`));
         if (b.dataset.view === 'history') renderCartHistory();
+        if (b.dataset.view === 'payments') renderSupplierFinanceSummary();
         if (b.dataset.view === 'suppliers') {
           renderSupplierRules();
           renderSupplierPriority();
