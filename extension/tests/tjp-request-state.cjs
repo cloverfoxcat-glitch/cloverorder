@@ -4,13 +4,13 @@ const root=require('node:path').resolve(__dirname,'..');
 const core=fs.readFileSync(root+'/matcher-core.js','utf8'),background=fs.readFileSync(root+'/background.js','utf8');
 const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)\(\);\s*$/,'globalThis.api={searchTjpProducts,matchTjpProduct,runTjpQueueNow,searchOrderRows};})();');
 (async()=>{const browser=await chromium.launch({headless:true,channel:'chromium',args:['--no-sandbox']});try{
- for(const scenario of ['stale-overlay','busy-request','hidden-overlay-busy','empty-completed','unknown-state','no-new-response','wrong-pack','null-response','null-text','null-processing','invalid-json','dt-error','code-two-packs','queue-null','otc-code-empty-name','otc-empty-pending-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','otc-null-empty-name','null-empty-inflight','loading-loop','processing-loop']){
+ for(const scenario of ['stale-overlay','busy-request','hidden-overlay-busy','empty-completed','unknown-state','no-new-response','wrong-pack','null-response','null-text','null-processing','invalid-json','dt-error','code-two-packs','queue-null','otc-code-empty-name','otc-empty-pending-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','otc-null-empty-name','null-empty-inflight','null-draw-pending','loading-loop','processing-loop']){
   const page=await browser.newPage();
   const html=`<!doctype html><meta charset="utf-8"><input name="radio_view" value="1" type="radio" checked><div id="search_div_1"><input id="search_name_1" placeholder="상품명/보험코드 입력"><input id="search_name_2" placeholder="제약사명 입력"><button type="button">검색</button></div><div id="overlay_1">조회중</div><table id="table_id_1"><thead><tr><th>제약사</th><th>상품명</th><th>규격</th><th>특성</th><th>보험코드</th><th>단가</th><th>분당재고</th><th>평택재고</th></tr></thead><tbody><tr><td colspan="8" class="dataTables_empty">검색 결과 없음</td></tr></tbody></table><input id="ItemName" value="직전약품"><input id="ItemUnit" value="100T"><input id="ItemPrice" value="99999"><button id="final">최종 주문</button>`;
   await page.route('**/*',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:html}));
   await page.goto('https://www.tjp.co.kr/Order/');
   await page.evaluate(scenario=>{
-    const realNow=Date.now.bind(Date),start=realNow(),later=setTimeout.bind(window);Date.now=()=>start+(realNow()-start)*5;window.setTimeout=(fn,delay,...args)=>later(fn,Math.max(1,delay/5),...args);
+    const realNow=Date.now.bind(Date),start=realNow(),later=setTimeout.bind(window);Date.now=()=>start+(realNow()-start)*2;window.setTimeout=(fn,delay,...args)=>later(fn,Math.max(1,delay/2),...args);
     window.startedAt=Date.now();window.clickStates=[];window.searchClicks=0;window.finalClicks=0;window.events=[];window.ajaxHandlers={};
     function jq(){return {on:(name,handler)=>{ajaxHandlers[name]=handler;},off:()=>{}};}
     jq.active=0;window.tableState={nTable:document.querySelector('#table_id_1'),bDrawing:false,bInitialised:true,_bInitComplete:true,jqXHR:{readyState:4}};
@@ -31,7 +31,7 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
       }
       jq.active++;tableState.jqXHR={readyState:2};ajaxHandlers['ajaxSend.cloverOrderSearchProbe']?.({},tableState.jqXHR,{data:scenario==='client-wrapped-empty'?JSON.stringify({keyword:search_name_1.value}):{keyword:scenario==='unrelated-ajax-empty'?'DIFFERENT_QUERY':search_name_1.value}});
       setTimeout(()=>{
-        if(!['empty-completed','null-response','null-text','null-processing','invalid-json','dt-error','queue-null','code-two-packs','otc-code-empty-name','otc-empty-pending-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','otc-null-empty-name','null-empty-inflight'].includes(scenario))document.querySelector('tbody').innerHTML='<tr><td>제약사</td><td>란투스주 솔로스타</td><td>'+(scenario==='wrong-pack'?'10PEN':'5PEN')+'</td><td></td><td>123456789</td><td>10000</td><td>8</td><td>4</td></tr>';
+        if(!['empty-completed','null-response','null-text','null-processing','invalid-json','dt-error','queue-null','code-two-packs','otc-code-empty-name','otc-empty-pending-name','client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','otc-null-empty-name','null-empty-inflight','null-draw-pending'].includes(scenario))document.querySelector('tbody').innerHTML='<tr><td>제약사</td><td>란투스주 솔로스타</td><td>'+(scenario==='wrong-pack'?'10PEN':'5PEN')+'</td><td></td><td>123456789</td><td>10000</td><td>8</td><td>4</td></tr>';
         let json=scenario==='empty-completed'?[]:[{}];
         if(['null-response','null-processing','queue-null'].includes(scenario))json=null;
         if(scenario==='code-two-packs'){
@@ -53,9 +53,9 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
           }
         }
         const freshEmpty=()=>{document.querySelector('tbody').innerHTML='<tr><td class="dataTables_empty" colspan="8">No data available in table</td></tr>';ajaxHandlers['draw.dt.cloverOrderSearchProbe']?.({},tableState);};
-        if(['null-rendered-empty','null-draw-empty','null-rendered-late','http-error-empty','null-empty-processing-residue','null-rendered-error-event','null-empty-inflight'].includes(scenario))json=null;
+        if(['null-rendered-empty','null-draw-empty','null-rendered-late','http-error-empty','null-empty-processing-residue','null-rendered-error-event','null-empty-inflight','null-draw-pending'].includes(scenario))json=null;
         if(scenario==='object-rendered-empty')json={};
-        if(['null-rendered-empty','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','null-empty-inflight'].includes(scenario))freshEmpty();
+        if(['null-rendered-empty','object-rendered-empty','http-error-empty','null-empty-processing-residue','null-rendered-error-event','null-empty-inflight','null-draw-pending'].includes(scenario))freshEmpty();
         if(scenario==='null-draw-empty')ajaxHandlers['draw.dt.cloverOrderSearchProbe']?.({},tableState);
         if(scenario==='null-rendered-late')setTimeout(freshEmpty,1200);
         if(scenario==='null-empty-processing-residue')tableState.bDrawing=true;
@@ -66,6 +66,7 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
         else tableState.jqXHR.responseJSON=json;
         if(scenario==='null-processing')tableState.bDrawing=true;
         if(scenario==='dt-error')ajaxHandlers['error.dt.cloverOrderSearchProbe']?.({},tableState,7,'PRIVATE_DATATABLE_ERROR');
+        if(scenario==='null-draw-pending'){jq.active=1;window.pendingUntil=Date.now()+2000;setTimeout(()=>{jq.active=0;},2000);}
         if(scenario==='null-empty-inflight'){jq.active=1;tableState.jqXHR.readyState=2;}
         if(scenario==='otc-empty-pending-name'&&search_name_1.value!=='후시메드연고'){jq.active++;setTimeout(()=>{jq.active--;},2000);}
         const completed=tableState.jqXHR;if(['client-ajax-empty','client-wrapped-empty','client-ajax-null','unrelated-ajax-empty'].includes(scenario))delete tableState.jqXHR;if(scenario!=='null-empty-inflight')ajaxHandlers['ajaxComplete.cloverOrderSearchProbe']?.({},completed);
@@ -116,9 +117,10 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
     let error='',rows=-1,item=null;
     try{const searched=await api.searchTjpProducts(order.code,order);rows=searched.rows.length;const match=api.matchTjpProduct(searched.rows,order);item=match.item?{code:match.item.code,pack:match.item.pack}:null;}
     catch(failure){error=failure.message;}
-    return {error,rows,item,searchClicks,finalClicks,sentQuery:window.sentQuery,sentCompany:window.sentCompany,clickedAt:window.clickedAt,overlayVisible:getComputedStyle(document.querySelector('#overlay_1')).display!=='none'};
+    return {error,rows,item,searchClicks,finalClicks,finishedAt:Date.now(),pendingUntil:window.pendingUntil||0,sentQuery:window.sentQuery,sentCompany:window.sentCompany,clickedAt:window.clickedAt,overlayVisible:getComputedStyle(document.querySelector('#overlay_1')).display!=='none'};
   },scenario);
   assert.equal(result.finalClicks,0);
+  if(scenario==='null-draw-pending')assert.ok(result.finishedAt>=result.pendingUntil,'new empty draw cannot complete while jqueryActive is 1');
   if(scenario==='otc-empty-pending-name')assert.equal(result.clickStates.every(state=>state.active===0),true,'never overlap a name search with the previous request');
   if(['otc-code-empty-name','otc-empty-pending-name','otc-null-empty-name'].includes(scenario)){assert.equal(result.matched,'10g');assert.equal(result.term,'후시메드연고');assert.equal(result.quotes[0].price,950);assert.equal(result.searchClicks,4);assert.equal(result.wrongCode,false);assert.equal(result.wrongPack,false);}
   else if(scenario==='code-two-packs'){assert.equal(result.fullNameError,'');assert.equal(result.rows,2);assert.deepEqual(result.packs,['30C','300C',null]);assert.equal(result.searchClicks,2);}
@@ -129,7 +131,7 @@ const content=fs.readFileSync(root+'/wholesale-content.js','utf8').replace(/\}\)
   else if(['no-new-response','unrelated-ajax-empty','null-empty-inflight'].includes(scenario)){assert.match(result.error,/타임아웃/);assert.equal(result.searchClicks,1);}
   else {
     assert.equal(result.error,'');assert.equal(result.searchClicks,1);assert.equal(result.sentQuery,'123456789');assert.equal(result.sentCompany,'');
-    if(['null-response','null-text','null-processing','client-ajax-null','empty-completed','client-ajax-empty','client-wrapped-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','null-rendered-error-event','null-empty-processing-residue'].includes(scenario)){assert.equal(result.rows,0);assert.equal(result.item,null);}
+    if(['null-response','null-text','null-processing','client-ajax-null','empty-completed','client-ajax-empty','client-wrapped-empty','null-rendered-empty','null-draw-empty','null-rendered-late','object-rendered-empty','null-rendered-error-event','null-empty-processing-residue','null-draw-pending'].includes(scenario)){assert.equal(result.rows,0);assert.equal(result.item,null);}
     else if(scenario==='wrong-pack'){assert.equal(result.rows,1);assert.equal(result.item,null);}
     else {assert.deepEqual(result.item,{code:'123456789',pack:'5PEN'});if(scenario!=='hidden-overlay-busy')assert.equal(result.overlayVisible,true);}
     if(scenario==='busy-request'||scenario==='hidden-overlay-busy')assert.ok(result.clickedAt>=2000,'must not search while a real request is active');

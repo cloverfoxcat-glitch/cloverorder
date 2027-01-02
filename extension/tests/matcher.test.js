@@ -36,7 +36,7 @@ function backgroundMatcher(overrides={}){
     chrome:{storage:{local:{get:async()=>({'cloverorder.extension.state.v1':structuredClone(saved)}),set:async value=>{saved=structuredClone(value['cloverorder.extension.state.v1']);}}},tabs:{onUpdated:{addListener(){},removeListener(){}},sendMessage:async(id,message)=>{messages.push(message);return{ok:true};}},runtime:{onStartup:{addListener(){}},onMessage:{addListener(){}}}},
     ...overrides,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={armChungoneSearchProbe,setMainWorldDialogInterception,inspectCartRequestStates,readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','background.js'),'utf8')+'\nglobalThis.api={readGeoSearchState,armChungoneSearchProbe,setMainWorldDialogInterception,inspectCartRequestStates,readUpharmSearchState,stopUpharmQueue,compareSupplierPrices,updateItemStatus,sendWholesaleMessage,claimUpharmProgress,interruptUpharmExecution,waitForUpharmGroup,prepareWholesaleTabForRetry,processGroup,recoverChungoneReload,storeChungoneCheckpoint,confirmedCartResults,inspectOrderDiagnostic,storeVendorCartCheckpoint,readTjpSearchState,queueOrders,appendJobGroup};',context);
   return{...context.api,context,messages,state:()=>saved,evaluate:code=>vm.runInContext(code,context)};
 }
 
@@ -745,7 +745,7 @@ test('HTTP 2xx·요청 완료·새 빈 렌더링이 확인되면 JSON null도 0�
   assert.equal(api.tjpCanUseRenderedEmpty(probe,before,{emptyRendered:true,freshRender:true}),true);
   for(const changed of [{response:{...probe.response,status:500}},{responseSequence:1,response:{...probe.response,xhrId:1}},{documentReady:false},{searchPending:true},{tableRequestPending:true},{response:{...probe.response,complete:false}},{response:{...probe.response,kind:'invalid_json'}}])assert.equal(api.tjpCanUseRenderedEmpty({...probe,...changed},before,{emptyRendered:true,freshRender:true}),false);
   for(const evidence of [{emptyRendered:false,freshRender:true},{emptyRendered:true,freshRender:false}])assert.equal(api.tjpCanUseRenderedEmpty(probe,before,evidence),false);
-  assert.equal(api.tjpCanUseRenderedEmpty({...probe,jqueryActive:1,processing:true},before,{emptyRendered:true,freshRender:true}),true);
+  assert.equal(api.tjpCanUseRenderedEmpty({...probe,jqueryActive:1,processing:true},before,{emptyRendered:true,freshRender:true}),false);
   assert.doesNotThrow(()=>api.assertTjpSearchResponse(probe,before,{allowRenderedEmpty:true}));
   assert.doesNotThrow(()=>api.assertTjpSearchResponse(probe,before));
 });
@@ -1940,6 +1940,71 @@ test('티제이팜 검색 표 재생성 후 MAIN 요청 감시를 현재 표로 
  bg.evaluate(`handlers['xhr.dt.cloverOrderSearchProbe']({},oldSettings,[],{readyState:4,status:200});`);assert.equal((await bg.readTjpSearchState(sender)).responseSequence,0);
  bg.evaluate(`handlers['xhr.dt.cloverOrderSearchProbe']({},settings,[],{readyState:4,status:200});handlers['draw.dt.cloverOrderSearchProbe']({},settings);`);
  const result=await bg.readTjpSearchState(sender);assert.equal(result.responseSequence,1);assert.equal(result.drawSequence,1);assert.equal(result.response.rows,0);
+});
+
+
+test('지오팜 MAIN 요청 시퀀스는 검색어별 응답을 추적하고 늦은 이전 응답을 거부',async()=>{
+ const bg=backgroundMatcher();bg.context.URLSearchParams=URLSearchParams;
+ bg.evaluate(`globalThis.resolvers=[];globalThis.document={addEventListener(){},querySelector:()=>null};globalThis.location={href:'https://orderpharm.geo-pharm.com/order'};globalThis.window={fetch:()=>new Promise(resolve=>resolvers.push(resolve))};chrome.scripting={executeScript:async({func,args=[]})=>[{result:func(...args)}]};`);
+ const sender={tab:{id:7,url:'https://orderpharm.geo-pharm.com/order'}};
+ await bg.readGeoSearchState(sender,{beginSearch:true,searchTerm:'old'});bg.evaluate(`void window.fetch('/search?q=old')`);
+ const current=await bg.readGeoSearchState(sender,{beginSearch:true,searchTerm:'new'});bg.evaluate(`void window.fetch('/search?q=new')`);
+ bg.evaluate(`resolvers[1]({status:200})`);await Promise.resolve();let state=await bg.readGeoSearchState(sender,{token:current.token});assert.equal(state.completed,true);assert.equal(state.active,1);
+ bg.evaluate(`resolvers[0]({status:200})`);await Promise.resolve();state=await bg.readGeoSearchState(sender,{token:current.token});assert.equal(state.active,0);assert.equal(state.foreignAfter,true);assert.ok(state.requestId>=2);
+});
+test('지오팜 stale: 로딩/본문 변화 또는 이전 응답으로는 현재 검색어 결과를 채택하지 않음',async()=>{
+ const oldRow={innerText:'직전 품목 60T'},makeDoc=row=>({readyState:'complete',documentElement:{},body:{innerText:row.innerText},querySelector:()=>null,querySelectorAll:()=>[row]});
+ const oldDoc=makeDoc(oldRow),frame={id:'item_list_iframe',contentDocument:oldDoc},doc={querySelector:selector=>selector==='#item_list_iframe'?frame:null};
+ const api=wholesaleMatcher({...fastClock(),document:doc});
+ api.inside(`chrome.runtime.sendMessage=async()=>({ok:true,token:'t',completed:true,status:200,active:0,foreignAfter:false});`);
+ await assert.rejects(api.waitForGeoList(frame,oldDoc,oldRow.innerText+'|',()=>true,1200,{probe:{token:'t'},beforeRows:[oldRow]}),/이전 행.*시간초과/);
+ frame.contentDocument=makeDoc({innerText:'새 품목 8T'});
+ api.inside(`chrome.runtime.sendMessage=async()=>({ok:true,token:'t',completed:false,status:0,active:1});`);
+ await assert.rejects(api.waitForGeoList(frame,oldDoc,oldRow.innerText+'|',()=>true,1200,{probe:{token:'t'}}),/응답 미확인/);
+ api.inside(`chrome.runtime.sendMessage=async()=>({ok:true,token:'t',completed:true,status:200,active:0,foreignAfter:false});`);
+ const result=await api.waitForGeoList(frame,oldDoc,oldRow.innerText+'|',()=>false,3000,{probe:{token:'t'}});assert.equal(result.rows[0].innerText,'새 품목 8T');
+});
+test('티제이팜 새 null/빈 draw도 jqueryActive가 남으면 반환·이름 재검색하지 않고 완료까지 대기',async()=>{
+ const api=tjpFixture();api.inside(`globalThis.start=Date.now();probeState={...probeState,responseSequence:5,drawSequence:5,response:{xhrId:5,status:200,complete:true,kind:'null'}};readTjpProbe=async()=>({...probeState,jqueryActive:Date.now()-start<1800?1:0});`);
+ const result=await api.waitForTjpSearch('old',{},6000,{beforeProbe:{responseSequence:4,response:{xhrId:4}}});
+ assert.equal(result.emptyResponseConfirmed,true);assert.ok(api.inside('Date.now()-start')>=1800);assert.equal(api.inside('clicks'),0);
+ const stuck=tjpFixture();stuck.inside(`probeState={...probeState,jqueryActive:1,responseSequence:5,response:{xhrId:5,status:200,complete:true,kind:'null'}};`);
+ await assert.rejects(stuck.waitForTjpSearch('old',{},6000,{beforeProbe:{responseSequence:4}}),/타임아웃/);assert.equal(stuck.inside('clicks'),0);
+});
+test('백제 비교 응답은 60초 이내 query_timeout 반환, 채널 종료도 명확한 실패로 변환',async()=>{
+ for(const mode of ['hung','channel']){
+  const bg=backgroundMatcher(fastClock());bg.context.mode=mode;
+  bg.evaluate(`chrome.tabs.sendMessage=()=>mode==='hung'?new Promise(()=>{}):Promise.reject(new Error('The message port closed before a response was received.'));`);
+  const result=await bg.sendWholesaleMessage(7,{type:'RUN_VENDOR_QUEUE',adapter:'baikje',supplier:'백제약품',quoteOnly:true,orders:[{id:'x',commonComparison:true}]});
+  assert.equal(result.ok,true);assert.equal(result.quotes.length,0);assert.equal(result.comparisonChecks[0].kind,'query_timeout');assert.match(result.comparisonChecks[0].reason,/60초/);
+ }
+});
+test('청원 기존 장바구니 품목은 checkpoint 후 Enter/재담기 없이 manual_review',async()=>{
+ const api=wholesaleMatcher({MutationObserver:class{observe(){}disconnect(){}}});
+ api.inside(`report=async(m,o,status,text)=>{globalThis.outcome={status,text};return true;};searchOrderRows=async()=>({term:'123456789',result:{rows:[{}]},matched:{item:{row:{click(){}},name:'검증디에스장용캅셀250MG',code:'123456789',pack:'300C'}}});
+ query=()=>({});rightSectionSignature=()=>'';waitForChungoneOrderCount=async()=>({dispatchEvent(){throw Error('must not press Enter')}});setField=()=>{};
+ chungoneOrderSnapshot=()=>({rows:[{name:'검증디에스장용캅셀250MG',code:'123456789',pack:'300C',quantity:1}]});chrome.runtime.sendMessage=async m=>{globalThis.checkpoint=m;return {ok:true};};`);
+ await api.runChungoneQueue({jobId:'j',groupId:'g',orders:[{id:'x',name:'검증DS장용캡슐',code:'123456789',pack:'300C',quantity:1}]});
+ assert.equal(api.inside('outcome.status'),'manual_review');assert.match(api.inside('outcome.text'),/이미 청원 장바구니에 있음/);assert.equal(api.inside('checkpoint.selection.code'),'123456789');assert.equal(api.inside('checkpoint.snapshot.rows[0].quantity'),1);
+});
+test('청원 중복 차단은 같은 코드라도 다른 규격 100C에는 적용하지 않음',()=>{
+ const api=wholesaleMatcher();api.inside(`globalThis.row={code:'123456789',pack:'100C',quantity:1};globalThis.order={code:'123456789',pack:'300C',selectionVerified:true};`);
+ assert.equal(api.inside('Number(row.quantity)>0&&Matcher.comparison.pack(row.pack)===Matcher.comparison.pack(order.pack)&&Matcher.comparison.rowIdentity(row,order)'),false);
+});
+test('청원 inspection: 검색 표가 바뀌어도 저장한 코드·규격 검증 이름 연결, 수량 불변/다른 규격은 완료 거부',()=>{
+ const api=wholesaleMatcher();api.inside(`chungoneRows=()=>[];matchChungoneRows=()=>({});globalThis.order={name:'검증DS장용캡슐',code:'123456789',pack:'300C',quantity:1,selectionVerified:true,cartCatalogSelection:{name:'검증디에스장용캅셀250MG',code:'123456789',pack:'300C'}};globalThis.row={name:'검증디에스장용캅셀250MG',code:'',pack:'300C',quantity:1};`);
+ const result=api.inside(`bindCartCatalogIdentity({rows:[row]},order,'chungone')`),order=api.inside('order');
+ assert.equal(result.rows[0].code,'123456789');assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},result,order),true);assert.equal(matcher.confirmsCartSnapshotAdd(result,result,order),false);
+ api.inside(`row.pack='100C'`);assert.equal(matcher.confirmsCartSnapshotAdd({rows:[]},api.inside(`bindCartCatalogIdentity({rows:[row]},order,'chungone')`),order),false);
+});
+
+test('청원 background inspection은 검증 검색 행을 content에 전달하고 baseline 대비 증가만 완료',async()=>{
+ for(const unchanged of [false,true]){
+  const bg=backgroundMatcher();await bg.evaluate(`(async()=>{const s=await readState(),g=s.jobs[0].groups[0];g.supplier='청원양행';g.orders=[{id:'item',name:'검증DS장용캡슐',code:'123456789',pack:'300C',quantity:1,status:'manual_review',cartCheckpoint:{tabId:7,catalogSelection:{name:'검증디에스장용캅셀250MG',code:'123456789',pack:'300C'},order:{name:'검증DS장용캡슐',aliases:['검증디에스장용캅셀250MG'],code:'123456789',pack:'300C',quantity:1,selectionVerified:true},snapshot:{rows:${unchanged?"[{name:'검증디에스장용캅셀250MG',code:'123456789',pack:'300C',quantity:1}]":"[]"}}}}];await writeState(s);})()`);
+  bg.evaluate(`chrome.runtime.getManifest=()=>({version:'test'});chrome.tabs.get=async()=>({id:7,status:'complete',url:'https://p.chungone.co.kr/order/order_list.asp'});injectWholesaleScripts=async()=>{};globalThis.calls=[];chrome.tabs.sendMessage=async(id,m)=>{calls.push(m);return m.type==='PING'?{ok:true,version:'test'}:{ok:true,cartRead:{rootFound:true},snapshot:{rows:[{name:m.order.cartCatalogSelection.name,code:m.order.cartCatalogSelection.code,pack:'300C',quantity:1}]}};};`);
+  const result=await bg.inspectOrderDiagnostic({jobId:'job',order:{id:'item',supplier:'청원양행',name:'검증DS장용캡슐',code:'123456789',pack:'300C',quantity:1}},{tab:{url:'https://cloverfoxcat-glitch.github.io/cloverorder/'}});
+  assert.equal(result.checks.matchedRowCount,1);assert.equal(result.checks.quantityDeltaMatches,!unchanged);assert.equal(!!result.receipt?.cartConfirmed,!unchanged);assert.equal(bg.evaluate("calls.some(m=>m.type==='RUN_VENDOR_QUEUE')"),false);
+ }
 });
 
 async function main(){

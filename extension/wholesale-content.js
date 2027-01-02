@@ -321,7 +321,7 @@
     message.comparisonChecks=Array.isArray(message.comparisonChecks)?message.comparisonChecks:[];
     message.comparisonChecks=message.comparisonChecks.filter(item=>item.orderId!==order.id);
     const reason=String(check.reason||'');
-    const safe={...check,...(order.tjpSearchTransitions?.length?{searchTransitions:order.tjpSearchTransitions}:{}),...(/로그인|세션|인증|토큰/i.test(reason)?{reason:'로그인·세션·인증 확인 필요'}:{}),orderId:order.id,supplier:String(message.supplier||order.supplier||check.supplier||'')};
+    const safe={...check,...(order.tjpSearchTransitions?.length?{searchTransitions:order.tjpSearchTransitions}:{}),...(order.geoSearchEvidence?{searchEvidence:order.geoSearchEvidence}:{}),...(/로그인|세션|인증|토큰/i.test(reason)?{reason:'로그인·세션·인증 확인 필요'}:{}),orderId:order.id,supplier:String(message.supplier||order.supplier||check.supplier||'')};
     message.comparisonChecks.push(safe);
     console.log('[CloverOrder comparison] '+JSON.stringify(safe));
   }
@@ -527,7 +527,7 @@
   function tjpCompletedEmptyResponse(probe){
     const response=probe?.response;
     return probe?.ok===true&&response?.complete===true&&response.status>=200&&response.status<300&&
-      (response.kind==='null'||response.kind==='array'&&response.rows===0)&&probe.searchPending!==true&&probe.tableRequestPending!==true;
+      (response.kind==='null'||response.kind==='array'&&response.rows===0)&&probe.jqueryActive===0&&probe.searchPending!==true&&probe.tableRequestPending!==true;
   }
   function tjpSearchBusy(probe){
     if(tjpCompletedEmptyResponse(probe)&&probe.jqueryActive===0)return false;
@@ -569,7 +569,7 @@
   function tjpCanUseRenderedEmpty(probe,before,{emptyRendered=false,freshRender=false}={}){
     const status=Number(probe?.response?.status);
     return !!(emptyRendered&&freshRender&&status>=200&&status<300&&probe.response.kind!=='invalid_json'&&
-      probe?.ok===true&&probe.documentReady===true&&probe.searchPending!==true&&probe.tableRequestPending!==true&&probe.response.complete===true&&tjpFreshResponse(probe,before));
+      probe?.ok===true&&probe.documentReady===true&&probe.jqueryActive===0&&probe.searchPending!==true&&probe.tableRequestPending!==true&&probe.response.complete===true&&tjpFreshResponse(probe,before));
   }
   function assertTjpSearchResponse(probe,before,{allowRenderedEmpty=false,deferNull=false}={}){
     if(allowRenderedEmpty||tjpFreshResponse(probe,before)&&tjpCompletedEmptyResponse(probe))return;
@@ -589,7 +589,7 @@
         emptyRendered:tjpEmptyTableRendered(),freshRender:didMutate()||Number(probe?.drawSequence)>Number(beforeProbe?.drawSequence),
       });
       if(tjpFreshResponse(probe,beforeProbe)&&tjpCompletedEmptyResponse(probe)||emptyConfirmed)return {...probe,emptyResponseConfirmed:true};
-      assertTjpSearchResponse(probe,beforeProbe);
+      if(probe?.jqueryActive===0&&probe.searchPending!==true&&probe.tableRequestPending!==true)assertTjpSearchResponse(probe,beforeProbe);
       const alertPending=tjpSearchAlertPending();
       const signature=tjpTableSignature(),fresh=tjpFreshResponse(probe,beforeProbe);
       if(!alertPending&&!tjpSearchBusy(probe)&&fresh&&(signature!==previousSignature||didMutate()||probe.response?.kind==='array')){
@@ -1093,6 +1093,7 @@
   async function waitForBaekjeResults(previousSignature,order,timeoutMs=30000,{didMutate=()=>false,previousDocument=null,sameQuery=false}={}) {
     const started=Date.now(),deadline=started+timeoutMs;let lastSignature=null,stable=0,lastDocument=null,sawLoading=false;
     while(Date.now()<deadline){
+      assertRunActive();
       const table=baekjeSearchTable(),signature=baekjeSignature(),rows=baekjeRows(),empty=baekjeTableHasNoResults(table);
       const doc=table?.table?.ownerDocument,loading=vendorPageLoading(document)||vendorPageLoading(doc);
       if(loading)sawLoading=true;
@@ -1109,6 +1110,7 @@
     throw new Error(`백제약품 상품 검색 결과를 기다리는 시간이 초과되었습니다. (${debug})`);
   }
   async function searchBaekje(queryText,order) {
+    assertRunActive();
     await waitForVendorSearchReady('baikje');
     const controls=findBaekjeSearchControls();
     if(!controls)throw new Error('백제약품 검색 입력칸 또는 검색 버튼을 찾지 못했습니다.');
@@ -1117,7 +1119,7 @@
     setBaekjeSearchInput(input,'');await sleep(80);
     setBaekjeSearchInput(input,queryText);await sleep(80);
     const observer=observeMutations(baekjeSearchTable()?.table?.querySelector('tbody')||doc.body);
-    try{button.click();return await waitForBaekjeResults(before,order,30000,{didMutate:()=>observer.changed,previousDocument,sameQuery});}
+    try{assertRunActive();button.click();return await waitForBaekjeResults(before,order,30000,{didMutate:()=>observer.changed,previousDocument,sameQuery});}
     finally{observer.disconnect();}
   }
   async function searchBaekjeComparison(order) {
@@ -1384,7 +1386,8 @@
   function bindCartCatalogIdentity(snapshot,order,adapter) {
     if(!order?.code||!order?.pack)return snapshot;
     const matched=adapter==='baikje'?matchBaekjeRows(baekjeRows(),order):adapter==='geopharm'?matchGeopharmRows(geoListRows(geoFrameDocument(query('#item_list_iframe'))),order):matchChungoneRows(chungoneRows(),order);
-    const selected=matched?.item,verified=selectedCartOrder(order,selected);
+    const saved=adapter==='chungone'&&order.cartCatalogSelection;
+    const selected=saved&&normalizeInsuranceCode(saved.code)===normalizeInsuranceCode(order.code)&&Matcher.comparison.pack(saved.pack)===Matcher.comparison.pack(order.pack)?saved:matched?.item,verified=selectedCartOrder(order,selected);
     if(verified===order)return snapshot;
     // A code-less cart row may inherit the code only from an exact name+pack
     // match to the currently loaded, independently code-verified catalogue row.
@@ -1458,6 +1461,10 @@
         const beforeAdd=chungoneOrderSnapshot(order);
         const checkpointReply=await chrome.runtime.sendMessage({type:'CHUNGONE_CART_CHECKPOINT',jobId:message.jobId,groupId:message.groupId,itemId:order.id,selection:{name:matched.item.name,code:matched.item.code,pack:matched.item.pack},order:{id:String(order.id||''),name:String(order.name||''),aliases:Array.isArray(order.aliases)?order.aliases:[],code:String(order.code||''),pack:String(order.pack||''),selectionVerified:true,quantity:Number(order.quantity)||0},snapshot:beforeAdd});
         if(checkpointReply?.ok!==true)throw new Error('청원양행 반영 확인 정보를 저장하지 못해 중복 담기 방지를 위해 중지했습니다.');
+        if(beforeAdd.rows.some(row=>Number(row.quantity)>0&&Matcher.comparison.pack(row.pack)===Matcher.comparison.pack(order.pack)&&Matcher.comparison.rowIdentity(row,{...order,selectionVerified:true}))){
+          await report(message,order,'manual_review','이미 청원 장바구니에 있음 · 수량 확인/변경 필요');
+          continue;
+        }
         assertRunActive(message);
         for(const type of ['keydown','keypress','keyup'])quantity.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
         const afterAdd=await waitForChungoneCartAdded({...order,selectionVerified:true},beforeAdd);
@@ -1492,18 +1499,22 @@
     const rows=geoListRows(doc).map(row=>(row.innerText||row.textContent||'').trim()).join('\n');
     return `${rows}|${rows?'':'no-data:'+(/no\s*data\.?/i.test(doc?.body?.innerText||'')?'yes':'')}`;
   }
-  async function waitForGeoList(frame,beforeDoc,beforeSignature,didMutate=()=>false,timeoutMs=30000) {
-    const started=Date.now(),deadline=started+timeoutMs;let lastSignature=null,stable=0,lastDocument=null,sawLoading=false;
+  let geoSearchSequence=0;
+  async function waitForGeoList(frame,beforeDoc,beforeSignature,didMutate=()=>false,timeoutMs=30000,{probe=null,order=null,beforeRows=[]}={}) {
+    const deadline=Date.now()+timeoutMs;let lastSignature=null,stable=0,lastDocument=null;
     while(Date.now()<deadline){
+      assertRunActive();
       const doc=geoFrameDocument(frame),signature=geoListSignature(doc),loadingHidden=geoLoadingHidden(document)&&geoLoadingHidden(doc);
-      if(!loadingHidden||!geoDocumentLoaded(doc))sawLoading=true;
-      stable=loadingHidden&&doc===lastDocument&&signature===lastSignature?stable+1:0;
-      const refreshed=doc!==beforeDoc||signature!==beforeSignature||didMutate()||sawLoading;
+      const response=probe?await chrome.runtime.sendMessage({type:'READ_GEO_SEARCH_STATE',token:probe.token}):null;
+      const correlated=!probe||response?.ok===true&&response.token===probe.token&&response.completed===true&&response.status>=200&&response.status<300&&response.active===0&&!response.foreignAfter;
+      const refreshed=doc!==beforeDoc||signature!==beforeSignature||geoListRows(doc).some(row=>!beforeRows.includes(row));
+      stable=correlated&&loadingHidden&&doc===lastDocument&&signature===lastSignature?stable+1:0;
       const rows=geoListRows(doc),hasResults=rows.length>0||/no\s*data\.?|검색.*결과.*없/i.test(doc?.body?.innerText||'');
-      if(geoDocumentLoaded(doc)&&loadingHidden&&hasResults&&refreshed&&stable>=3){await sleep(120);return {doc,rows};}
+      if(order)order.geoSearchEvidence={...order.geoSearchEvidence,response:{requestId:response?.requestId||0,completed:response?.completed===true,status:response?.status||0,active:response?.active??null,foreignAfter:response?.foreignAfter===true},documentChanged:doc!==beforeDoc,rowsChanged:signature!==beforeSignature};
+      if(geoDocumentLoaded(doc)&&loadingHidden&&hasResults&&correlated&&refreshed&&stable>=3)return {doc,rows};
       lastSignature=signature;lastDocument=doc;await sleep(150);
     }
-    throw new Error('지오팜 검색 결과 iframe 로딩 시간이 초과되었습니다.');
+    throw new Error('지오팜 검색 응답 미확인 · 현재 검색어의 새 응답을 확인하지 못해 이전 행을 제외했습니다. 조회 시간초과');
   }
   function geoDetailSignature(doc) {
     const form=doc?.querySelector('#item_form');
@@ -1674,8 +1685,17 @@
           setField(pharmacyField,'');
           if(!validGeopharmName(term)&&term!==codeTerm)return null;
           const safeTerm=sanitizeSupplierSearchTerm(term);if(!validGeopharmName(safeTerm)&&safeTerm!==codeTerm)return null;
-          const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);setField(nameField,safeTerm);
-          const observer=observeMutations(beforeDoc?.body);submit.click();let result;try{result=await waitForGeoList(listFrame,beforeDoc,beforeSignature,()=>observer.changed);}finally{observer.disconnect();}
+          // Let the previous request finish before changing this search's input/snapshot.
+          let probe=await chrome.runtime.sendMessage({type:'READ_GEO_SEARCH_STATE',beginSearch:true,searchTerm:safeTerm});
+          const idleDeadline=Date.now()+10000;
+          while(probe?.ok&&probe.active>0&&Date.now()<idleDeadline){assertRunActive(message);await sleep(150);probe=await chrome.runtime.sendMessage({type:'READ_GEO_SEARCH_STATE',token:probe.token});}
+          if(probe?.active>0)throw new Error('지오팜 이전 검색 요청 미완료 · 재검색 차단 · 시간초과');
+          probe=await chrome.runtime.sendMessage({type:'READ_GEO_SEARCH_STATE',beginSearch:true,searchTerm:safeTerm});
+          if(!probe?.ok||!probe.token)throw new Error('지오팜 검색 응답 추적을 준비하지 못했습니다. 새로고침 필요');
+          setField(nameField,safeTerm);
+          const beforeDoc=geoFrameDocument(listFrame),beforeSignature=geoListSignature(beforeDoc);
+          order.geoSearchEvidence={sequence:++geoSearchSequence,term:safeTerm,inputTerm:String(valueOf(nameField)),token:probe.token,beforeSignature};
+          const beforeRows=geoListRows(beforeDoc),observer=observeMutations(beforeDoc?.body,{attributes:false});submit.click();let result;try{result=await waitForGeoList(listFrame,beforeDoc,beforeSignature,()=>observer.changed,30000,{probe,order,beforeRows});}finally{observer.disconnect();}
           return result;
         },matchGeopharmRows,{valid:term=>validGeopharmName(term)||term===codeTerm,...(order.commonComparison?{exactTerms:true,terms:[...(Matcher.comparison.validCode(order.code)?[codeTerm]:[]),Matcher.searchStages(order).noDose[0]||Matcher.sanitize(order.name)]}:{})});
         let result=searched.result;const searchTerm=searched.term,matched=searched.matched;
@@ -2556,7 +2576,7 @@
           message.comparisonExpired=true;
           for(const order of message.orders){const audit=comparisonAudits.get(order.id)||{};saveComparisonCheck(message,order,{...audit,status:'failed',kind:'query_timeout',reason:message.adapter==='baikje'?'백제약품 로딩 미완료/행 텍스트 없음 · 조회 상한 시간초과':'거래처 조회 상한 시간초과'});}
           resolve([]);
-        },85000);})
+        },message.adapter==='baikje'?55000:85000);})
       ]).finally(()=>clearTimeout(timer)):runner(message));
       if(message.tjpComparisonResetRequired)return {ok:true,tjpComparisonResetRequired:true,quotes:[],diagnostics:message.quoteDiagnostics||[],comparisonChecks:message.comparisonChecks||[]};
       if(Number.isInteger(result?.upharmStoppedFrom))return {ok:true,upharmStoppedFrom:result.upharmStoppedFrom,quotes:result.quotes||[],diagnostics:Array.isArray(message.quoteDiagnostics)?message.quoteDiagnostics:[]};
