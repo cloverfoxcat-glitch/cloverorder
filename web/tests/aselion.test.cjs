@@ -13,7 +13,7 @@ function app(initialEntries = []) {
     return elements.get(id);
   };
   const context = vm.createContext({
-    console, crypto: { randomUUID },
+    console, crypto: { randomUUID }, HTMLElement: class {}, HTMLInputElement: class {},
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     window: { addEventListener() {}, location: { origin: 'https://test.invalid' }, postMessage() {} },
     document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null },

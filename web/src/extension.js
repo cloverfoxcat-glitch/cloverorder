@@ -1352,7 +1352,7 @@ function buildCartDiagnostic(order, expected, result) {
     ]),
   );
   return {
-    webBuild: 'integrated-evidence-0.1.112',
+    webBuild: 'quick-add-recovery-0.1.113',
     timings: sanitizeCartDiagnostic(cartTimingsFor(order)||result?.job?.cartTimings||null),
     nameSettings: (()=>{const product=state.master.find(p=>p.id===order.productId)||resolveProductMatch({code:order.code,name:order.name}).product;return {orderName:order.name,catalogName:product?.name||'',searchAliases:globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,product?.aliases||[]),excludedAliases:(product?.aliases||[]).filter(alias=>!globalThis.CloverOrderMatcher.medicineNames.searchAliases(product?.name||order.name,[alias]).length),sameCodeProducts:order.code?state.master.filter(p=>insuranceCodeDigits(p.code)===insuranceCodeDigits(order.code)).slice(0,8).map(p=>({id:p.id,name:p.name,packs:p.packs})):[]};})(),
     shippingNote: tjpShippingNote(order),

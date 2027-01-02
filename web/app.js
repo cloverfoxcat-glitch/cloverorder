@@ -319,6 +319,14 @@ function bind() {
   $('supplier-rule-keyword').onblur = () => setTimeout(() => {
     if (document.activeElement !== $('supplier-rule-keyword')) hideSupplierRuleKeywordOptions();
   }, 0);
+  $('duplicate-order-dialog').addEventListener('cancel', event => {
+    event.preventDefault();
+    cancelIncomingDuplicate();
+  });
+  $('duplicate-order-dialog').addEventListener('close', () => {
+    // An older close event must not cancel the next decision opened by the queue.
+    if (!$('duplicate-order-dialog').open) cancelIncomingDuplicate();
+  });
   $('duplicate-merge').onclick = () => resolveIncomingDuplicate(true);
   $('duplicate-keep').onclick = () => resolveIncomingDuplicate(false);
   $('import-master').onclick = () => {

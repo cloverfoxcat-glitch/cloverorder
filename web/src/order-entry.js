@@ -81,11 +81,21 @@ function addQuickOrder(event) {
   recordOrderArrival('quick-entry', order, null, state.syncConfig.roomKey);
   queueIncomingOrders([order]);
   pendingDesktopBarcodeCode = '';
-  refreshOrders();
   $('quick-order-dialog').close();
   resetQuickOrderDialog();
-  if (!state.orders.find(item=>item.id===order.id)?.duplicateWarning && state.duplicatePending?.order.id !== order.id)
-    toast('주문 목록에 품목을 추가했습니다.');
+  const inserted = state.orders.find(item => item.id === order.id);
+  if (inserted && !order.barcodeScan) {
+    revealManualIncomingOrder(inserted);
+  } else refreshOrders();
+  if (!inserted && state.duplicatePending?.order.id !== order.id && !state.orderOutboxWriteFailed && state.duplicateQueue.some(item => item.id === order.id))
+    toast('앞선 품목의 합산 확인 대기 중입니다. 확인 후 목록에 반영됩니다.');
+}
+
+function revealManualIncomingOrder(order) {
+  selectedCartSupplier = normalizeOrderSupplier(order.supplier);
+  cartListMode = 'pending';
+  selectedCartPage = 0;
+  refreshOrders(true);
 }
 
 function orderMatchesProduct(left, right) {
@@ -168,7 +178,12 @@ function moveOrderToIncomingPosition(order, incoming) {
 }
 
 function processIncomingOrderQueue() {
-  if (state.duplicatePending || !state.duplicateQueue.length) return;
+  if (state.duplicatePending) {
+    if ($('duplicate-order-dialog').open) return;
+    // Recover a closed dialog left behind by an interrupted/older UI without discarding its input.
+    state.duplicatePending = null;
+  }
+  if (!state.duplicateQueue.length) return;
   const order = state.duplicateQueue[0];
   if (currentOrderTombstones().has(order.id)) {
     state.duplicateQueue.shift();
@@ -253,6 +268,7 @@ function processIncomingOrderQueue() {
   if (order.barcodeScan) revealScannedOrder(order);
   else refreshOrders();
   if (order.duplicateWarning) toast(`${order.name} · 오늘 이미 담김 · 신규 ${order.quantity}개만 대기에 추가했습니다.`);
+  else if (!order.barcodeScan) toast('주문 목록에 품목을 추가했습니다.');
   processIncomingOrderQueue();
 }
 
@@ -300,6 +316,25 @@ function resolveIncomingDuplicate(merge) {
   persistIncomingOrderQueue();
   state.duplicatePending = null;
   $('duplicate-order-dialog').close();
-  refreshOrders();
+  revealManualIncomingOrder(merge && existing ? existing : pending.order);
   processIncomingOrderQueue();
+}
+
+// Dismissing a duplicate decision cancels only that new input, never the existing order.
+function cancelIncomingDuplicate() {
+  const pending = state.duplicatePending;
+  if (!pending) return;
+  const previousQueue = state.duplicateQueue;
+  state.duplicateQueue = previousQueue.filter(order => order.id !== pending.order.id);
+  try { persistIncomingOrderQueue(); }
+  catch (error) {
+    state.duplicateQueue = previousQueue;
+    if (!$('duplicate-order-dialog').open) $('duplicate-order-dialog').showModal();
+    toast('추가 취소를 저장하지 못했습니다. 저장 공간을 확인하고 다시 시도해주세요.');
+    return;
+  }
+  state.duplicatePending = null;
+  $('duplicate-order-dialog').close();
+  processIncomingOrderQueue();
+  refreshOrders(true);
 }

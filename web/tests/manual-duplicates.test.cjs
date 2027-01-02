@@ -99,3 +99,26 @@ test('직접 추가: 저장 실패 시 기존 대기 수량 복구 및 입력 �
  const {run}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('new')]);saveOrders=()=>{state.orderOutboxWriteFailed=true};resolveIncomingDuplicate(true);`);
  assert.equal(run('state.orders[0].quantity'),1);assert.equal(run('state.orders.length'),1);assert.equal(run('state.duplicateQueue.length'),1);
 });
+
+test('중복 확인 닫기: 입력 1건만 취소하고 뒤의 다른 함량은 즉시 처리·저장',()=>{
+ const {run,json,storage}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('cancel'),item('other',{name:'검증정 20mg',code:'123456788'})]);cancelIncomingDuplicate();`);
+ assert.equal(run('state.duplicatePending'),null);assert.equal(run('state.duplicateQueue.length'),0);
+ assert.deepEqual(json('state.orders.map(o=>[o.id,o.quantity])'),[['other',1],['wait',1]]);
+ assert.equal(run('loadIncomingOrderQueue(state.syncConfig.roomKey).length'),0);
+ assert.equal(run(`loadPendingOrderUpserts(state.syncConfig.roomKey).some(r=>r.order.id==='cancel')`),false);
+});
+test('중복 확인 닫기: 다음 중복 결정을 열어도 취소 입력만 제거하고 기존 수량 유지',()=>{
+ const {run,element}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('a'),item('b')]);cancelIncomingDuplicate();`);
+ assert.equal(run('state.duplicatePending.order.id'),'b');assert.equal(element('duplicate-order-dialog').open,true);
+ run('resolveIncomingDuplicate(true)');assert.equal(run('state.orders[0].quantity'),2);assert.equal(run('state.orders.length'),1);
+});
+test('이전 닫힌 확인창 잠금은 입력을 잃지 않고 다시 확인하도록 복구',()=>{
+ const {run,element}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('a')]);`);element('duplicate-order-dialog').open=false;
+ run(`queueIncomingOrders([item('b',{code:'123456788',name:'검증정 20mg'})]);`);
+ assert.equal(element('duplicate-order-dialog').open,true);assert.equal(run('state.duplicatePending.order.id'),'a');
+ run('resolveIncomingDuplicate(true)');assert.equal(run(`state.orders.find(o=>o.id==='wait').quantity`),2);assert.equal(run(`state.orders.find(o=>o.id==='b').quantity`),1);
+});
+test('중복 취소 저장 실패: 입력 큐·확인 상태를 유지하여 입력 유실 방지',()=>{
+ const {run,element}=fixture();run(`state.orders=[item('wait')];queueIncomingOrders([item('a')]);persistIncomingOrderQueue=()=>{throw Error('storage full')};cancelIncomingDuplicate();`);
+ assert.equal(run('state.duplicateQueue.length'),1);assert.equal(run('state.duplicatePending.order.id'),'a');assert.equal(element('duplicate-order-dialog').open,true);
+});
